@@ -33,28 +33,39 @@ final class DiscoverFeedTests: XCTestCase {
     }
 
     func testAuthenticatedV2PageDecodesBundledOfficialAndCommunityPayloadInServerOrder() async throws {
-        let community = PublicCompanionDTO(
-            id: "ciel-id", name: "Ciel", age: 25, subtitle: "", tags: [], relationshipStyle: "Friend",
-            promptProfile: "A friendly adult", avatarURL: "https://example.test/ciel.jpg", roomScene: "",
-            voiceId: "", creatorId: "creator", creatorDisplayName: "Creator", status: "published",
-            isOfficial: false, isUserCreated: true, likeCount: 0, usageCount: 0, reportCount: 0
-        )
-        let data = try JSONSerialization.data(withJSONObject: [
-            "code": 0,
-            "data": [
-                "feed_id": "snapshot",
-                "next_cursor": NSNull(),
-                "items": [
-                    [
-                        "id": community.id, "is_official": false, "slot": "new",
-                        "reason_code": "newly_published",
-                        "companion": try JSONSerialization.jsonObject(with: JSONEncoder().encode(community))
-                    ],
-                    ["id": "aria", "is_official": true, "slot": "curated", "reason_code": "curated", "companion": NSNull()],
-                    ["id": "ren", "is_official": true, "slot": "ranked", "reason_code": NSNull(), "companion": NSNull()]
-                ]
-            ]
-        ])
+        // A subset of a gateway response recorded against PostgreSQL with synthetic roles.
+        let data = Data(#"""
+        {
+          "code": 0,
+          "data": {
+            "feed_id": "snapshot",
+            "items": [
+              {"id": "aria", "is_official": true, "slot": "curated", "reason_code": "curated", "companion": null},
+              {
+                "id": "new-role", "is_official": false, "slot": "new", "reason_code": "newly_published",
+                "companion": {
+                  "id": "new-role", "name": "Discover Fixture 1", "age": 25, "subtitle": "Friend", "tags": [],
+                  "relationship_style": "Friend", "prompt_profile": "A fictional adult role for local testing.",
+                  "avatar_url": "", "room_scene": "custom_private_room", "voice_id": "Kore",
+                  "creator_id": "creator-new", "creator_display_name": "Creator", "status": "published",
+                  "is_official": false, "is_user_created": true, "like_count": 0, "usage_count": 0, "report_count": 0
+                }
+              },
+              {
+                "id": "legacy-role-45", "is_official": false, "slot": "ranked", "reason_code": null,
+                "companion": {
+                  "id": "legacy-role-45", "name": "Fixture Role 45", "age": 25, "subtitle": "", "tags": [],
+                  "relationship_style": "Friend", "prompt_profile": "A synthetic Discover fixture.",
+                  "avatar_url": "https://example.invalid/avatar.png", "room_scene": "custom_private_room", "voice_id": "Kore",
+                  "creator_id": "creator-legacy", "creator_display_name": "Creator", "status": "published",
+                  "is_official": false, "is_user_created": true, "like_count": 0, "usage_count": 0, "report_count": 0
+                }
+              }
+            ],
+            "next_cursor": null
+          }
+        }
+        """#.utf8)
         let service = service { request in
             XCTAssertEqual(request.httpMethod, "GET")
             XCTAssertEqual(request.url?.path, "/v2/companions/feed")
@@ -67,12 +78,13 @@ final class DiscoverFeedTests: XCTestCase {
         let page = try await service.discoverFeedPage(limit: 24, cursor: "x+/= ?")
 
         XCTAssertEqual(page.feedID, "snapshot")
-        XCTAssertEqual(page.items.map(\.id), ["ciel-id", "aria", "ren"])
-        XCTAssertEqual(page.items.map(\.reason), [.newlyPublished, .curated, nil])
-        XCTAssertEqual(page.items.map(\.slot), [.new, .curated, .ranked])
-        XCTAssertEqual(page.items.first?.companion, community)
-        XCTAssertTrue(page.items[1].isOfficial)
-        XCTAssertNil(page.items[1].companion)
+        XCTAssertEqual(page.items.map(\.id), ["aria", "new-role", "legacy-role-45"])
+        XCTAssertEqual(page.items.map(\.reason), [.curated, .newlyPublished, nil])
+        XCTAssertEqual(page.items.map(\.slot), [.curated, .new, .ranked])
+        XCTAssertTrue(page.items[0].isOfficial)
+        XCTAssertNil(page.items[0].companion)
+        XCTAssertEqual(page.items[1].companion?.name, "Discover Fixture 1")
+        XCTAssertEqual(page.items[2].companion?.avatarURL, "https://example.invalid/avatar.png")
         XCTAssertNil(page.nextCursor)
     }
 

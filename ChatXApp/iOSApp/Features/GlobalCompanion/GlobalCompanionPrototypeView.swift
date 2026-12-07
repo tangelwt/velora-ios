@@ -22,6 +22,7 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var screen: VeloraScreen = .discover
     @State private var activeTab: VeloraTab = .discover
     @State private var selectedCompanion: CompanionProfile = CompanionProfile.officialDiscover[0]
+    @State private var discoverAttribution: DiscoverAttribution?
     @State private var liveReturnTo: VeloraScreen = .discover
     /// Where a character card was opened from. The card used to always drop
     /// you on Discover when closed, which is wrong once chat can open it
@@ -41,6 +42,35 @@ struct GlobalCompanionPrototypeRootView: View {
             .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) }
             .map(\.asProfile)
         return localCompanions + community
+    }
+
+    private var serverDiscoverCards: [DiscoverCardEntry]? {
+        guard let feed = runtime.discoverFeed else { return nil }
+        let officials = Dictionary(
+            localCompanions.filter { $0.isOfficial && !$0.isUserCreated }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let owned = Dictionary(localCompanions.compactMap { profile -> (String, CompanionProfile)? in
+            guard profile.isUserCreated, case let .published(_, publicID, _) = profile.publishState else { return nil }
+            return (publicID, profile)
+        }, uniquingKeysWith: { first, _ in first })
+        let blockedCreators = BlockedCreatorStore.ids()
+        return feed.items.enumerated().compactMap { index, item in
+            let profile: CompanionProfile
+            if item.isOfficial {
+                guard let official = officials[item.id], official.isPubliclyVisible else { return nil }
+                profile = official
+            } else {
+                guard let community = item.companion, community.id == item.id, !community.isOfficial,
+                      community.status == "published", !blockedCreators.contains(community.creatorId) else { return nil }
+                profile = owned[item.id] ?? community.asProfile
+            }
+            return DiscoverCardEntry(
+                profile: profile,
+                attribution: DiscoverAttribution(feedID: feed.feedID, companionID: item.id, profileID: profile.id),
+                reason: index < 4 ? item.reason : nil
+            )
+        }
     }
     /// One-time welcome-gift announcement (7-day Pro trial + 30 Energy).
     /// The "already shown" flag lives in the Keychain (like the gift grants
@@ -98,8 +128,8 @@ struct GlobalCompanionPrototypeRootView: View {
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")
                 UserDefaults.standard.removeObject(forKey: "velora.appLanguage")
             }
-            async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
             await runtime.bind(container: dependencies, modelContext: modelContext)
+            async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
             VideoJobManager.shared.bootstrap()
             retireLocalDuplicatesOfNewOfficials()
             retireStaleAvatarOverridesForRebakedOfficials()
@@ -160,15 +190,28 @@ struct GlobalCompanionPrototypeRootView: View {
         case .discover:
             DiscoverScreen(
                 companions: companions,
+                serverCards: serverDiscoverCards,
                 companionStats: runtime.companionStats,
                 isPro: runtime.tier == .pro && !runtime.isTrialPro,
+                trackVisibility: scenePhase == .active && !showWelcomeGift,
                 nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
                 publicPagingFailed: runtime.publicPagingFailed,
+                refreshPublicFeed: {
+                    await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+                },
                 loadPublicPage: { cursor in
                     await runtime.loadNextPublicPage(cursor, using: dependencies.creatorCompanionService)
                 },
                 onNavigate: goTo,
-                onSelectCompanion: { selectedCompanion = $0 },
+                onSelect: { card, destination in
+                    selectedCompanion = card.profile
+                    discoverAttribution = card.attribution
+                    if let attribution = card.attribution {
+                        runtime.recordDiscoverOpen(attribution)
+                    }
+                    goTo(destination)
+                },
+                onVisibleCards: { runtime.recordDiscoverImpressions($0) },
                 onDeleteCompanion: deleteCompanion
             )
         case .detail:
@@ -268,7 +311,10 @@ struct GlobalCompanionPrototypeRootView: View {
                 companion: selectedCompanion,
                 runtime: runtime,
                 onNavigate: goTo,
-                onBack: goBack
+                onBack: goBack,
+                onSuccessfulUserMessage: { [attribution = discoverAttribution, profileID = selectedCompanion.id] in
+                    runtime.recordDiscoverChatStart(profileID: profileID, attribution: attribution)
+                }
             )
         case .live:
             // Live always hosts Ivy — the single dedicated live girl (owner
@@ -324,11 +370,15 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private func handleTabChange(_ tab: VeloraTab) {
+        discoverAttribution = nil
         activeTab = tab
         screen = tab.screen
     }
 
     private func goTo(_ next: VeloraScreen) {
+        if next != .chatconvo && next != .detail {
+            discoverAttribution = nil
+        }
         if next == .live {
             liveReturnTo = screen
         }
@@ -347,12 +397,14 @@ struct GlobalCompanionPrototypeRootView: View {
     private func goBack() {
         switch screen {
         case .detail:
+            if detailReturnTo != .chatconvo { discoverAttribution = nil }
             screen = detailReturnTo
             activeTab = VeloraTab(screen: detailReturnTo) ?? .discover
         case .createCompanion, .publicMarket:
             screen = .discover
             activeTab = .discover
         case .chatconvo:
+            discoverAttribution = nil
             screen = .chatlist
             activeTab = .chatlist
         case .live:
@@ -367,6 +419,62 @@ struct GlobalCompanionPrototypeRootView: View {
             activeTab = .discover
         }
     }
+}
+
+private struct DiscoverAttribution: Codable, Hashable {
+    let feedID: String
+    let companionID: String
+    let profileID: String
+}
+
+private struct DiscoverChatAttribution: Codable {
+    let card: DiscoverAttribution
+    let openedAt: Date
+    var lastReportedUTCDay: Int?
+}
+
+private struct DiscoverChatAttributionHistory: Codable {
+    let accountID: String
+    var entries: [String: DiscoverChatAttribution] = [:]
+
+    private static let key = "velora.discover.chat-attribution"
+    private static let lifetime: TimeInterval = 7 * 24 * 60 * 60
+
+    static func load(accountID: String, now: Date) -> Self {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              var history = try? JSONDecoder().decode(Self.self, from: data),
+              history.accountID == accountID else { return Self(accountID: accountID) }
+        history.entries = history.entries.filter { _, entry in
+            let age = now.timeIntervalSince(entry.openedAt)
+            return age >= 0 && age < lifetime
+        }
+        return history
+    }
+
+    mutating func save() {
+        if entries.count > 96 {
+            let keep = entries.sorted { $0.value.openedAt > $1.value.openedAt }.prefix(96)
+            entries = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
+
+private struct DiscoverCardEntry: Identifiable {
+    let profile: CompanionProfile
+    var attribution: DiscoverAttribution?
+    var reason: DiscoverFeedItem.Reason?
+
+    var id: String { profile.id }
+}
+
+private struct DiscoverEventDelivery {
+    let accountID: String
+    let attribution: DiscoverAttribution
+    let type: DiscoverFeedEvent.Kind
+    let utcDay: Int?
 }
 
 private enum VeloraScreen {
@@ -569,12 +677,19 @@ private final class VeloraRuntimeState {
     var lastVideoRecordId: UUID?
     var savedCompanionIDs: Set<String> = []
     private(set) var publicCompanions = PublicCompanionCache.load()
+    private(set) var discoverFeed: DiscoverFeedSnapshot?
     var isLoadingPublicCompanions = false
     private(set) var nextPublicCursor: String?
     private(set) var publicPagingFailed = false
     private var publicFeedRequest = UUID()
     private var isLoadingNextPublicPage = false
     private var fetchedPublicCompanions: [PublicCompanionDTO] = []
+    @ObservationIgnored private var discoverFeedAccountID: String?
+    @ObservationIgnored private var impressionFeedID: String?
+    @ObservationIgnored private var seenDiscoverImpressions: Set<String> = []
+    @ObservationIgnored private var pendingDiscoverEvents: [DiscoverEventDelivery] = []
+    @ObservationIgnored private var discoverEventsInFlight: [DiscoverEventDelivery] = []
+    @ObservationIgnored private var discoverEventTask: Task<Void, Never>?
     /// Server-side social-proof counters keyed by companion id (owner
     /// request 2026-07-17): likes + distinct users who chatted. Cards hide
     /// numbers below the display threshold.
@@ -878,10 +993,20 @@ private final class VeloraRuntimeState {
             if publicFeedRequest == request { isLoadingPublicCompanions = false }
         }
         do {
-            let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: nil)
+            let page = try await Self.withDiscoverSession {
+                try await service.initialDiscoverPage(limit: PublicCompanionCache.pageSize)
+            }
             guard publicFeedRequest == request, !Task.isCancelled else { return }
             fetchedPublicCompanions = []
-            applyPublicPage(page)
+            switch page {
+            case .server(let page):
+                discoverFeedAccountID = BackendAuth.sessionUserID
+                applyDiscoverSnapshot(DiscoverFeedSnapshot(page: page))
+            case .legacy(let page):
+                discoverFeedAccountID = nil
+                discoverFeed = nil
+                applyPublicPage(page)
+            }
         } catch {
             // The cached feed is already displayed. A failed refresh leaves it in place.
         }
@@ -895,13 +1020,23 @@ private final class VeloraRuntimeState {
         defer {
             if publicFeedRequest == request { isLoadingNextPublicPage = false }
         }
+        let isServerFeed = discoverFeed != nil
         do {
-            let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
-            guard publicFeedRequest == request, !Task.isCancelled else { return }
-            guard page.nextCursor != cursor else { throw CreatorCompanionError.invalidResponse }
+            if isServerFeed {
+                let page = try await Self.withDiscoverSession {
+                    try await service.discoverFeedPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
+                }
+                guard publicFeedRequest == request, !Task.isCancelled, var snapshot = discoverFeed else { return }
+                try snapshot.append(page, after: cursor)
+                applyDiscoverSnapshot(snapshot)
+            } else {
+                let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
+                guard publicFeedRequest == request, !Task.isCancelled else { return }
+                guard page.nextCursor != cursor else { throw CreatorCompanionError.invalidResponse }
+                applyPublicPage(page)
+            }
             publicPagingFailed = false
-            applyPublicPage(page)
-        } catch CreatorCompanionError.httpError(410) {
+        } catch let CreatorCompanionError.httpError(status) where status == 410 || (isServerFeed && status == 404) {
             guard publicFeedRequest == request, !Task.isCancelled else { return }
             // A refresh temporarily removes the footer and cancels its task.
             Task { @MainActor in
@@ -913,6 +1048,134 @@ private final class VeloraRuntimeState {
             guard publicFeedRequest == request, !Task.isCancelled else { return }
             publicPagingFailed = true
         }
+    }
+
+    private static func withDiscoverSession<T: Sendable>(_ load: @MainActor () async throws -> T) async throws -> T {
+        do {
+            return try await load()
+        } catch CreatorCompanionError.httpError(401) {
+            guard let installationID = UUID(uuidString: PushNotificationManager.userId) else {
+                throw CreatorCompanionError.httpError(401)
+            }
+            _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            return try await load()
+        }
+    }
+
+    private func applyDiscoverSnapshot(_ snapshot: DiscoverFeedSnapshot) {
+        discoverFeed = snapshot
+        nextPublicCursor = snapshot.nextCursor
+        let fetched = snapshot.items.compactMap { item -> PublicCompanionDTO? in
+            guard !item.isOfficial, let companion = item.companion, companion.id == item.id,
+                  !companion.isOfficial else { return nil }
+            return companion
+        }
+        let merged = PublicCompanionFeed.merge(
+            cached: publicCompanions, fetched: fetched, isComplete: snapshot.nextCursor == nil
+        )
+        publicCompanions = BlockedCreatorStore.filtered(merged)
+        PublicCompanionCache.save(publicCompanions)
+    }
+
+    func recordDiscoverImpressions(_ visible: Set<DiscoverAttribution>) {
+        guard !visible.isEmpty, let feedID = discoverFeed?.feedID,
+              let accountID = discoverFeedAccountID, accountID == BackendAuth.sessionUserID else { return }
+        if impressionFeedID != feedID {
+            impressionFeedID = feedID
+            seenDiscoverImpressions.removeAll()
+        }
+        for attribution in visible where attribution.feedID == feedID {
+            guard seenDiscoverImpressions.count < 512 else { break }
+            if seenDiscoverImpressions.insert(attribution.companionID).inserted {
+                enqueueDiscoverEvent(.impression, attribution: attribution, accountID: accountID)
+            }
+        }
+    }
+
+    func recordDiscoverOpen(_ attribution: DiscoverAttribution) {
+        guard attribution.feedID == discoverFeed?.feedID,
+              let accountID = discoverFeedAccountID, accountID == BackendAuth.sessionUserID else { return }
+        let now = Date()
+        var history = DiscoverChatAttributionHistory.load(accountID: accountID, now: now)
+        if history.entries[attribution.profileID]?.card != attribution {
+            history.entries[attribution.profileID] = DiscoverChatAttribution(card: attribution, openedAt: now)
+            history.save()
+        }
+        enqueueDiscoverEvent(.open, attribution: attribution, accountID: accountID)
+    }
+
+    func recordDiscoverChatStart(profileID: String, attribution: DiscoverAttribution?) {
+        guard let accountID = BackendAuth.sessionUserID else { return }
+        let now = Date()
+        let utcDay = Int(floor(now.timeIntervalSince1970 / 86_400))
+        let history = DiscoverChatAttributionHistory.load(accountID: accountID, now: now)
+        guard let entry = history.entries[profileID], attribution == nil || attribution == entry.card,
+              entry.lastReportedUTCDay != utcDay else { return }
+        let matchesDay: (DiscoverEventDelivery) -> Bool = {
+            $0.utcDay == utcDay && $0.accountID == accountID && $0.attribution == entry.card
+        }
+        guard !pendingDiscoverEvents.contains(where: matchesDay),
+              !discoverEventsInFlight.contains(where: matchesDay) else { return }
+        enqueueDiscoverEvent(.chatStart, attribution: entry.card, accountID: accountID, utcDay: utcDay)
+    }
+
+    private func enqueueDiscoverEvent(
+        _ type: DiscoverFeedEvent.Kind, attribution: DiscoverAttribution, accountID: String, utcDay: Int? = nil
+    ) {
+        guard let service = container?.creatorCompanionService else { return }
+        if pendingDiscoverEvents.count >= 96 {
+            guard type != .impression else { return }
+            let oldestImpression = pendingDiscoverEvents.firstIndex { $0.type == .impression }
+            pendingDiscoverEvents.remove(at: oldestImpression ?? 0)
+        }
+        pendingDiscoverEvents.append(DiscoverEventDelivery(
+            accountID: accountID, attribution: attribution, type: type, utcDay: utcDay
+        ))
+        guard discoverEventTask == nil else { return }
+        discoverEventTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            await self?.flushDiscoverEvents(using: service)
+        }
+    }
+
+    private func flushDiscoverEvents(using service: any CreatorCompanionService) async {
+        defer {
+            discoverEventsInFlight.removeAll()
+            discoverEventTask = nil
+        }
+        while let first = pendingDiscoverEvents.first {
+            let feedID = first.attribution.feedID
+            discoverEventsInFlight = Array(pendingDiscoverEvents.prefix(24).prefix {
+                $0.attribution.feedID == feedID && $0.accountID == first.accountID
+            })
+            pendingDiscoverEvents.removeFirst(discoverEventsInFlight.count)
+            guard first.accountID == BackendAuth.sessionUserID else { continue }
+            let events = discoverEventsInFlight.map {
+                DiscoverFeedEvent(companionID: $0.attribution.companionID, type: $0.type)
+            }
+            do {
+                try await service.recordDiscoverEvents(feedID: feedID, events: events)
+            } catch {
+                // A later successful message can retry its chat start on the same day.
+                continue
+            }
+            guard first.accountID == BackendAuth.sessionUserID else { continue }
+            markDiscoverChatDaysDelivered(for: first.accountID)
+        }
+    }
+
+    private func markDiscoverChatDaysDelivered(for accountID: String) {
+        let delivered = discoverEventsInFlight.filter { $0.utcDay != nil }
+        guard !delivered.isEmpty else { return }
+        var history = DiscoverChatAttributionHistory.load(accountID: accountID, now: .now)
+        for event in delivered {
+            let profileID = event.attribution.profileID
+            guard let day = event.utcDay, var entry = history.entries[profileID],
+                  entry.card == event.attribution, (entry.lastReportedUTCDay ?? Int.min) < day else { continue }
+            entry.lastReportedUTCDay = day
+            history.entries[profileID] = entry
+        }
+        history.save()
     }
 
     private func applyPublicPage(_ page: PublicCompanionPage) {
@@ -987,6 +1250,7 @@ private final class VeloraRuntimeState {
                 userId: PushNotificationManager.userId
             ))
             if case let .published(_, publicID, _) = companion.publishState {
+                discoverFeed?.remove(companionID: publicID)
                 publicCompanions.removeAll { $0.id == publicID }
                 PublicCompanionCache.save(publicCompanions)
             }
@@ -1030,6 +1294,7 @@ private final class VeloraRuntimeState {
                     reason: "owner takedown"
                 )
                 statusMessage = String(localized: "Taken down platform-wide.")
+                discoverFeed?.remove(companionID: publicID)
                 publicCompanions.removeAll { $0.id == publicID }
                 PublicCompanionCache.save(publicCompanions)
                 await loadPublicCompanions()
@@ -3019,16 +3284,20 @@ private struct ZoomableAvatarImage<Content: View>: View {
 
 private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
+    let serverCards: [DiscoverCardEntry]?
     /// Server social-proof counters by companion id; cards hide low numbers.
     var companionStats: [String: CompanionStat] = [:]
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
     /// trial/legacy-plus users all still see the upsell.
     let isPro: Bool
+    let trackVisibility: Bool
     let nextPublicCursor: String?
     let publicPagingFailed: Bool
+    let refreshPublicFeed: @MainActor () async -> Void
     let loadPublicPage: @MainActor (String) async -> Void
     let onNavigate: (VeloraScreen) -> Void
-    let onSelectCompanion: (CompanionProfile) -> Void
+    let onSelect: (DiscoverCardEntry, VeloraScreen) -> Void
+    let onVisibleCards: (Set<DiscoverAttribution>) -> Void
     let onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var activeFilter = "All"
     @State private var searchText = ""
@@ -3074,13 +3343,22 @@ private struct DiscoverScreen: View {
         static let animeKeywords = all.first { $0.name == "Anime" }!.keywords
     }
 
-    private var visibleCompanions: [CompanionProfile] {
-        companions.filter { companion in
-            // Search results are global — the category chip filter only
-            // applies to normal browsing (chips are hidden while searching).
-            if !submittedQuery.isEmpty { return matchesSearch(companion) }
-            return matchesFilter(companion)
+    private var visibleCards: [DiscoverCardEntry] {
+        if !submittedQuery.isEmpty {
+            let feedCards = serverCards ?? []
+            let feedCardIDs = Set(feedCards.map(\.id))
+            let fromFeed = feedCards.filter { matchesSearch($0.profile) }.map {
+                DiscoverCardEntry(profile: $0.profile, attribution: $0.attribution)
+            }
+            let fromCatalog = companions.filter { profile in
+                guard !feedCardIDs.contains(profile.id) else { return false }
+                if serverCards != nil && profile.id.hasPrefix("pub-") { return false }
+                return matchesSearch(profile)
+            }
+            return fromFeed + fromCatalog.map { DiscoverCardEntry(profile: $0) }
         }
+        let cards = serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
+        return cards.filter(matchesFilter)
     }
 
     var body: some View {
@@ -3104,7 +3382,7 @@ private struct DiscoverScreen: View {
                     sectionHeader
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
-                    if visibleCompanions.isEmpty && nextPublicCursor == nil {
+                    if visibleCards.isEmpty && nextPublicCursor == nil {
                         emptySearchState
                             .padding(.horizontal, 16)
                     } else {
@@ -3118,6 +3396,26 @@ private struct DiscoverScreen: View {
             }
             .padding(.bottom, 102)
         }
+        .overlayPreferenceValue(DiscoverVisibilityKey.self) { anchors in
+            GeometryReader { geometry in
+                // The tab bar and raised Create button overlay the scroll view.
+                let viewport = CGRect(
+                    x: 0, y: 0, width: geometry.size.width, height: max(0, geometry.size.height - 68)
+                )
+                let visible = Set(anchors.compactMap { attribution, anchor -> DiscoverAttribution? in
+                    guard trackVisibility, !showDeleteAlert else { return nil }
+                    let card = geometry[anchor]
+                    let covered = card.intersection(viewport)
+                    guard !covered.isNull, card.height > 0, covered.height >= card.height / 2 else { return nil }
+                    return attribution
+                })
+                Color.clear.onChange(of: visible, initial: true) { _, current in
+                    onVisibleCards(current)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .refreshable { await refreshPublicFeed() }
         .background(VeloraPalette.background)
         .dismissKeyboardOnTap()
     }
@@ -3223,7 +3521,7 @@ private struct DiscoverScreen: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.80))
             if !submittedQuery.isEmpty {
-                Text("\(visibleCompanions.count)")
+                Text("\(visibleCards.count)")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(VeloraPalette.muted)
             }
@@ -3234,14 +3532,10 @@ private struct DiscoverScreen: View {
     @State private var companionToDelete: CompanionProfile?
     @State private var showDeleteAlert = false
 
-    private var gridCompanions: [CompanionProfile] {
-        visibleCompanions
-    }
-
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(gridCompanions) { companion in
-                companionCell(companion)
+            ForEach(visibleCards) { card in
+                companionCell(card)
             }
         }
         .alert("Delete Companion", isPresented: $showDeleteAlert) {
@@ -3257,24 +3551,31 @@ private struct DiscoverScreen: View {
         }
     }
 
-    private func companionCell(_ companion: CompanionProfile) -> some View {
-        Button {
-            onSelectCompanion(companion)
-            onNavigate(.detail)
+    private func companionCell(_ card: DiscoverCardEntry) -> some View {
+        let companion = card.profile
+        return Button {
+            onSelect(card, .detail)
         } label: {
-            CompanionGridCard(companion: companion, stats: companionStats[companion.id])
+            CompanionGridCard(
+                companion: companion,
+                stats: companionStats[companion.id],
+                discoverReason: card.reason,
+                showsLegacyRankingBadges: serverCards == nil
+            )
         }
         .buttonStyle(.plain)
+        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
+            guard let attribution = card.attribution else { return [:] }
+            return [attribution: anchor]
+        }
         .contextMenu {
             Button {
-                onSelectCompanion(companion)
-                onNavigate(.detail)
+                onSelect(card, .detail)
             } label: {
                 Label("View Profile", systemImage: "person.crop.circle")
             }
             Button {
-                onSelectCompanion(companion)
-                onNavigate(.chatconvo)
+                onSelect(card, .chatconvo)
             } label: {
                 Label("Start Chat", systemImage: "bubble.left.fill")
             }
@@ -3343,11 +3644,16 @@ private struct DiscoverScreen: View {
         return hay.range(of: pattern, options: .regularExpression) != nil
     }
 
-    private func matchesFilter(_ companion: CompanionProfile) -> Bool {
+    private func matchesFilter(_ card: DiscoverCardEntry) -> Bool {
+        let companion = card.profile
         switch activeFilter {
         case "All":
             return true
         case "New":
+            if serverCards != nil {
+                return card.reason == .newlyPublished
+                    || companion.id.hasPrefix("pub-") || companion.isUserCreated
+            }
             return companion.id.hasPrefix("pub-") || companion.isUserCreated || companion.companionBadges.contains(.hot)
         case "Realistic":
             // Realistic = anything not anime/cartoon-styled (the seed roster is
@@ -3361,6 +3667,17 @@ private struct DiscoverScreen: View {
         }
     }
 
+}
+
+private struct DiscoverVisibilityKey: PreferenceKey {
+    static var defaultValue: [DiscoverAttribution: Anchor<CGRect>] { [:] }
+
+    static func reduce(
+        value: inout [DiscoverAttribution: Anchor<CGRect>],
+        nextValue: () -> [DiscoverAttribution: Anchor<CGRect>]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { first, _ in first })
+    }
 }
 
 private struct PublicFeedPageFooter: View {
@@ -3441,9 +3758,13 @@ enum BlockedCreatorStore {
     }
 
     static func filtered(_ companions: [PublicCompanionDTO]) -> [PublicCompanionDTO] {
-        let ids = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        let ids = ids()
         guard !ids.isEmpty else { return companions }
         return companions.filter { !ids.contains($0.creatorId) }
+    }
+
+    static func ids() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
     }
 }
 
@@ -3524,6 +3845,8 @@ func veloraCompactCount(_ n: Int) -> String {
 private struct CompanionGridCard: View {
     let companion: CompanionProfile
     var stats: CompanionStat?
+    var discoverReason: DiscoverFeedItem.Reason?
+    var showsLegacyRankingBadges = true
 
     /// Counts below this stay hidden — "0 likes" reads as dead, not social
     /// proof (owner decision 2026-07-17).
@@ -3587,7 +3910,17 @@ private struct CompanionGridCard: View {
                     }
                     Spacer()
                     HStack(spacing: 4) {
-                        if let badge = companion.primaryBadge {
+                        if let discoverReason {
+                            Text(discoverReason.localizedLabel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(.black.opacity(0.65), in: Capsule())
+                        } else if let badge = companion.companionBadges.first(where: {
+                            showsLegacyRankingBadges || ($0 != .hot && $0 != .staffPick)
+                        }) {
                             BadgeChip(badge: badge, style: .compact)
                         }
                     }
@@ -3595,6 +3928,16 @@ private struct CompanionGridCard: View {
                 Spacer()
             }
             .padding(8)
+        }
+    }
+}
+
+private extension DiscoverFeedItem.Reason {
+    var localizedLabel: LocalizedStringKey {
+        switch self {
+        case .recentActivity: return "Recently active"
+        case .newlyPublished: return "Newly published"
+        case .curated: return "Curated pick"
         }
     }
 }
@@ -6113,6 +6456,7 @@ private struct ChatConvoScreen: View {
     let runtime: VeloraRuntimeState
     let onNavigate: (VeloraScreen) -> Void
     let onBack: () -> Void
+    let onSuccessfulUserMessage: () -> Void
     @State private var inputText = ""
     @State private var playingVoice = false
     @State private var speechRecognizer = SpeechRecognizer()
@@ -6143,12 +6487,14 @@ private struct ChatConvoScreen: View {
         companion: CompanionProfile,
         runtime: VeloraRuntimeState,
         onNavigate: @escaping (VeloraScreen) -> Void,
-        onBack: @escaping () -> Void
+        onBack: @escaping () -> Void,
+        onSuccessfulUserMessage: @escaping () -> Void
     ) {
         self.companion = companion
         self.runtime = runtime
         self.onNavigate = onNavigate
         self.onBack = onBack
+        self.onSuccessfulUserMessage = onSuccessfulUserMessage
         _messages = State(initialValue: Self.entryHistory(for: companion, runtime: runtime))
         _loadedCompanionId = State(initialValue: companion.id)
     }
@@ -7096,11 +7442,13 @@ private struct ChatConvoScreen: View {
 
         replyTask = Task {
             var rawReply = ""
-            _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text, imageData: imageData) { delta in
+            let sent = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text, imageData: imageData) { delta in
                 rawReply += delta
                 appendAssistantDelta(delta, to: assistantId)
             }
             guard !Task.isCancelled else { return }
+            let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if sent && !replyText.isEmpty { onSuccessfulUserMessage() }
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
             // completion) — without this, the placeholder bubble is left
@@ -7109,18 +7457,18 @@ private struct ChatConvoScreen: View {
                 messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
                 runtime.saveChatMessages(messages, for: companion)
             }
-            await deliverRequestedPhoto(from: rawReply, requestedBy: text)
+            let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text)
+            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled { onSuccessfulUserMessage() }
             replyTask = nil
         }
     }
 
     /// The model asked to attach a photo ([photo: …] tag in the raw
     /// stream — display surfaces never show it). Generate and append.
-    private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String) async {
+    private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String) async -> Bool {
         let intentOK = PhotoRequestIntent.isExplicitRequest(userText)
         let (_, description) = PhotoTag.extract(from: rawReply)
-        guard intentOK else { return }
-        guard let description else { return }
+        guard intentOK, let description else { return false }
 
         // Shimmer placeholder appears instantly (owner 2026-07-17: the
         // user must SEE that a photo is coming), then becomes the photo.
@@ -7132,7 +7480,7 @@ private struct ChatConvoScreen: View {
         ))
 
         let url = await runtime.generateChatPhoto(for: companion, description: description)
-        guard let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return }
+        guard let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return false }
         if let url {
             messages[index] = FigmaChatMessage(
                 id: placeholderId, fromUser: false,
@@ -7150,6 +7498,7 @@ private struct ChatConvoScreen: View {
             )
         }
         runtime.saveChatMessages(messages, for: companion)
+        return url != nil
     }
 
     private func streamAssistantReply(previousMessages: [FigmaChatMessage], userText: String) {
@@ -7164,7 +7513,7 @@ private struct ChatConvoScreen: View {
                 appendAssistantDelta(delta, to: assistantId)
             }
             guard !Task.isCancelled else { return }
-            await deliverRequestedPhoto(from: rawReply, requestedBy: userText)
+            _ = await deliverRequestedPhoto(from: rawReply, requestedBy: userText)
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
             // completion) — without this, the placeholder bubble is left
