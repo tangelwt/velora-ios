@@ -12,12 +12,17 @@ if [[ ! "${MARKETING_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
 fi
 
 for variable in IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD \
-    IOS_PROVISIONING_PROFILE_BASE64 ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
+    ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
   if [[ -z "${!variable:-}" ]]; then
     echo "::error::Missing GitHub Actions secret: $variable"
     exit 1
   fi
 done
+if [[ -z "${IOS_PROVISIONING_PROFILE_BASE64:-}" &&
+      ! "${IOS_PROVISIONING_PROFILE_ID:-}" =~ ^[A-Za-z0-9-]+$ ]]; then
+  echo "::error::Set IOS_PROVISIONING_PROFILE_BASE64 or IOS_PROVISIONING_PROFILE_ID for the Velora App Store profile."
+  exit 1
+fi
 
 umask 077
 signing_dir="$(mktemp -d "$RUNNER_TEMP/velora-signing.XXXXXXXX")"
@@ -26,8 +31,14 @@ keychain_password="$(openssl rand -hex 32)"
 bundle_id=black.velora.app
 profile="$signing_dir/profile.mobileprovision"
 profile_plist="$signing_dir/profile.plist"
+asc_key_file="$signing_dir/app-store-connect.p8"
+printf '%s\n' "$ASC_KEY_P8" > "$asc_key_file"
 
-printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$profile"
+if [[ -n "${IOS_PROVISIONING_PROFILE_BASE64:-}" ]]; then
+  printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$profile"
+else
+  ruby ci/fetch-profile.rb "$asc_key_file" "$IOS_PROVISIONING_PROFILE_ID" "$profile"
+fi
 security cms -D -i "$profile" -o "$profile_plist"
 uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")"
 team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_plist")"
@@ -48,7 +59,6 @@ cp "$profile" "$installed_profile"
 trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$installed_profile"' EXIT
 
 printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 -D > "$signing_dir/distribution.p12"
-printf '%s\n' "$ASC_KEY_P8" > "$signing_dir/app-store-connect.p8"
 security create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
@@ -115,6 +125,6 @@ xcodebuild -exportArchive \
   -exportPath "$RUNNER_TEMP/VeloraExport" \
   -exportOptionsPlist "$export_options" \
   -allowProvisioningUpdates \
-  -authenticationKeyPath "$signing_dir/app-store-connect.p8" \
+  -authenticationKeyPath "$asc_key_file" \
   -authenticationKeyID "$ASC_KEY_ID" \
   -authenticationKeyIssuerID "$ASC_ISSUER_ID"
