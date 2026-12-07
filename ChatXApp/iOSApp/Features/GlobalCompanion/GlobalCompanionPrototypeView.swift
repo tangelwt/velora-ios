@@ -94,7 +94,15 @@ struct GlobalCompanionPrototypeRootView: View {
 
             VStack(spacing: 0) {
                 ZStack {
-                    screenContent
+                    if keepsDiscoverMounted {
+                        discoverScreen
+                            .opacity(isDiscoverVisible ? 1 : 0)
+                            .allowsHitTesting(isDiscoverVisible)
+                            .accessibilityHidden(!isDiscoverVisible)
+                    }
+                    if !isDiscoverVisible {
+                        screenContent
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -186,36 +194,52 @@ struct GlobalCompanionPrototypeRootView: View {
         }
     }
 
+    private var isDiscoverVisible: Bool { screen == .discover }
+
+    private var keepsDiscoverMounted: Bool {
+        // Keep the same ScrollView and search/filter state while its detail is open.
+        isDiscoverVisible || (screen == .detail && detailReturnTo == .discover && activeTab == .discover)
+    }
+
+    private var discoverScreen: some View {
+        DiscoverScreen(
+            companions: companions,
+            serverCards: serverDiscoverCards,
+            companionStats: runtime.companionStats,
+            publicUsageCounts: Dictionary(
+                runtime.publicCompanions.map { ($0.id, $0.usageCount) },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            isPro: runtime.tier == .pro && !runtime.isTrialPro,
+            isVisible: isDiscoverVisible,
+            trackVisibility: isDiscoverVisible && scenePhase == .active && !showWelcomeGift,
+            nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
+            publicPagingFailed: runtime.publicPagingFailed,
+            refreshPublicFeed: {
+                await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+            },
+            loadPublicPage: { cursor in
+                await runtime.loadNextPublicPage(cursor, using: dependencies.creatorCompanionService)
+            },
+            onNavigate: goTo,
+            onSelect: { card, destination in
+                selectedCompanion = card.profile
+                discoverAttribution = card.attribution
+                if let attribution = card.attribution {
+                    runtime.recordDiscoverOpen(attribution)
+                }
+                goTo(destination)
+            },
+            onVisibleCards: { runtime.recordDiscoverImpressions($0) },
+            onDeleteCompanion: deleteCompanion
+        )
+    }
+
     @ViewBuilder
     private var screenContent: some View {
         switch screen {
         case .discover:
-            DiscoverScreen(
-                companions: companions,
-                serverCards: serverDiscoverCards,
-                companionStats: runtime.companionStats,
-                isPro: runtime.tier == .pro && !runtime.isTrialPro,
-                trackVisibility: scenePhase == .active && !showWelcomeGift,
-                nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
-                publicPagingFailed: runtime.publicPagingFailed,
-                refreshPublicFeed: {
-                    await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
-                },
-                loadPublicPage: { cursor in
-                    await runtime.loadNextPublicPage(cursor, using: dependencies.creatorCompanionService)
-                },
-                onNavigate: goTo,
-                onSelect: { card, destination in
-                    selectedCompanion = card.profile
-                    discoverAttribution = card.attribution
-                    if let attribution = card.attribution {
-                        runtime.recordDiscoverOpen(attribution)
-                    }
-                    goTo(destination)
-                },
-                onVisibleCards: { runtime.recordDiscoverImpressions($0) },
-                onDeleteCompanion: deleteCompanion
-            )
+            EmptyView()
         case .detail:
             CharacterDetailScreen(
                 companion: selectedCompanion,
@@ -3285,11 +3309,12 @@ private struct ZoomableAvatarImage<Content: View>: View {
 private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
     let serverCards: [DiscoverCardEntry]?
-    /// Server social-proof counters by companion id; cards hide low numbers.
-    var companionStats: [String: CompanionStat] = [:]
+    let companionStats: [String: CompanionStat]
+    let publicUsageCounts: [String: Int]
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
     /// trial/legacy-plus users all still see the upsell.
     let isPro: Bool
+    let isVisible: Bool
     let trackVisibility: Bool
     let nextPublicCursor: String?
     let publicPagingFailed: Bool
@@ -3416,6 +3441,9 @@ private struct DiscoverScreen: View {
             .allowsHitTesting(false)
         }
         .refreshable { await refreshPublicFeed() }
+        .onChange(of: isVisible) { _, isVisible in
+            if !isVisible { isSearchFocused = false }
+        }
         .background(VeloraPalette.background)
         .dismissKeyboardOnTap()
     }
@@ -3558,7 +3586,7 @@ private struct DiscoverScreen: View {
         } label: {
             CompanionGridCard(
                 companion: companion,
-                stats: companionStats[companion.id],
+                usageCount: usageCount(for: companion),
                 discoverReason: card.reason,
                 showsLegacyRankingBadges: serverCards == nil
             )
@@ -3587,6 +3615,13 @@ private struct DiscoverScreen: View {
                 Label("Delete", systemImage: "trash")
             }
         }
+    }
+
+    private func usageCount(for companion: CompanionProfile) -> Int? {
+        if !companion.isOfficial, case let .published(_, publicID, _) = companion.publishState {
+            return publicUsageCounts[publicID] ?? companionStats["pub-\(publicID)"]?.users
+        }
+        return companionStats[companion.id]?.users
     }
 
     private var emptySearchState: some View {
@@ -3844,13 +3879,13 @@ func veloraCompactCount(_ n: Int) -> String {
 
 private struct CompanionGridCard: View {
     let companion: CompanionProfile
-    var stats: CompanionStat?
+    var usageCount: Int?
     var discoverReason: DiscoverFeedItem.Reason?
     var showsLegacyRankingBadges = true
 
-    /// Counts below this stay hidden — "0 likes" reads as dead, not social
-    /// proof (owner decision 2026-07-17).
-    private static let statsDisplayThreshold = 10
+    private var usageDisplayThreshold: Int {
+        companion.isOfficial || !companion.isPubliclyVisible ? 10 : 1
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -3895,14 +3930,14 @@ private struct CompanionGridCard: View {
                     // Usage count top-left (owner placement 2026-07-17):
                     // standalone bubble icon sized like the badge circle on
                     // the right (24pt), number as separate text beside it.
-                    if let stats, stats.users >= Self.statsDisplayThreshold {
+                    if let usageCount, usageCount >= usageDisplayThreshold {
                         HStack(spacing: 5) {
                             Image(systemName: "bubble.left.and.bubble.right.fill")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 24, height: 24)
                                 .background(Color.black.opacity(0.45), in: Circle())
-                            Text(Self.compactCount(stats.users))
+                            Text(Self.compactCount(usageCount))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.55), radius: 2)
