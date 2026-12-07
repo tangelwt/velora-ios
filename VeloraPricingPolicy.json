@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "currency": "USD",
+  "subscriptions": {
+    "proMonthly": {
+      "productId": "velora.pro.monthly",
+      "priceUSD": "14.99"
+    },
+    "proYearly": {
+      "productId": "velora.pro.yearly",
+      "priceUSD": "119.99",
+      "monthlyEquivalentUSD": "10.00"
+    }
+  },
+  "promotionalBenefits": {
+    "welcomeCoins": 30,
+    "newUserProTrialDays": 7,
+    "proFirstSubscriptionBonusCoins": 400,
+    "proMonthlyCoins": 600
+  },
+  "planLimits": {
+    "free": {
+      "dailyChatMin": 10,
+      "dailyChatMax": 15,
+      "companionLimit": 1,
+      "sampleTTSMessagesPerDay": 3
+    },
+    "pro": {
+      "ttsMessages": 240,
+      "companionLimit": null,
+      "memoryDays": null,
+      "totalImagesAnyQuality": 60,
+      "standardImages": 60,
+      "premiumImages": 60,
+      "officialLive2D": true,
+      "includedVideo5s": 0
+    }
+  },
+  "coinPacks": {
+    "tiny": {
+      "productId": "velora.pack.coin.tiny",
+      "coins": 100,
+      "priceUSD": "1.49"
+    },
+    "small": {
+      "productId": "velora.pack.coin.small",
+      "coins": 500,
+      "priceUSD": "5.99"
+    },
+    "medium": {
+      "productId": "velora.pack.coin.medium",
+      "coins": 1200,
+      "priceUSD": "11.99"
+    },
+    "large": {
+      "productId": "velora.pack.coin.large",
+      "coins": 3000,
+      "priceUSD": "24.99"
+    },
+    "whale": {
+      "productId": "velora.pack.coin.whale",
+      "coins": 8000,
+      "priceUSD": "54.99"
+    },
+    "legend": {
+      "productId": "velora.pack.coin.legend",
+      "coins": 16000,
+      "priceUSD": "99.99"
+    }
+  },
+  "coinCosts": {
+    "standardImage": 30,
+    "premiumImage": 30,
+    "video5s": 300,
+    "video10s": 600,
+    "extraTTSMessage": 10
+  }
+}

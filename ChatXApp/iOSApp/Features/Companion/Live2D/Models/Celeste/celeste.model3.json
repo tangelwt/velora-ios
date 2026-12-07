@@ -1,0 +1,31 @@
+{
+    "Version": 3,
+    "FileReferences": {
+        "Moc": "celeste.moc3",
+        "Textures": [
+            "texture_00.png",
+            "texture_01.png",
+            "texture_02.png",
+            "texture_03.png"
+        ],
+        "Physics": "celeste.physics3.json",
+        "DisplayInfo": "celeste.cdi3.json"
+    },
+    "Groups": [
+        {
+            "Target": "Parameter",
+            "Name": "EyeBlink",
+            "Ids": [
+                "ParamEyeLOpen",
+                "ParamEyeROpen"
+            ]
+        },
+        {
+            "Target": "Parameter",
+            "Name": "LipSync",
+            "Ids": [
+                "ParamMouthOpenY"
+            ]
+        }
+    ]
+}

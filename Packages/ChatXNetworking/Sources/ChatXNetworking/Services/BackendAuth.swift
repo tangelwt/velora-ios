@@ -1,0 +1,14 @@
+import Foundation
+
+/// Adds the short-lived server session issued after App Store installation verification.
+public enum BackendAuth {
+    public static var authorizationHeader: String? {
+        guard let token = BackendCredentialStore.token, !token.isEmpty else { return nil }
+        return "Bearer \(token)"
+    }
+
+    public static func attach(to request: inout URLRequest) {
+        guard let authorizationHeader else { return }
+        request.setValue(authorizationHeader, forHTTPHeaderField: "Authorization")
+    }
+}

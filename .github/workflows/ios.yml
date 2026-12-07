@@ -1,0 +1,70 @@
+name: Velora iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: Upload to internal TestFlight
+        type: boolean
+        default: false
+      marketing_version:
+        description: App version for the TestFlight upload
+        type: string
+        default: '1.0.1'
+      build_number:
+        description: Build number for the TestFlight upload
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: Build Velora for iPhone
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Verify unsigned device build
+        if: ${{ !inputs.upload_testflight }}
+        run: |
+          xcodebuild build \
+            -project Velora.xcodeproj \
+            -scheme Velora \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/VeloraDerivedData" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Install Xcode project tooling
+        if: ${{ inputs.upload_testflight && github.ref == 'refs/heads/main' }}
+        run: gem install --user-install --no-document xcodeproj --version 1.27.0
+
+      - name: Archive and upload to internal TestFlight
+        if: ${{ inputs.upload_testflight }}
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash ci/testflight.sh

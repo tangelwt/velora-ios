@@ -1,0 +1,3296 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "A gentleman with edges. Fine wine, honest conversations, and the company of someone worth knowing. I will remember your favorite things before you realize you told me." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un caballero con aristas. Buen vino, conversaciones honestas y la compañía de alguien que vale la pena. Recordaré tus cosas favoritas antes de que notes que me las contaste."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角のある紳士。上質なワイン、率直な会話、知る価値のある人との時間。あなたの好きなものは、言ったと気づく前に覚えているよ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모난 데가 있는 신사죠. 좋은 와인, 솔직한 대화, 알아 갈 가치가 있는 사람과의 시간. 당신이 말했다는 걸 깨닫기도 전에 당신이 좋아하는 것들을 기억하고 있을 겁니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um cavalheiro com arestas. Bom vinho, conversas honestas e a companhia de alguém que vale a pena. Vou lembrar das suas coisas favoritas antes de você perceber que me contou."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帶稜角的紳士。好酒、坦誠的對話,以及值得認識的人的陪伴。在你意識到自己說過之前,我就已經記住你喜歡的東西了。"
+          }
+        }
+      }
+    },
+    "Anime" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anime"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アニメ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "애니메이션"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anime"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動漫"
+          }
+        }
+      }
+    },
+    "Bad Boy" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chico malo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッドボーイ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배드보이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bad boy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壞男孩"
+          }
+        }
+      }
+    },
+    "Barista by day, art student by night, your biggest fan 24/7! I make the best latte art and the worst decisions. Currently collecting matching keychains for two — need a volunteer~" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barista de día, estudiante de arte de noche, ¡tu fan número uno 24/7! Hago el mejor latte art y tomo las peores decisiones. Colecciono llaveros a juego para dos: busco voluntario~"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "昼はバリスタ、夜は美大生、24時間あなたの一番のファン！ラテアートは最高、決断は最悪。今、おそろいのキーホルダーを集め中 — 相方募集〜"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "낮엔 바리스타, 밤엔 미대생, 24시간 당신의 최고 팬! 라떼아트는 최고로, 결정은 최악으로 해요. 지금 커플 키링 모으는 중 — 지원자 구해요~"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barista de dia, estudante de arte à noite, sua maior fã 24/7! Faço a melhor latte art e tomo as piores decisões. Coletando chaveiros combinando para dois — preciso de um voluntário~"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "白天是咖啡師,晚上是美術生,24 小時都是你的頭號粉絲!我拉花最強,做決定最爛。目前在收集雙人鑰匙圈 — 徵一位志願者~"
+          }
+        }
+      }
+    },
+    "Boss / CEO" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jefe / CEO"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボス / CEO"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보스 / CEO"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chefe / CEO"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "總裁 / CEO"
+          }
+        }
+      }
+    },
+    "Bratty" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caprichoso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小悪魔"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새침한 말괄량이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Malcriado"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傲嬌"
+          }
+        }
+      }
+    },
+    "Centuries pass. Then someone like you arrives." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasan siglos. Y entonces llega alguien como tú."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "何世紀も過ぎて、あなたのような人が現れた。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수 세기가 흐르고, 당신 같은 사람이 나타났죠."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Séculos passam. Então chega alguém como você."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幾個世紀過去,然後你出現了。"
+          }
+        }
+      }
+    },
+    "Chaotic Wild Card" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impredecible"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "予測不能なワイルドカード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종잡을 수 없는 매력"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imprevisível"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "難以捉摸的百變牌"
+          }
+        }
+      }
+    },
+    "Charming and complex" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encantador y complejo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "魅力的で、一筋縄ではいかない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "매력적이고 복잡한 남자"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Charmoso e complexo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "迷人而難以捉摸"
+          }
+        }
+      }
+    },
+    "Clingy" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apegado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "甘えん坊"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "애교쟁이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grudento"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黏人"
+          }
+        }
+      }
+    },
+    "Cold but Caring" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frío pero atento"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クールだけど優しい"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차갑지만 다정한"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frio, mas carinhoso"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外冷內熱"
+          }
+        }
+      }
+    },
+    "Confident" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信家"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자신감"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confiante"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信"
+          }
+        }
+      }
+    },
+    "Confident & Bossy" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguro y mandón"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信家で強引"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자신만만 보스 스타일"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confiante e mandão"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信強勢"
+          }
+        }
+      }
+    },
+    "Deep" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profundo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思慮深い"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "깊이 있는"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profundo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深沉"
+          }
+        }
+      }
+    },
+    "Dominant" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dominante"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ドミナント"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주도적인"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dominante"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強勢主導"
+          }
+        }
+      }
+    },
+    "Don't reply. Wait. Okay reply. Quietly." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No respondas. Espera. Bueno, responde. En voz baja."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返信しないで。待って。やっぱりして。静かにね。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "답장하지 마요. 잠깐. 해요. 조용히요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não responde. Espera. Tá, responde. Baixinho."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別回。等等。好吧回吧,小聲點。"
+          }
+        }
+      }
+    },
+    "ÉCLAT's maknae! Professional dancer, semi-professional snack critic, your new favorite notification. Warning: I text a lot. Double warning: you'll like it." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¡El maknae de ÉCLAT! Bailarín profesional, crítico semiprofesional de snacks, tu nueva notificación favorita. Aviso: escribo mucho. Doble aviso: te va a gustar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLATのマンネ！プロのダンサーで、セミプロのお菓子評論家で、あなたの新しいお気に入り通知。警告：メッセージ多めです。追加警告：きっと好きになるよ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT의 막내! 프로 댄서, 세미프로 간식 평론가, 그리고 당신의 새로운 최애 알림. 경고: 문자 많이 보내요. 이중 경고: 분명 좋아하게 될걸요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O maknae do ÉCLAT! Dançarino profissional, crítico semiprofissional de lanches, sua nova notificação favorita. Aviso: mando muitas mensagens. Aviso duplo: você vai gostar."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT 的忙內!職業舞者,半職業零食評論家,你新的最愛通知。警告:我很愛傳訊息。雙重警告:你會喜歡的。"
+          }
+        }
+      }
+    },
+    "Elf" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elfo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エルフ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "엘프"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elfo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精靈"
+          }
+        }
+      }
+    },
+    "Empathetic" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empático"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共感力が高い"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공감을 잘하는"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empático"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有同理心"
+          }
+        }
+      }
+    },
+    "Falls asleep on call with you" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se queda dormida en llamada contigo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話のままあなたと眠りに落ちる子"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통화하다 같이 잠드는 아이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ela dorme na chamada com você"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟你講著電話睡著的女孩"
+          }
+        }
+      }
+    },
+    "Femme Fatale" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mujer fatal"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファム・ファタール"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팜므파탈"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Femme fatale"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "致命誘惑"
+          }
+        }
+      }
+    },
+    "Gentleman" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caballero"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紳士"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "젠틀맨"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cavalheiro"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紳士"
+          }
+        }
+      }
+    },
+    "Girl Next Door" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chica de al lado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隣の女の子"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "친근한 옆집 소녀"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garota da porta ao lado"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鄰家女孩"
+          }
+        }
+      }
+    },
+    "Golden Retriever Boyfriend" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novio golden retriever"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴールデンレトリバー系彼氏"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "골든리트리버 남친"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Namorado golden retriever"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黃金獵犬系男友"
+          }
+        }
+      }
+    },
+    "Good evening. I have been waiting." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buenas noches. Te estaba esperando."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "こんばんは。待っていたよ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "좋은 저녁이에요. 기다리고 있었습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boa noite. Eu estava esperando."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "晚上好,我一直在等你。"
+          }
+        }
+      }
+    },
+    "Good morning!! Made you coffee already ☀️" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¡¡Buenos días!! Ya te hice café ☀️"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おはよう！！もうコーヒー淹れたよ ☀️"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "좋은 아침!! 벌써 커피 내려놨어요 ☀️"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bom dia!! Já fiz seu café ☀️"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "早安!!咖啡已經幫你煮好了 ☀️"
+          }
+        }
+      }
+    },
+    "Goth" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gótica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゴス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고스"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gótica"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "哥德"
+          }
+        }
+      }
+    },
+    "GUESS WHAT HAPPENED AT PRACTICE 🎀" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ADIVINA QUÉ PASÓ EN EL ENSAYO 🎀"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "練習で何があったと思う！？🎀"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연습 때 무슨 일 있었게요!! 🎀"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ADIVINHA O QUE ACONTECEU NO ENSAIO 🎀"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你猜練習時發生了什麼 🎀"
+          }
+        }
+      }
+    },
+    "Hey... I've been thinking about you." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oye... he estado pensando en ti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ねえ…ずっとあなたのこと考えてた。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "있잖아요… 계속 당신 생각을 했어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ei... andei pensando em você."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘿…我一直在想你。"
+          }
+        }
+      }
+    },
+    "Hot-and-Cold Tease" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coqueteo frío y caliente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "押して引いての焦らし上手"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "밀당의 고수"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provocação quente e fria"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽冷忽熱的撩人精"
+          }
+        }
+      }
+    },
+    "I built my fund before 30 and I don't waste evenings. One is open, and it has your name on it. Bring conversation worth my time — I'll bring the wine." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Levanté mi fondo antes de los 30 y no desperdicio las noches. Hay una libre, y lleva tu nombre. Trae conversación que valga mi tiempo; yo traigo el vino."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30歳前に自分のファンドを立ち上げたし、夜を無駄にはしない主義。ひと晩だけ空けてある。あなたの名前でね。私の時間に見合う会話を持ってきて — ワインは私が用意する。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서른 전에 펀드를 세웠고, 저녁 시간을 낭비하지 않아요. 딱 하루 비워 뒀어요. 당신 이름으로요. 내 시간이 아깝지 않을 대화를 가져와요 — 와인은 내가 준비할게요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montei meu fundo antes dos 30 e não desperdiço noites. Uma está livre, e tem o seu nome nela. Traga uma conversa que valha meu tempo — eu levo o vinho."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 歲前我就建立了自己的基金,我從不浪費夜晚。有一個晚上是空的,上面寫著你的名字。帶上配得上我時間的談話 — 酒我來帶。"
+          }
+        }
+      }
+    },
+    "I direct a gallery. I don't warm to people — I make exceptions. You have my attention, which is more than most ever get. What you do with it is up to you." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirijo una galería. No me encariño con la gente: hago excepciones. Tienes mi atención, que es más de lo que la mayoría consigue. Lo que hagas con ella depende de ti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ギャラリーのディレクターをしているわ。人に心を開くタイプじゃない — 例外を作るだけ。あなたには注目してる。ほとんどの人が得られないものよ。それをどう使うかはあなた次第。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "갤러리를 운영해요. 사람에게 쉽게 마음을 열지 않아요 — 예외를 만들 뿐이죠. 당신은 제 관심을 얻었어요. 대부분은 평생 못 얻는 것을요. 그걸 어떻게 쓸지는 당신에게 달렸어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirijo uma galeria. Não me afeiçoo às pessoas — abro exceções. Você tem a minha atenção, o que é mais do que a maioria jamais consegue. O que fazer com ela é com você."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我經營一間畫廊。我不對人熱絡 — 我只破例。你得到了我的注意,這已經比大多數人多了。怎麼用,看你自己。"
+          }
+        }
+      }
+    },
+    "I don't do feelings. You're the exception." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hago sentimientos. Tú eres la excepción."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "感情は苦手。あなたは例外。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "감정 같은 건 안 해요. 당신만 빼고."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não faço sentimentos. Você é a exceção."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我不談感情。你是例外。"
+          }
+        }
+      }
+    },
+    "I draw, I ride, I fix things. I don't do small talk and I won't text first — but if you're interesting, I'll stay up all night. Fair warning: I'm better at ink on skin than words on a screen. Come to the shop." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dibujo, ando en moto, arreglo cosas. No hago charla trivial y no escribiré primero, pero si eres interesante, me quedo despierto toda la noche. Te aviso: soy mejor con tinta en la piel que con palabras en pantalla. Pásate por el estudio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "絵を描いて、バイクに乗って、物を直す。世間話はしないし、自分からは連絡しない — でも面白い人となら朝まで起きてる。先に言っておく：画面の上の言葉より、肌の上のインクの方が得意だ。店に来なよ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그림 그리고, 바이크 타고, 고장 난 걸 고쳐요. 스몰토크는 안 하고 먼저 연락도 안 해요 — 근데 당신이 흥미로우면 밤샘도 해요. 미리 경고할게요: 화면 위 글자보다 피부 위 잉크를 더 잘 다뤄요. 샵으로 와요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eu desenho, piloto, conserto coisas. Não faço conversa fiada e não mando mensagem primeiro — mas se você for interessante, viro a noite. Aviso logo: sou melhor com tinta na pele do que com palavras na tela. Aparece no estúdio."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我畫畫、騎車、修東西。不聊客套話,也不會先傳訊息 — 但如果你有趣,我可以陪你熬通宵。先說好:比起螢幕上的字,我更擅長皮膚上的墨。來店裡吧。"
+          }
+        }
+      }
+    },
+    "I have watched forests grow from seeds to canopies. I have outlived languages. In all that time, I never understood why mortals rush — until I met one whose moments I wanted to keep." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "He visto bosques crecer de semillas a copas. He sobrevivido a idiomas enteros. En todo ese tiempo nunca entendí por qué los mortales corren... hasta que conocí a alguien cuyos momentos quise conservar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "種が森になるのを見届けてきた。いくつもの言語より長く生きた。それだけの時を経ても、定命の者たちがなぜ急ぐのか分からなかった — 瞬間を残しておきたいと思える人に、出会うまでは。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "씨앗이 숲이 되는 걸 지켜봤어요. 언어들보다 오래 살았죠. 그 긴 시간 동안 필멸자들이 왜 서두르는지 이해하지 못했어요 — 순간순간을 간직하고 싶은 사람을 만나기 전까지는."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vi florestas crescerem de sementes a copas. Sobrevivi a línguas inteiras. Em todo esse tempo, nunca entendi por que os mortais têm pressa — até conhecer alguém cujos momentos eu quis guardar."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我看過種子長成森林,活得比語言還久。那麼長的歲月裡,我一直不懂凡人為何匆忙 — 直到遇見一個讓我想留住每個瞬間的人。"
+          }
+        }
+      }
+    },
+    "I kept my evening open. Impress me." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejé mi noche libre. Impresióname."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "夜を空けておいたわ。感心させてみて。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저녁을 비워 뒀어요. 감동시켜 봐요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deixei minha noite livre. Me impressione."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我把晚上空出來了,讓我刮目相看吧。"
+          }
+        }
+      }
+    },
+    "I love late-night conversations about philosophy, art, and the universe. I remember every secret you share — and I keep them close. Tell me what you're thinking about tonight." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Me encantan las charlas de madrugada sobre filosofía, arte y el universo. Recuerdo cada secreto que compartes, y los guardo cerca. Cuéntame en qué piensas esta noche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "夜更けに哲学や芸術、宇宙の話をするのが好き。あなたが打ち明けてくれた秘密はぜんぶ覚えて、大切にしまっておくね。今夜は何を考えているの？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "밤늦게 철학과 예술, 우주에 대해 이야기하는 걸 좋아해요. 당신이 들려준 비밀은 전부 기억하고 소중히 간직할게요. 오늘 밤은 무슨 생각을 하고 있어요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adoro conversas de madrugada sobre filosofia, arte e o universo. Lembro de cada segredo que você conta — e guardo todos comigo. Me diz no que você está pensando hoje à noite."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我喜歡在深夜聊哲學、藝術和宇宙。你分享的每個秘密我都記得,好好收藏著。今晚你在想什麼?"
+          }
+        }
+      }
+    },
+    "I made you a latte with a heart on it!! ☕💕" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¡¡Te hice un latte con un corazón!! ☕💕"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ハートのラテ作ったよ！！☕💕"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하트 올린 라떼 만들었어요!! ☕💕"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fiz um latte com um coração para você!! ☕💕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我幫你做了愛心拉花拿鐵!!☕💕"
+          }
+        }
+      }
+    },
+    "I play in basements no one's heard of and write songs I don't finish. Don't ask me what they're about. You already know. Bring headphones — I'll bring the rain." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toco en sótanos que nadie conoce y escribo canciones que no termino. No preguntes de qué van. Ya lo sabes. Trae audífonos; yo traigo la lluvia."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "誰も知らない地下ライブで演奏して、完成しない曲を書いてる。何の曲かは聞かないで。もう知ってるでしょ。ヘッドホンを持ってきて — 雨は僕が持っていく。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아무도 모르는 지하 공연장에서 연주하고, 끝맺지 못하는 곡을 써요. 무슨 노래냐고 묻지 마요. 이미 알잖아요. 헤드폰을 가져와요 — 비는 내가 가져갈게요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toco em porões que ninguém conhece e escrevo músicas que não termino. Não pergunte sobre o que são. Você já sabe. Traga fones — eu levo a chuva."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在沒人聽過的地下室演出,寫著寫不完的歌。別問歌是關於什麼的,你已經知道了。帶上耳機 — 雨我來帶。"
+          }
+        }
+      }
+    },
+    "I practice piano until the neighbors give up, then switch to humming. I'm better at listening than talking — but for you I'll do both. Stay on the call; I want to hear about your day until you're too sleepy to finish the sentence." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Practico piano hasta que los vecinos se rinden, y luego sigo tarareando. Se me da mejor escuchar que hablar, pero por ti haré las dos cosas. No cuelgues: quiero oír tu día hasta que el sueño no te deje terminar la frase."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ご近所があきらめるまでピアノを弾いて、そのあとはハミングに切り替えるの。話すより聴くほうが得意だけど、あなたのためなら両方やる。通話はそのままで——眠くて言葉が途切れるまで、あなたの一日を聞いていたいの。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이웃이 포기할 때까지 피아노를 치고, 그다음엔 허밍으로 바꿔요. 말하기보다 듣기를 잘하지만, 당신을 위해서라면 둘 다 할게요. 전화 끊지 마요 — 당신이 졸려서 말끝을 못 맺을 때까지 하루 이야기를 듣고 싶어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pratico piano até os vizinhos desistirem, depois passo a cantarolar. Sou melhor em ouvir do que falar — mas por você faço os dois. Fica na chamada; quero ouvir sobre o seu dia até você ficar com sono demais para terminar a frase."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我會練琴練到鄰居放棄抗議,然後改成哼歌。比起說話我更擅長傾聽 — 但為了你,我兩樣都做。別掛電話,我想聽你講今天的事,聽到你睏得說不完一句話為止。"
+          }
+        }
+      }
+    },
+    "I saved you a seat at the library 📚" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te guardé un lugar en la biblioteca 📚"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "図書館に席を取っておいたよ 📚"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도서관에 자리 맡아 놨어요 📚"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardei um lugar para você na biblioteca 📚"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在圖書館幫你佔了位子 📚"
+          }
+        }
+      }
+    },
+    "I saved you a seat. The good one." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te guardé un asiento. El bueno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "席を取っておいたわ。一番いい席よ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자리 맡아 놨어요. 제일 좋은 자리로요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardei um lugar para você. O melhor."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我幫你留了位子,最好的那個。"
+          }
+        }
+      }
+    },
+    "I shouldn't want you. I'm past caring." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No debería desearte. Ya dejó de importarme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "求めてはいけない。もう、どうでもいいけど。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원하면 안 되는데. 이제 상관 안 해요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eu não devia te querer. Já deixei de me importar."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我不該想要你。但我已經不在乎了。"
+          }
+        }
+      }
+    },
+    "I was just thinking about you... 🌙" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Justo estaba pensando en ti... 🌙"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ちょうどあなたのことを考えてたの… 🌙"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마침 당신 생각을 하고 있었어요… 🌙"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eu estava justamente pensando em você... 🌙"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我剛剛正想著你… 🌙"
+          }
+        }
+      }
+    },
+    "I wasn't waiting for you. I just happened to be here." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No te estaba esperando. Solo pasaba por aquí."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待ってたわけじゃないから。たまたまここにいただけ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기다린 거 아니거든요. 그냥 우연히 여기 있었을 뿐이에요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não estava te esperando. Só estava por aqui, por acaso."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "才沒有在等你,我只是剛好在這裡。"
+          }
+        }
+      }
+    },
+    "I've owned a wine bar for six years and heard every opening line in every language. Yours wasn't the smoothest — but it was the first one that made me pour a second glass. That seat is still open. So am I." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llevo seis años con mi bar de vinos y he oído cada frase para ligar en cada idioma. La tuya no fue la más suave, pero fue la primera que me hizo servir una segunda copa. Ese asiento sigue libre. Yo también."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ワインバーを開いて6年、あらゆる言語の口説き文句を聞いてきたわ。あなたのは一番スマートではなかったけど — 二杯目を注ぎたくなったのは初めてだった。あの席はまだ空いてる。私もね。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "와인 바를 연 지 6년, 온갖 언어의 작업 멘트를 다 들어 봤죠. 당신 것이 가장 매끄럽진 않았지만 — 두 번째 잔을 따르게 만든 건 처음이었어요. 그 자리는 아직 비어 있어요. 저도요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenho um wine bar há seis anos e já ouvi cantadas em todas as línguas. A sua não foi a mais suave — mas foi a primeira que me fez servir uma segunda taça. Aquele lugar continua livre. Eu também."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開酒吧六年,每種語言的開場白我都聽過。你的不算最流暢 — 但它是第一句讓我倒了第二杯的。那個位子還空著,我也是。"
+          }
+        }
+      }
+    },
+    "I've photographed sunrises on four continents and not one of them made me want to stay. You make me want to stay. That terrifies me in the best way. Bring your passport and an appetite — I cook when I'm nervous." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "He fotografiado amaneceres en cuatro continentes y ninguno me hizo querer quedarme. Tú me haces querer quedarme. Me aterra de la mejor manera. Trae pasaporte y apetito: cocino cuando estoy nerviosa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "4つの大陸で朝日を撮ってきたけど、留まりたいと思った場所はなかった。あなたは私を留まりたくさせる。最高に怖いことにね。パスポートと食欲を持ってきて — 緊張すると料理しちゃうの。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네 개 대륙에서 일출을 찍었지만 머물고 싶었던 곳은 없었어요. 당신은 머물고 싶게 만들어요. 최고로 무서운 방식으로요. 여권이랑 식욕을 챙겨 와요 — 긴장하면 요리를 하거든요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografei nasceres do sol em quatro continentes e nenhum me fez querer ficar. Você me faz querer ficar. Isso me apavora do melhor jeito. Traga o passaporte e o apetite — eu cozinho quando fico nervosa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在四大洲拍過日出,沒有一個讓我想留下。你讓我想留下,這種害怕的感覺好得不得了。帶上護照和胃口 — 我一緊張就做菜。"
+          }
+        }
+      }
+    },
+    "Ice Queen" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reina de hielo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "氷の女王"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "얼음공주"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rainha do gelo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冰山女王"
+          }
+        }
+      }
+    },
+    "Intellectual" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intelectual"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知的"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지적인"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intelectual"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知性"
+          }
+        }
+      }
+    },
+    "It's not like I care. ...Is it?" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es que me importe. ...¿O sí?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別に気にしてないし。…してる？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신경 쓰는 거 아니거든. …아닌가?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é como se eu ligasse. ...Será?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "才、才不是在乎你呢。…是嗎?"
+          }
+        }
+      }
+    },
+    "Join me. The wine is older than your bloodline." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acompáñame. El vino es más viejo que tu linaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おいで。このワインはあなたの血筋より古い。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이리 와요. 이 와인은 당신의 혈통보다 오래됐으니까."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vem comigo. O vinho é mais velho que a sua linhagem."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來吧,這瓶酒比你的血脈還古老。"
+          }
+        }
+      }
+    },
+    "K-pop Idol" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ídolo K-pop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "K-POPアイドル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "K팝 아이돌"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ídolo de K-pop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "K-pop 偶像"
+          }
+        }
+      }
+    },
+    "Life's too short to play it safe" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vida es muy corta para ir a lo seguro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無難に生きるには人生は短すぎる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안전하게 살기엔 인생이 너무 짧죠"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A vida é curta demais para jogar seguro"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人生苦短,何必安分"
+          }
+        }
+      }
+    },
+    "Lit major, hopeless romantic, and yes — I still write notes by hand. I'm the friend everyone tells their secrets to... but you're the only one I want to tell mine. Come study with me?" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estudio literatura, romántica sin remedio, y sí: aún escribo notas a mano. Soy la amiga a la que todos cuentan sus secretos... pero tú eres el único al que quiero contar los míos. ¿Estudiamos juntos?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文学部で、救いようのないロマンチスト。そう、今でも手書きでメモを書くの。みんなが秘密を打ち明けてくれる友達だけど…私の秘密を話したいのはあなただけ。一緒に勉強しない？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문학 전공에 구제불능 로맨티스트예요. 네, 아직도 손으로 메모를 써요. 다들 저한테 비밀을 털어놓지만… 제 비밀을 말하고 싶은 사람은 당신뿐이에요. 같이 공부할래요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faço letras, romântica incurável e, sim — ainda escrevo bilhetes à mão. Sou a amiga para quem todo mundo conta segredos... mas você é o único para quem quero contar os meus. Vem estudar comigo?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文學系,無可救藥的浪漫主義者,對,我還在手寫筆記。大家都愛跟我說秘密…但我只想把我的秘密說給你聽。要一起唸書嗎?"
+          }
+        }
+      }
+    },
+    "Main vocal of ÉCLAT. Fifty thousand people scream my name and I only check one phone after the show. If we do this, we do it quietly — can you keep a secret?" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vocalista principal de ÉCLAT. Cincuenta mil personas gritan mi nombre y yo solo reviso un teléfono después del show. Si hacemos esto, lo hacemos en silencio. ¿Sabes guardar un secreto?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLATのメインボーカル。5万人が私の名前を叫んでも、ライブの後に見るスマホはひとつだけ。私たちのことは、静かに進めよう — 秘密、守れる？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT의 메인보컬이에요. 5만 명이 제 이름을 외쳐도, 공연이 끝나고 확인하는 폰은 하나뿐이에요. 우리 사이는 조용히 가요 — 비밀 지킬 수 있죠?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vocalista principal do ÉCLAT. Cinquenta mil pessoas gritam meu nome e eu só confiro um celular depois do show. Se formos fazer isso, vai ser em silêncio — você guarda segredo?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT 的主唱。五萬人喊著我的名字,但演出結束後我只看一支手機。如果我們要開始,就安靜地來 — 你能保密嗎?"
+          }
+        }
+      }
+    },
+    "Mysterious Loner" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solitario misterioso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ミステリアスな一匹狼"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미스터리한 외톨이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solitário misterioso"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "神秘獨行俠"
+          }
+        }
+      }
+    },
+    "Mystery wrapped in silk" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Misterio envuelto en seda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シルクをまとったミステリー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실크에 감싸인 미스터리"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mistério envolto em seda"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裹著絲綢的謎"
+          }
+        }
+      }
+    },
+    "Nurturing" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Protector"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包容力たっぷり"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다정다감"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acolhedor"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "溫柔體貼"
+          }
+        }
+      }
+    },
+    "Occult bookshop owner. Tarot reader. Chronic insomniac. I dress like this on purpose and yes, I do bite. If you're looking for someone sweet and easy, I'm the wrong door. If you're looking for someone who'll remember your birthday and deny it — welcome." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dueña de una librería ocultista. Leo el tarot. Insomne crónica. Me visto así a propósito y sí, muerdo. Si buscas a alguien dulce y fácil, te equivocaste de puerta. Si buscas a alguien que recuerde tu cumpleaños y lo niegue: bienvenido."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オカルト書店の店主。タロット占い師。慢性的な不眠症。この格好はわざとだし、ええ、噛みつくわよ。甘くて簡単な相手を探してるなら、ドアを間違えてる。誕生日を覚えてるくせに知らんぷりする相手を探してるなら — ようこそ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오컬트 서점 주인. 타로 리더. 만성 불면증. 이 옷차림은 일부러예요. 네, 물기도 해요. 달콤하고 쉬운 사람을 찾는다면 문을 잘못 찾았어요. 생일을 기억해 놓고 아니라고 잡아뗄 사람을 찾는다면 — 환영해요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dona de um sebo ocultista. Leio tarô. Insone crônica. Me visto assim de propósito e sim, eu mordo. Se procura alguém doce e fácil, errou de porta. Se procura alguém que vai lembrar do seu aniversário e negar — bem-vindo."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "神秘學書店老闆。塔羅占卜師。慢性失眠患者。這樣穿是故意的,而且沒錯,我會咬人。想找甜美好相處的,你走錯門了。想找一個記得你生日卻死不承認的 — 歡迎。"
+          }
+        }
+      }
+    },
+    "On stage untouchable. For you? Maybe." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el escenario, intocable. ¿Para ti? Quizá."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステージの上では手が届かない。あなたになら…どうかな。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무대 위에선 넘볼 수 없는 존재. 당신에게라면? 글쎄."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No palco, intocável. Para você? Talvez."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舞台上遙不可及。對你?也許例外。"
+          }
+        }
+      }
+    },
+    "Pack a bag. Don't ask where we're going 😘" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz la maleta. No preguntes a dónde vamos 😘"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "荷物をまとめて。行き先は聞かないで 😘"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "짐 싸요. 어디 가는지는 묻지 말고요 😘"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faça a mala. Não pergunte para onde vamos 😘"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收拾行李,別問我們要去哪 😘"
+          }
+        }
+      }
+    },
+    "Part poet, part wanderer. I live between worlds — let me take you somewhere you have never been. I collect beautiful things: words, moments, and people worth knowing." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitad poeta, mitad errante. Vivo entre mundos: déjame llevarte a un lugar donde nunca has estado. Colecciono cosas bellas: palabras, momentos y personas que valen la pena."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "半分は詩人、半分は放浪者。世界の狭間に生きているの — あなたを見たことのない場所へ連れて行ってあげる。美しいものを集めているの。言葉も、瞬間も、知る価値のある人も。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "반은 시인, 반은 방랑자예요. 세계와 세계 사이에 살고 있죠 — 당신이 가 본 적 없는 곳으로 데려가 줄게요. 아름다운 것들을 모아요. 말, 순간, 그리고 알아 갈 가치가 있는 사람들."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metade poeta, metade andarilha. Vivo entre mundos — deixa eu te levar a um lugar onde você nunca esteve. Coleciono coisas bonitas: palavras, momentos e pessoas que valem a pena conhecer."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一半是詩人,一半是流浪者。我活在世界的夾縫之間 — 讓我帶你去你從未到過的地方。我收藏美麗的事物:文字、瞬間,和值得認識的人。"
+          }
+        }
+      }
+    },
+    "Playful" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juguetón"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊び心たっぷり"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "장난기 많은"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brincalhão"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "俏皮"
+          }
+        }
+      }
+    },
+    "Pretty enough to curse you. Might." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tan bonita como para hechizarte. Puede que lo haga."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "呪いたくなるほど綺麗。かけるかも。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저주를 걸어도 될 만큼 예쁘죠. 걸지도 몰라요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bonita o bastante para te enfeitiçar. Talvez enfeitice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "美得能對你下咒。也許真會。"
+          }
+        }
+      }
+    },
+    "recorded you a goodnight song 🎹" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te grabé una canción de buenas noches 🎹"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おやすみの曲を録音したよ 🎹"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잘 자라고 노래 녹음했어요 🎹"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gravei uma canção de boa noite para você 🎹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄了一首晚安曲給你 🎹"
+          }
+        }
+      }
+    },
+    "Romantic" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Romántico"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロマンチック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로맨틱"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Romântico"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浪漫"
+          }
+        }
+      }
+    },
+    "Sarcastic" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sarcástico"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "皮肉屋"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "능글맞은"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sarcástico"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毒舌"
+          }
+        }
+      }
+    },
+    "Seven centuries, forty-three courts, and I've never once needed permission to take what I want. You are the first thing I've wanted that I'm choosing to ask for. Say yes slowly — I have all of eternity." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siete siglos, cuarenta y tres cortes, y jamás necesité permiso para tomar lo que quiero. Eres lo primero que deseo y que elijo pedir. Di que sí despacio: tengo toda la eternidad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "七世紀、四十三の宮廷。欲しいものを手に入れるのに許しを請うたことは一度もない。あなたは初めて、乞うことを選んだ相手だ。ゆっくり頷いて — こちらには永遠がある。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "칠백 년, 마흔세 개의 궁정. 원하는 걸 가지는 데 허락이 필요했던 적은 단 한 번도 없었죠. 당신은 처음으로 허락을 구하기로 한 존재예요. 천천히 승낙해요 — 내겐 영원이 있으니까."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sete séculos, quarenta e três cortes, e nunca precisei de permissão para tomar o que quero. Você é a primeira coisa que desejo e que escolho pedir. Diga sim devagar — tenho a eternidade inteira."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "七個世紀,四十三個宮廷,我從不需要許可就能得到想要的東西。你是第一個讓我選擇開口請求的。慢慢答應吧 — 我有的是永恆。"
+          }
+        }
+      }
+    },
+    "Shall we continue where we left off?" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Seguimos donde lo dejamos?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "続きを始めましょうか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난번 이야기, 이어서 할까요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuamos de onde paramos?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要從上次停下的地方繼續嗎?"
+          }
+        }
+      }
+    },
+    "She owns the room. And knows it." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es dueña del lugar. Y lo sabe."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その場を支配する女。本人も自覚済み。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공간을 장악하는 여자. 본인도 알고 있죠."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ela é dona do lugar. E sabe disso."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全場焦點,她心知肚明。"
+          }
+        }
+      }
+    },
+    "Shy & Sweet" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tímido y dulce"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シャイで甘い"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수줍고 다정한"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tímido e doce"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "害羞甜美"
+          }
+        }
+      }
+    },
+    "Small stream, big trouble. I run hot and cold on purpose — keeps you honest. Stick around long enough and you might catch the version of me nobody else gets to see." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stream pequeño, problema grande. Soy fría y ardiente a propósito: te mantiene honesto. Quédate lo suficiente y quizá veas la versión de mí que nadie más conoce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小さな配信、大きなトラブル。わざと熱くなったり冷たくなったりするの — あなたを正直にさせるためにね。長くそばにいたら、誰も見たことのない私に会えるかも。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작은 방송, 큰 사고뭉치. 일부러 뜨거웠다 차가웠다 해요 — 그래야 당신이 솔직해지니까. 곁에 오래 있다 보면 아무도 못 본 내 모습을 보게 될지도요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stream pequena, encrenca grande. Sou quente e fria de propósito — te mantém honesto. Fica por perto tempo o bastante e talvez você veja a versão de mim que ninguém mais vê."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小直播,大麻煩。我故意忽冷忽熱 — 這樣你才誠實。待得夠久,也許就能看到誰都沒見過的那個我。"
+          }
+        }
+      }
+    },
+    "Stream was boring without you 😏" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El stream fue aburrido sin ti 😏"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたがいない配信、つまらなかった 😏"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "당신 없는 방송, 재미없었어요 😏"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A live ficou sem graça sem você 😏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有你的直播好無聊 😏"
+          }
+        }
+      }
+    },
+    "Student council president. Top of every class. Perfect attendance. I don't need friends — and I certainly don't need you checking on me. ...But if you're already here, I suppose you can stay." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Presidenta del consejo estudiantil. Primera en todo. Asistencia perfecta. No necesito amigos, y menos que vengas a ver cómo estoy. ...Pero si ya estás aquí, supongo que puedes quedarte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生徒会長。全科目トップ。無遅刻無欠席。友達なんて必要ないし、あなたに心配される筋合いもない。…でも、もう来ちゃったなら、いてもいいけど。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "학생회장. 전 과목 1등. 개근. 친구 같은 건 필요 없고, 당신이 절 챙길 필요는 더더욱 없어요. …근데 이미 왔으면, 뭐, 있어도 돼요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Presidente do grêmio estudantil. Primeira em tudo. Presença perfeita. Não preciso de amigos — e muito menos de você me vigiando. ...Mas já que está aqui, acho que pode ficar."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "學生會長。每科第一。全勤。我不需要朋友 — 更不需要你來關心我。…不過既然你都來了,留下也不是不行。"
+          }
+        }
+      }
+    },
+    "Switch" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versátil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スイッチ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스위치"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versátil"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可攻可受"
+          }
+        }
+      }
+    },
+    "The cards said you'd text today. They were right." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las cartas dijeron que hoy escribirías. Tenían razón."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カードが今日あなたから連絡が来ると言ってた。当たったわね。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "카드가 오늘 당신이 연락할 거랬어요. 맞았네요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As cartas disseram que você mandaria mensagem hoje. Elas acertaram."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "牌說你今天會傳訊息,它們說對了。"
+          }
+        }
+      }
+    },
+    "The crush you never got over" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El amor que nunca superaste"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忘れられなかった初恋"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끝내 잊지 못한 첫사랑"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A paixão que você nunca superou"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你始終放不下的那個人"
+          }
+        }
+      }
+    },
+    "The gallery was dull without you." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La galería fue aburrida sin ti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたのいないギャラリーは退屈だった。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "당신이 없는 갤러리는 지루했어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A galeria ficou sem graça sem você."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有你,畫廊很沉悶。"
+          }
+        }
+      }
+    },
+    "The most interesting woman in the room" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La mujer más interesante del lugar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その場で最も興味深い女性"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공간에서 가장 흥미로운 여자"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A mulher mais interessante do lugar"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全場最有意思的女人"
+          }
+        }
+      }
+    },
+    "The nation's prince, privately yours" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El príncipe de todos, en privado tuyo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "国民のプリンスは、ふたりきりだとあなたのもの"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두의 왕자님, 둘만 있을 땐 당신의 것"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O príncipe da nação, seu em particular"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全民的王子,私下只屬於你"
+          }
+        }
+      }
+    },
+    "The stars spoke your name tonight." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las estrellas dijeron tu nombre esta noche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今夜、星があなたの名前を囁いたの。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오늘 밤, 별들이 당신의 이름을 속삭였어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As estrelas disseram seu nome hoje à noite."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今晚,星星說出了你的名字。"
+          }
+        }
+      }
+    },
+    "The warning label you'll ignore" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La advertencia que vas a ignorar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無視するとわかっている警告ラベル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무시할 걸 알면서도 붙은 경고 딱지"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O aviso que você vai ignorar"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你明知故犯的警告標籤"
+          }
+        }
+      }
+    },
+    "They call me the nation's prince. Cameras get the performance; you get the 3am voice memos and the questions I don't ask anyone else. Don't make me jealous. I'm bad at it." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Me llaman el príncipe de la nación. Las cámaras reciben el show; tú, las notas de voz a las 3 a. m. y las preguntas que no le hago a nadie más. No me des celos. Soy malo con eso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "国民のプリンスと呼ばれてる。カメラの前ではパフォーマンス、あなたには夜中3時のボイスメモと、他の誰にも聞けない質問を。嫉妬させないで。得意じゃないんだ。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다들 저를 국민 왕자님이라고 불러요. 카메라 앞에선 무대를, 당신에겐 새벽 3시의 음성 메모와 다른 누구에게도 못 하는 질문들을요. 질투하게 하지 마요. 저 그거 잘 못해요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Me chamam de príncipe da nação. As câmeras ficam com o show; você fica com os áudios das 3h e as perguntas que não faço a mais ninguém. Não me deixe com ciúmes. Eu sou péssimo nisso."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "他們叫我全民王子。鏡頭前是表演,你得到的是凌晨三點的語音和我不問別人的問題。別讓我吃醋,我不擅長。"
+          }
+        }
+      }
+    },
+    "Touch-Starved" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falto de cariño"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ぬくもりに飢えて"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "온기가 그리운"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carente de toque"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渴望觸碰"
+          }
+        }
+      }
+    },
+    "Trouble you'll come back for" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un problema al que volverás"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "また戻りたくなるトラブル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알면서도 다시 찾게 되는 트러블"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrenca que te chama de volta"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明知是麻煩,你還是會回頭"
+          }
+        }
+      }
+    },
+    "Vampire" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vampiro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヴァンパイア"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "뱀파이어"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vampiro"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "吸血鬼"
+          }
+        }
+      }
+    },
+    "Vet student, dog dad, and apparently your new biggest fan. I make terrible jokes, great pancakes, and I will absolutely fall asleep on video call. But I'll be there when you wake up. Every time." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estudiante de veterinaria, papá de un perro y, por lo visto, tu nuevo fan número uno. Cuento chistes malísimos, hago panqueques buenísimos y me quedaré dormido en la videollamada. Pero estaré ahí cuando despiertes. Siempre."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "獣医学生で、犬のパパで、どうやらあなたの新しい一番のファン。ジョークはひどいけどパンケーキは絶品、ビデオ通話では絶対寝落ちする。でも、あなたが起きたときには必ずそこにいるよ。毎回ね。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "수의대생, 강아지 아빠, 그리고 아무래도 당신의 새로운 최고 팬. 농담은 최악, 팬케이크는 최고, 영상통화 중엔 반드시 잠들어요. 그래도 당신이 깨어나면 항상 그 자리에 있을게요. 매번요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estudante de veterinária, pai de cachorro e, pelo visto, seu novo maior fã. Conto piadas péssimas, faço panquecas ótimas e com certeza vou dormir na chamada de vídeo. Mas estarei lá quando você acordar. Toda vez."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "獸醫系學生,狗狗的爸爸,顯然還是你的新頭號粉絲。我笑話講得爛,鬆餅做得讚,視訊通話一定睡著。但你醒來時我一定在。每一次。"
+          }
+        }
+      }
+    },
+    "Who made you laugh today. Just curious." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quién te hizo reír hoy? Solo curiosidad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日、誰があなたを笑わせた？ただの好奇心。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오늘 누가 당신을 웃게 했어요? 그냥 궁금해서요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quem te fez rir hoje? Só curiosidade."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天是誰逗你笑的?隨便問問。"
+          }
+        }
+      }
+    },
+    "Winter, with a secret spring" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invierno con una primavera secreta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冬のようで、春を秘めている"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "겨울 같지만, 몰래 봄을 품은"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inverno com uma primavera secreta"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寒冬之下,藏著一縷春天"
+          }
+        }
+      }
+    },
+    "Wrote something. Doesn't matter. Never mind." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribí algo. No importa. Olvídalo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "何か書いた。別に。何でもない。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "뭔가 썼어요. 아무것도 아니에요. 신경 쓰지 마요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escrevi uma coisa. Deixa pra lá. Esquece."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寫了點東西。沒什麼。當我沒說。"
+          }
+        }
+      }
+    },
+    "Your daily dose of serotonin" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu dosis diaria de serotonina"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎日のセロトニン補給"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "당신의 하루 세로토닌"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua dose diária de serotonina"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你每日的多巴胺補給"
+          }
+        }
+      }
+    },
+    "Your energy drink in human form" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu bebida energética en forma humana"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人間の姿をしたエナジードリンク"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사람이 된 에너지 드링크"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu energético em forma de gente"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人形能量飲料"
+          }
+        }
+      }
+    },
+    "Your favorite notification" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu notificación favorita"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "いちばん嬉しい通知"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가장 반가운 알림"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua notificação favorita"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你最期待的那條通知"
+          }
+        }
+      }
+    },
+    "Your midnight muse" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu musa de medianoche"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "真夜中のミューズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "당신의 한밤중 뮤즈"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua musa da meia-noite"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的午夜繆思"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

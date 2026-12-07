@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+* { margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+canvas { display: block; touch-action: manipulation; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<script src="live2dcubismcore.min.js"></script>
+<script src="pixi.min.js"></script>
+<script>window.PIXI = PIXI;</script>
+<script src="pixi-live2d-display.min.js"></script>
+
+<script>
+const Live2DModel = PIXI.live2d.Live2DModel;
+const MotionPriority = PIXI.live2d.MotionPriority;
+
+const IBUKI_SCALE_RATIO = 1.97;
+const IBUKI_HORIZONTAL_OFFSET = -0.01;
+const IBUKI_VERTICAL_OFFSET = 0.05;
+const IBUKI_MOTION_GROUP = '';
+const IBUKI_IDLE_MOTION = 3;
+const IBUKI_TALK_MOTIONS = [6, 7, 8];
+const IBUKI_LOGIN_MOTION = 4;
+const IBUKI_EMOTION_MOTIONS = {
+  happy: [0, 9],
+  thinking: [10],
+  missing: [2],
+  surprised: [5],
+  annoyed: [1],
+  teasing: [14],
+};
+const IBUKI_TOUCH_MOTIONS = {
+  head: 12,
+  body: 11,
+  special: 13,
+};
+const IBUKI_MOTION_DURATIONS = {
+  0: 13_970, 1: 24_000, 2: 6_000, 3: 24_000, 4: 13_933,
+  5: 14_000, 6: 14_000, 7: 8_233, 8: 13_970, 9: 12_000,
+  10: 15_070, 11: 13_970, 12: 15_833, 13: 9_000, 14: 20_800,
+};
+
+let app, model, frontSkirt;
+let posX = 197, posY = 615, modelScale = 0.112, baseModelScale = 0.112;
+let isIbukiModel = false;
+
+// ── Layer 3: Speech ──────────────────────────────────────────────────────────
+let targetMouthOpen = 0;
+let mouthSmooth     = 0;
+const MOUTH_ATTACK  = 0.6;
+const MOUTH_RELEASE = 0.25;
+let   mouthNoise    = 0;
+const IBUKI_MOUTH_ATTACK = 0.42;
+const IBUKI_MOUTH_RELEASE = 0.24;
+const IBUKI_MOUTH_SILENCE_THRESHOLD = 0.025;
+const IBUKI_MOUTH_GAIN = 1.12;
+const IBUKI_MOUTH_CURVE = 0.72;
+const IBUKI_MOUTH_MAX_OPEN = 0.95;
+let   speechT       = 0;
+let   isSpeaking    = false;
+let   speechLastActiveAt = 0;
+let   playingTalkMotion = false;
+let   nextMotionAt = 0;
+let   talkMotionCursor = 0;
+let   motionLockedUntil = 0;
+const lastEmotionMotionAt = {};
+
+// ── Layer 2: Emotion state machine ───────────────────────────────────────────
+// RULE: each emotion uses at most ONE exclusive body pose to avoid ghosting.
+const EMOTIONS = {
+  calm: {
+    cheek:0, blush:0, heart:0, star:0, shine:0,
+    browLY:0, browRY:0, browLAngle:0, browRAngle:0, eyeSmile:0,
+    pose_叉腰:0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0.9, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:0,
+  },
+  happy: {
+    cheek:0.6, blush:0.8, heart:0.4, star:0, shine:0.5,
+    browLY:0.3, browRY:0.3, browLAngle:-0.3, browRAngle:0.3, eyeSmile:0.9,
+    pose_叉腰:1.0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:0.8,
+  },
+  thinking: {
+    cheek:0, blush:0, heart:0, star:0, shine:0,
+    browLY:-0.2, browRY:0.2, browLAngle:0.4, browRAngle:-0.4, eyeSmile:0,
+    pose_叉腰:0, pose_抱胸:1.0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:-0.2,
+  },
+  missing: {
+    cheek:0.4, blush:0.6, heart:0.7, star:0, shine:0.3,
+    browLY:0.2, browRY:0.2, browLAngle:0.2, browRAngle:-0.2, eyeSmile:0.4,
+    pose_叉腰:0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:1.0, pose_眼睛:0,
+    mouthForm:0.2,
+  },
+  surprised: {
+    cheek:0, blush:0, heart:0, star:0.8, shine:0.6,
+    browLY:0.8, browRY:0.8, browLAngle:-0.2, browRAngle:0.2, eyeSmile:0,
+    pose_叉腰:0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0, pose_小怪兽:1.0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:0,
+  },
+  annoyed: {
+    cheek:0, blush:0, heart:0, star:0, shine:0,
+    browLY:-0.4, browRY:-0.4, browLAngle:0.5, browRAngle:-0.5, eyeSmile:0,
+    pose_叉腰:0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:1.0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:0, pose_吃冰:0, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:-0.6,
+  },
+  teasing: {
+    cheek:0.3, blush:0.3, heart:0, star:0, shine:0.3,
+    browLY:0.2, browRY:0.2, browLAngle:-0.2, browRAngle:0.2, eyeSmile:0.6,
+    pose_叉腰:0, pose_抱胸:0, pose_捂肚子:0, pose_吐舌:0,
+    pose_脸黑:0, pose_攥拳:0, pose_唱歌:0,
+    pose_皮鞭:1.0, pose_吃冰:0, pose_小怪兽:0,
+    pose_犄角:0, pose_翅膀:0, pose_眼罩:0, pose_裙:0, pose_眼睛:0,
+    mouthForm:0.5,
+  },
+};
+
+let emo = Object.assign({}, EMOTIONS.calm);
+let emoTarget = Object.assign({}, EMOTIONS.calm);
+const EMO_LERP = 0.12; // faster transition, less ghosting
+
+// ── Layer 1: Idle ─────────────────────────────────────────────────────────────
+let idleT = 0;
+
+const PERM = (function() {
+  const p = [];
+  for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [p[i], p[j]] = [p[j], p[i]];
+  }
+  const pp = new Array(512);
+  for (let i = 0; i < 512; i++) pp[i] = p[i & 255];
+  return pp;
+})();
+
+function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+function lerp1(a, b, t) { return a + t * (b - a); }
+function grad1(h, x) { return (h & 1) === 0 ? x : -x; }
+function perlin1(x) {
+  const xi = Math.floor(x) & 255;
+  const xf = x - Math.floor(x);
+  return lerp1(grad1(PERM[xi], xf), grad1(PERM[xi + 1], xf - 1), fade(xf));
+}
+
+let blinkTimer  = newBlinkTimer();
+let blinkPhase  = 'open';
+let blinkT      = 0;
+const BLINK_CLOSE_SPEED = 0.18;
+const BLINK_OPEN_SPEED  = 0.12;
+let eyeLOpen = 1, eyeROpen = 1;
+let gazeClockX = Math.random() * 100;
+let gazeClockY = Math.random() * 100;
+
+// ── Layer 0: Breath ───────────────────────────────────────────────────────────
+let breathT = 0;
+
+// =============================================================================
+async function initApp() {
+  app = new PIXI.Application({
+    view: document.getElementById('canvas'),
+    autoStart: true,
+    resizeTo: window,
+    backgroundAlpha: 0,
+    resolution: Math.min(window.devicePixelRatio || 1, 3),
+    autoDensity: true,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  app.view.addEventListener('pointerup', handleCanvasPointerUp);
+  // iOS reclaims the WebGL context under memory pressure — often during the
+  // heaviest moment right after load (model textures + the login animation
+  // all at once). Without this listener the canvas goes black forever with
+  // no recovery path (owner report 2026-07-24: froze right after the
+  // first-ever intro animation). preventDefault() is required or the
+  // browser discards the context outright instead of allowing recovery;
+  // rather than try to surgically rebuild PIXI's internal GL resources
+  // in place, tell the native side to reload the whole page for a
+  // guaranteed-clean restart.
+  app.view.addEventListener('webglcontextlost', function(event) {
+    event.preventDefault();
+    try { window.webkit.messageHandlers.live2d.postMessage({ event: 'contextLost' }); } catch(e) {}
+  }, false);
+  try { window.webkit.messageHandlers.live2d.postMessage({ event: 'appReady' }); } catch(e) {}
+}
+
+async function loadModel(modelPath, initialMotion = 'none') {
+  try {
+    isIbukiModel = modelPath.includes('yichui_2.model3.json');
+    model = await Live2DModel.from(modelPath, { autoInteract: false });
+    model.anchor.set(0.5, 0.5);
+    const fitScale = Math.min(window.innerWidth / model.width, window.innerHeight / model.height);
+    if (isIbukiModel) {
+      baseModelScale = fitScale;
+      modelScale = baseModelScale * IBUKI_SCALE_RATIO;
+      posX = window.innerWidth * (0.5 + IBUKI_HORIZONTAL_OFFSET);
+      posY = window.innerHeight * (0.5 + IBUKI_VERTICAL_OFFSET);
+    } else {
+      modelScale = fitScale;
+      baseModelScale = modelScale;
+      posX = window.innerWidth / 2;
+      posY = window.innerHeight / 2;
+    }
+    applyTransform();
+    app.stage.addChild(model);
+    addFrontSkirt(modelPath);
+    // Write our parameters AFTER the motion system has updated for the
+    // frame — writing them from the shared ticker (which runs before the
+    // model's own update) let the idle motion overwrite ParamMouthOpenY
+    // every frame, which is why lip sync appeared dead.
+    if (!isIbukiModel) {
+      try {
+        model.internalModel.on('afterMotionUpdate', function() {
+          flushHookAlive = performance.now();
+          flushParams();
+        });
+      } catch(e) {}
+    }
+    if (isIbukiModel && initialMotion === 'login') {
+      playIbukiMotion(IBUKI_LOGIN_MOTION, IBUKI_MOTION_DURATIONS[IBUKI_LOGIN_MOTION]);
+    } else if (isIbukiModel && initialMotion === 'home') {
+      playIbukiMotion(2, IBUKI_MOTION_DURATIONS[2]);
+    } else if (isIbukiModel) {
+      nextMotionAt = performance.now() + 24_000;
+    }
+    app.ticker.add(onTick);
+    if (isIbukiModel) {
+      app.ticker.add(applyAudioMouthAfterMotion, undefined, PIXI.UPDATE_PRIORITY.LOW);
+    }
+    try { window.webkit.messageHandlers.live2d.postMessage({ event: 'modelReady' }); } catch(e) {}
+  } catch(e) {
+    try { window.webkit.messageHandlers.live2d.postMessage({ event: 'error', message: e.toString() }); } catch(e2) {}
+  }
+}
+
+function applyTransform() {
+  if (!model) return;
+  model.scale.set(modelScale);
+  model.x = posX;
+  model.y = posY;
+  updateFrontSkirt();
+}
+
+function addFrontSkirt(modelPath) {
+  if (!modelPath.includes('celeste.model3.json')) return;
+  const modelDirectory = modelPath.substring(0, modelPath.lastIndexOf('/') + 1);
+  const sourceTexture = PIXI.Texture.from(modelDirectory + 'texture_03.png');
+  const upperSkirtFrame = new PIXI.Rectangle(1000, 2050, 900, 400);
+  frontSkirt = new PIXI.Sprite(new PIXI.Texture(sourceTexture.baseTexture, upperSkirtFrame));
+  frontSkirt.anchor.set(0.5, 0);
+  app.stage.addChild(frontSkirt);
+  updateFrontSkirt();
+}
+
+function updateFrontSkirt() {
+  if (!model || !frontSkirt) return;
+  const bounds = model.getBounds();
+  const fullSkirtTextureHeight = 1950;
+  const uniformScale = (bounds.height * 0.52) / fullSkirtTextureHeight;
+  frontSkirt.scale.set(uniformScale * 1.12, uniformScale);
+  frontSkirt.x = bounds.x + bounds.width * 0.54 - 2;
+  frontSkirt.y = bounds.y + bounds.height * 0.415;
+}
+
+let flushHookAlive = 0;
+
+function onTick(delta) {
+  if (!model) return;
+  const dt = delta * (1/60);
+  tickLayer0_Breath(dt);
+  tickLayer1_Idle(dt);
+  tickLayer2_Emotion(dt);
+  tickLayer3_Speech(dt);
+  if (isIbukiModel) {
+    updateIbukiMotion();
+    flushParams();
+  } else if (performance.now() - flushHookAlive > 500) {
+    // Fallback only: if the afterMotionUpdate hook isn't firing (older lib
+    // build), keep the previous behavior so the model at least animates.
+    flushParams();
+  }
+  updateFrontSkirt();
+}
+
+function tickLayer0_Breath(dt) { breathT += dt; }
+
+function tickLayer1_Idle(dt) {
+  idleT += dt;
+  gazeClockX += dt * 0.15;
+  gazeClockY += dt * 0.11;
+  tickBlink(dt);
+}
+
+function tickBlink(dt) {
+  if (blinkPhase === 'open') {
+    blinkTimer -= dt;
+    if (blinkTimer <= 0) { blinkPhase = 'closing'; blinkT = 0; }
+    eyeLOpen = 1; eyeROpen = 1;
+  } else if (blinkPhase === 'closing') {
+    blinkT += dt / BLINK_CLOSE_SPEED;
+    const v = 1 - Math.min(1, blinkT);
+    eyeLOpen = v; eyeROpen = v;
+    if (blinkT >= 1) { blinkPhase = 'opening'; blinkT = 0; }
+  } else {
+    blinkT += dt / BLINK_OPEN_SPEED;
+    const v = Math.min(1, blinkT);
+    eyeLOpen = v; eyeROpen = v;
+    if (blinkT >= 1) { blinkPhase = 'open'; blinkTimer = newBlinkTimer(); }
+  }
+}
+
+function newBlinkTimer() { return 3 + Math.random() * 4; }
+
+function tickLayer2_Emotion(dt) {
+  for (const k in emoTarget) {
+    if (emo[k] !== undefined) emo[k] += (emoTarget[k] - emo[k]) * EMO_LERP;
+  }
+}
+
+function tickLayer3_Speech(dt) {
+  if (isIbukiModel) {
+    const input = Math.max(0, (targetMouthOpen - IBUKI_MOUTH_SILENCE_THRESHOLD) / (1 - IBUKI_MOUTH_SILENCE_THRESHOLD));
+    const target = input === 0
+      ? 0
+      : Math.min(IBUKI_MOUTH_MAX_OPEN, Math.pow(input, IBUKI_MOUTH_CURVE) * IBUKI_MOUTH_GAIN);
+    const speed = target > mouthSmooth ? IBUKI_MOUTH_ATTACK : IBUKI_MOUTH_RELEASE;
+    mouthSmooth += (target - mouthSmooth) * speed;
+    isSpeaking = mouthSmooth > IBUKI_MOUTH_SILENCE_THRESHOLD;
+    if (isSpeaking) speechT += dt; else speechT = 0;
+    return;
+  }
+  const speed = targetMouthOpen > mouthSmooth ? MOUTH_ATTACK : MOUTH_RELEASE;
+  mouthSmooth += (targetMouthOpen - mouthSmooth) * speed;
+  const noiseTarget = mouthSmooth > 0.05 ? (Math.random() - 0.5) * 0.06 * mouthSmooth : 0;
+  mouthNoise += (noiseTarget - mouthNoise) * 0.25;
+  isSpeaking = mouthSmooth > 0.05;
+  if (isSpeaking) speechT += dt; else speechT = 0;
+}
+
+function playIbukiMotion(index, lockDurationMs = 0) {
+  if (!model || !isIbukiModel) return;
+  try {
+    const request = model.motion(IBUKI_MOTION_GROUP, index, MotionPriority.FORCE);
+    if (request && typeof request.catch === 'function') request.catch(() => {});
+    if (lockDurationMs > 0) {
+      motionLockedUntil = performance.now() + lockDurationMs;
+      nextMotionAt = motionLockedUntil;
+    }
+  } catch (_) {}
+}
+
+function updateIbukiMotion() {
+  const now = performance.now();
+  if (now < motionLockedUntil) return;
+  if (isSpeaking) speechLastActiveAt = now;
+  const speechIsActive = now - speechLastActiveAt < 800;
+
+  if (speechIsActive) {
+    if (!playingTalkMotion || now >= nextMotionAt) {
+      playIbukiMotion(IBUKI_TALK_MOTIONS[talkMotionCursor % IBUKI_TALK_MOTIONS.length]);
+      talkMotionCursor += 1;
+      playingTalkMotion = true;
+      nextMotionAt = now + 8_000;
+    }
+  } else if (playingTalkMotion || now >= nextMotionAt) {
+    playIbukiMotion(IBUKI_IDLE_MOTION);
+    playingTalkMotion = false;
+    nextMotionAt = now + 24_000;
+  }
+}
+
+function triggerEmotionMotion(name) {
+  if (!isIbukiModel) return;
+  const motions = IBUKI_EMOTION_MOTIONS[name];
+  if (!motions || motions.length === 0) return;
+
+  const now = performance.now();
+  if (now - (lastEmotionMotionAt[name] || 0) < 3_000) return;
+  lastEmotionMotionAt[name] = now;
+
+  const index = motions[Math.floor(Math.random() * motions.length)];
+  playIbukiMotion(index, IBUKI_MOTION_DURATIONS[index]);
+}
+
+function handleCanvasPointerUp(event) {
+  if (!model || !isIbukiModel || (event.pointerType === 'mouse' && event.button !== 0)) return;
+
+  const rect = app.view.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = (event.clientX - rect.left) * (app.screen.width / rect.width);
+  const y = (event.clientY - rect.top) * (app.screen.height / rect.height);
+  triggerTouchAt(x, y);
+}
+
+function triggerTouchAt(x, y) {
+  if (!model || !isIbukiModel) return;
+  const bounds = model.getBounds();
+  if (x < bounds.x || x > bounds.x + bounds.width || y < bounds.y || y > bounds.y + bounds.height) return;
+
+  const verticalPosition = (y - bounds.y) / bounds.height;
+  const index = verticalPosition < 0.30
+    ? IBUKI_TOUCH_MOTIONS.head
+    : verticalPosition < 0.63
+      ? IBUKI_TOUCH_MOTIONS.body
+      : IBUKI_TOUCH_MOTIONS.special;
+  playIbukiMotion(index, IBUKI_MOTION_DURATIONS[index]);
+}
+
+window.triggerTouch = function(xRatio, yRatio) {
+  if (!app || !Number.isFinite(xRatio) || !Number.isFinite(yRatio)) return;
+  triggerTouchAt(xRatio * app.screen.width, yRatio * app.screen.height);
+};
+
+function flushParams() {
+  const cm = model.internalModel.coreModel;
+  const t = idleT, bt = breathT, st = speechT;
+
+  setP(cm, 'ParamBreath', Math.sin(bt * 0.9) * 0.5 + 0.5);
+
+  const headX = Math.sin(t * 0.7) * 5;
+  const headY = Math.sin(t * 0.5) * 3;
+  const headZ = Math.sin(t * 0.3) * 2;
+  const bodyX = Math.sin(t * 0.4) * 2;
+  const bodyY = Math.sin(t * 0.6) * 1.5;
+
+  setP(cm, 'ParamEyeBallX', perlin1(gazeClockX) * 0.5);
+  setP(cm, 'ParamEyeBallY', perlin1(gazeClockY) * 0.3);
+
+  const finalEyeOpenBase = Math.max(0.05, eyeLOpen - emo.eyeSmile * 0.35);
+  setP(cm, 'ParamEyeLOpen',  finalEyeOpenBase);
+  setP(cm, 'ParamEyeROpen',  finalEyeOpenBase);
+  setP(cm, 'ParamEyeLSmile', emo.eyeSmile);
+  setP(cm, 'ParamEyeRSmile', emo.eyeSmile);
+
+  setP(cm, 'ParamCheek',      emo.cheek);
+  setP(cm, 'Param41',         emo.blush);
+  setP(cm, 'Param43',         emo.heart);
+  setP(cm, 'Param44',         emo.star);
+  setP(cm, 'Param45',         emo.shine);
+  setP(cm, 'ParamBrowLY',     emo.browLY);
+  setP(cm, 'ParamBrowRY',     emo.browRY);
+  setP(cm, 'ParamBrowLAngle', emo.browLAngle);
+  setP(cm, 'ParamBrowRAngle', emo.browRAngle);
+  setP(cm, 'Param51',  emo.pose_叉腰);
+  setP(cm, 'Param91',  emo.pose_抱胸);
+  setP(cm, 'Param89',  emo.pose_捂肚子);
+  setP(cm, 'Param96',  emo.pose_吐舌);
+  setP(cm, 'Param42',  emo.pose_脸黑);
+  setP(cm, 'Param54',  emo.pose_攥拳);
+  setP(cm, 'Param85',  emo.pose_唱歌);
+  setP(cm, 'Param88',  emo.pose_皮鞭);
+  setP(cm, 'Param90',  emo.pose_吃冰);
+  setP(cm, 'Param92',  emo.pose_小怪兽);
+  setP(cm, 'Param93',  emo.pose_犄角);
+  setP(cm, 'Param94',  emo.pose_翅膀);
+  setP(cm, 'Param95',  emo.pose_眼罩);
+  // Keep Celeste's built-in opaque front skirt visible.
+  setP(cm, 'Param97',  0);
+  setP(cm, 'Param87',  emo.pose_眼睛);
+  const mouth = isIbukiModel
+    ? Math.max(0, Math.min(IBUKI_MOUTH_MAX_OPEN, mouthSmooth))
+    : Math.max(0, Math.min(1, mouthSmooth + mouthNoise));
+  setP(cm, 'ParamMouthOpenY', mouth);
+  if (!isIbukiModel || (!isSpeaking && performance.now() >= motionLockedUntil)) {
+    setP(cm, 'ParamMouthForm', emo.mouthForm);
+  }
+
+  if (isSpeaking) {
+    const amp = mouthSmooth;
+    setP(cm, 'ParamAngleX',     headX + Math.sin(st * 6.0) * 2.5 * amp);
+    setP(cm, 'ParamAngleY',     headY + Math.sin(st * 4.5) * 1.5 * amp);
+    setP(cm, 'ParamAngleZ',     headZ + Math.sin(st * 3.2) * 1.0 * amp);
+    setP(cm, 'ParamBodyAngleX', bodyX + Math.sin(st * 5.0) * 1.0 * amp);
+    setP(cm, 'ParamBodyAngleY', bodyY);
+    const sq = Math.max(0, amp - 0.3) * 0.5;
+    setP(cm, 'ParamEyeLOpen', Math.max(0.05, eyeLOpen - emo.eyeSmile * 0.35 - sq));
+    setP(cm, 'ParamEyeROpen', Math.max(0.05, eyeLOpen - emo.eyeSmile * 0.35 - sq));
+  } else {
+    setP(cm, 'ParamAngleX',     headX);
+    setP(cm, 'ParamAngleY',     headY);
+    setP(cm, 'ParamAngleZ',     headZ);
+    setP(cm, 'ParamBodyAngleX', bodyX);
+    setP(cm, 'ParamBodyAngleY', bodyY);
+  }
+}
+
+function setP(cm, id, val) {
+  const i = cm._parameterIds.indexOf(id);
+  if (i >= 0) cm._parameterValues[i] = val;
+}
+
+// Raw values are per-sentence-normalized RMS — ordinary speech chunks sit
+// around 0.2-0.4, which barely parts the lips on this model. Lift the
+// mid-range with a soft power curve + gain so normal speech reads as a
+// clearly opening mouth; loud peaks saturate at fully open.
+window.setMouthOpen = function(v) {
+  const x = Math.max(0, Math.min(1, v));
+  targetMouthOpen = isIbukiModel ? x : (x <= 0 ? 0 : Math.min(1, Math.pow(x, 0.55) * 1.35));
+};
+
+function applyAudioMouthAfterMotion() {
+  if (!model || !isIbukiModel) return;
+  const mouth = Math.max(0, Math.min(IBUKI_MOUTH_MAX_OPEN, mouthSmooth));
+  setP(model.internalModel.coreModel, 'ParamMouthOpenY', mouth);
+}
+
+window.setEmotion = function(name) {
+  const key = name in EMOTIONS ? name : 'calm';
+  emoTarget = Object.assign({}, EMOTIONS[key]);
+  triggerEmotionMotion(key);
+};
+
+window.setExpression = function(name) {
+  const map = { happy:'happy', sad:'missing', neutral:'calm', thinking:'thinking' };
+  window.setEmotion(map[name] || 'calm');
+};
+
+window.triggerEmotion = function(name, durationMs) {
+  const prev = Object.assign({}, emoTarget);
+  window.setEmotion(name);
+  setTimeout(function() {
+    emoTarget = prev;
+  }, durationMs || 1500);
+};
+
+window.setPreset = function(x, y, scale) {
+  posX = x; posY = y; modelScale = scale;
+  baseModelScale = scale;
+  applyTransform();
+};
+
+function setScaleKeepingCenter(scale) {
+  if (!model) return;
+  const before = model.getBounds();
+  const centerX = before.x + before.width / 2;
+  const centerY = before.y + before.height / 2;
+  modelScale = scale;
+  applyTransform();
+  const after = model.getBounds();
+  const afterCenterX = after.x + after.width / 2;
+  const afterCenterY = after.y + after.height / 2;
+  posX += centerX - afterCenterX;
+  posY += centerY - afterCenterY;
+  applyTransform();
+}
+
+window.setScale = function(scale) {
+  setScaleKeepingCenter(scale);
+};
+
+window.setScaleRatio = function(ratio) {
+  setScaleKeepingCenter(baseModelScale * ratio);
+};
+
+initApp();
+</script>
+</body>
+</html>

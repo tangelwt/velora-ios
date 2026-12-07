@@ -1,0 +1,29 @@
+# Secrets — never commit (contains backend auth token)
+Secrets.xcconfig
+
+# Xcode / Swift build artifacts
+DerivedData/
+.build/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+
+# macOS
+.DS_Store
+
+# CocoaPods (if ever added)
+Pods/
+
+# Local signing and deployment files
+.env
+.env.*
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.xcarchive
+*.ipa
+*.dump

@@ -1,0 +1,11225 @@
+import SwiftUI
+import UIKit
+import ImageIO
+import CryptoKit
+import AVFAudio
+import Security
+import Observation
+import SwiftData
+import PhotosUI
+import AuthenticationServices
+import UserNotifications
+import ChatXCore
+import ChatXStorage
+import ChatXNetworking
+import ChatXIAP
+import ChatXAudio
+
+struct GlobalCompanionPrototypeRootView: View {
+    @Environment(\.dependencyContainer) private var dependencies
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var screen: VeloraScreen = .discover
+    @State private var activeTab: VeloraTab = .discover
+    @State private var selectedCompanion: CompanionProfile = CompanionProfile.officialDiscover[0]
+    @State private var liveReturnTo: VeloraScreen = .discover
+    /// Where a character card was opened from. The card used to always drop
+    /// you on Discover when closed, which is wrong once chat can open it
+    /// (owner request 2026-07-28: avatar in chat opens the card).
+    @State private var detailReturnTo: VeloraScreen = .discover
+    @State private var runtime = VeloraRuntimeState()
+    @State private var localCompanions: [CompanionProfile] =
+        OfficialOverrideStore.officialRoster() + ((try? CompanionProfileStore().loadUserCreatedProfiles()) ?? [])
+    private var companions: [CompanionProfile] {
+        // An owned creation already has a local card. Match its published ID;
+        // unrelated public profiles may legitimately have the same name.
+        let localPublicIDs = Set(localCompanions.compactMap { companion -> String? in
+            guard case let .published(_, publicID, _) = companion.publishState else { return nil }
+            return publicID
+        })
+        let community = runtime.publicCompanions
+            .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) }
+            .map(\.asProfile)
+        return localCompanions + community
+    }
+    /// One-time welcome-gift announcement (7-day Pro trial + 30 Energy).
+    /// The "already shown" flag lives in the Keychain (like the gift grants
+    /// themselves) so reinstalling the app doesn't re-show the popup.
+    @State private var showWelcomeGift = false
+
+    var body: some View {
+        ZStack {
+            VeloraPalette.appBackdrop.ignoresSafeArea()
+            RadialGradient(
+                colors: [VeloraPalette.primary.opacity(0.20), .clear],
+                center: .center,
+                startRadius: 0,
+                endRadius: 260
+            )
+            .blur(radius: 60)
+            .opacity(0.20)
+            .ignoresSafeArea()
+
+            VeloraPalette.background.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                ZStack {
+                    screenContent
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if showTabBar {
+                VStack {
+                    Spacer()
+                    VeloraTabBar(active: activeTab, onChange: handleTabChange)
+                }
+            }
+
+            if showWelcomeGift {
+                WelcomeGiftCard(trialExpiresAt: runtime.trialExpiresAt) {
+                    WelcomeGiftAnnouncement.markShown()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+                        showWelcomeGift = false
+                    }
+                }
+                .zIndex(30)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            // One-time cleanup: a short-lived in-app language picker
+            // (removed 2026-07-17) set an AppleLanguages override; clear it
+            // so the iOS per-app language setting works normally. Only
+            // touched when OUR marker key exists — the system picker also
+            // writes AppleLanguages and must be left alone.
+            if UserDefaults.standard.string(forKey: "velora.appLanguage") != nil {
+                UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+                UserDefaults.standard.removeObject(forKey: "velora.appLanguage")
+            }
+            async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+            await runtime.bind(container: dependencies, modelContext: modelContext)
+            VideoJobManager.shared.bootstrap()
+            retireLocalDuplicatesOfNewOfficials()
+            retireStaleAvatarOverridesForRebakedOfficials()
+            retireRenAvatarOverride()
+            loadUserCreatedCompanions()
+            // Announce the new-user gift once, only while the trial is active —
+            // silently granting it makes users take Pro for granted and feel
+            // downgraded when the trial ends.
+            if runtime.isTrialPro && !WelcomeGiftAnnouncement.wasShown {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                    showWelcomeGift = true
+                }
+            }
+            await publicFeed
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didRestoreCompanions)) { _ in
+            loadUserCreatedCompanions()
+            // The open detail screen holds a value copy — refresh it so a
+            // visibility flip is reflected immediately (chip + switch).
+            if let refreshed = companions.first(where: { $0.id == selectedCompanion.id }) {
+                selectedCompanion = refreshed
+            }
+        }
+        // The cloud restore merges favourites into UserDefaults, but the
+        // runtime already read that key at launch — on a reinstall it read an
+        // empty set, so the restored hearts stayed invisible and the next
+        // toggle wrote the empty set straight back over them (owner report
+        // 2026-07-26). This notification had no listener at all.
+        .onReceive(NotificationCenter.default.publisher(for: .didRestoreFavorites)) { _ in
+            runtime.reloadSavedCompanionIDs()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService) }
+        }
+        // Any upgrade-gated action a free user hits presents the paywall
+        // directly, instead of only leaving a status-text hint.
+        // Out of Energy is a different problem from being on the wrong plan —
+        // the user already has the right tier and only needs to top up. It is
+        // NOT routed automatically: yanking someone out of a live call to a
+        // store screen would be worse than the silence it replaces. The call
+        // screens show a tappable notice instead; elsewhere the store opens
+        // directly since there is nothing to interrupt.
+        .onChange(of: runtime.topUpPromptCount) { _, _ in
+            guard screen != .creditsStore, screen != .live, screen != .voiceCall else { return }
+            goTo(.creditsStore)
+        }
+        .onChange(of: runtime.upgradePromptCount) { _, _ in
+            if screen != .paywall {
+                goTo(.paywall)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var screenContent: some View {
+        switch screen {
+        case .discover:
+            DiscoverScreen(
+                companions: companions,
+                companionStats: runtime.companionStats,
+                isPro: runtime.tier == .pro && !runtime.isTrialPro,
+                nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
+                publicPagingFailed: runtime.publicPagingFailed,
+                loadPublicPage: { cursor in
+                    await runtime.loadNextPublicPage(cursor, using: dependencies.creatorCompanionService)
+                },
+                onNavigate: goTo,
+                onSelectCompanion: { selectedCompanion = $0 },
+                onDeleteCompanion: deleteCompanion
+            )
+        case .detail:
+            CharacterDetailScreen(
+                companion: selectedCompanion,
+                runtime: runtime,
+                onNavigate: goTo,
+                onBack: goBack,
+                onUpdateCompanion: { updated in
+                    if updated.isOfficial && !updated.isUserCreated {
+                        // Admin edit to a shipped official — the override
+                        // itself is device-local (binary stays untouched),
+                        // but a freshly regenerated avatar must be uploaded
+                        // to the server FIRST so it has a real https URL.
+                        // Before this fix the picked candidate was saved as
+                        // a raw data: URI straight into UserDefaults — never
+                        // touched the server at all — so it silently
+                        // vanished on reinstall with nothing to recover
+                        // (owner report 2026-07-24). Uploading also deletes
+                        // the previous avatar server-side (delete_url), so
+                        // regenerating no longer piles up stale files either.
+                        let previousRemoteURL = companions.first(where: { $0.id == updated.id })?.remoteAvatarURL
+                        OfficialOverrideStore.saveOverride(updated)
+                        loadUserCreatedCompanions()
+                        selectedCompanion = updated
+                        if let b64 = veloraAvatarUploadB64(updated.avatarSource) {
+                            Task {
+                                do {
+                                    let url = try await ProactiveService().uploadAvatar(
+                                        imageB64: b64,
+                                        replacingURL: previousRemoteURL
+                                    )
+                                    let prompt: String
+                                    if case .generatedImage(_, let p) = updated.avatarSource { prompt = p } else { prompt = "" }
+                                    let persisted = updated.withAvatar(
+                                        .generatedImage(urlString: url, prompt: prompt),
+                                        remoteURL: url
+                                    )
+                                    OfficialOverrideStore.saveOverride(persisted)
+                                    loadUserCreatedCompanions()
+                                    if selectedCompanion.id == persisted.id { selectedCompanion = persisted }
+                                    // Uploading the file alone isn't enough — restore
+                                    // (restoreOfficialAvatarOverrides) looks up the URL
+                                    // by companion id in the server's `companions` table,
+                                    // not by scanning uploaded files. Without this call
+                                    // the file exists but nothing points restore at it,
+                                    // so the new avatar STILL doesn't survive a reinstall
+                                    // (owner report 2026-07-24, round 2 — the first fix
+                                    // only handled the file, not this record).
+                                    await PushNotificationManager.shared.syncCompanion(
+                                        id: persisted.id,
+                                        name: persisted.displayName,
+                                        personality: persisted.systemPromptProfile,
+                                        voiceId: persisted.voiceId,
+                                        avatarUrl: url,
+                                        visibility: "Public"
+                                    )
+                                } catch {
+                                    runtime.statusMessage = String(localized: "Avatar saved on this device only — it may not survive a reinstall.")
+                                }
+                            }
+                        }
+                    } else {
+                        var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+                        guard let idx = userCreated.firstIndex(where: { $0.id == updated.id }) else { return }
+                        userCreated[idx] = updated
+                        try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+                        loadUserCreatedCompanions()
+                        selectedCompanion = updated
+                    }
+                },
+                onDeleteCompanion: deleteCompanion
+            )
+        case .publicMarket:
+            PublicCompanionMarketScreen(
+                runtime: runtime,
+                onBack: goBack,
+                onSelect: { profile in
+                    selectedCompanion = profile
+                    goTo(.detail)
+                }
+            )
+        case .createCompanion:
+            CreateCompanionScreen(
+                onBack: goBack,
+                onSave: saveCreatedCompanion
+            )
+        case .chatlist:
+            ChatListScreen(
+                companions: companions,
+                runtime: runtime,
+                onNavigate: goTo,
+                onSelectCompanion: { selectedCompanion = $0 }
+            )
+        case .chatconvo:
+            ChatConvoScreen(
+                companion: selectedCompanion,
+                runtime: runtime,
+                onNavigate: goTo,
+                onBack: goBack
+            )
+        case .live:
+            // Live always hosts Ivy — the single dedicated live girl (owner
+            // decision 2026-07-16), regardless of which companion was selected.
+            Live2DRoomScreen(companion: .liveHost, runtime: runtime, onBack: goBack, onNavigate: goTo)
+        case .voiceCall:
+            VoiceCallScreen(companion: selectedCompanion, runtime: runtime, onBack: goBack, onNavigate: goTo)
+        case .paywall:
+            PaywallScreen(runtime: runtime, onClose: goBack, onTopUp: { goTo(.creditsStore) })
+        case .creditsStore:
+            CreditsStoreScreen(runtime: runtime, onBack: goBack)
+        case .savedCompanions:
+            SavedCompanionsScreen(
+                companions: runtime.savedCompanions(from: companions),
+                onBack: goBack,
+                onSelect: { companion in
+                    selectedCompanion = companion
+                    screen = .detail
+                }
+            )
+        case .myCreations:
+            MyCreationsScreen(
+                companions: companions.filter(\.isUserCreated),
+                onBack: goBack,
+                onSelect: { companion in
+                    selectedCompanion = companion
+                    screen = .detail
+                },
+                onCreate: { goTo(.createCompanion) }
+            )
+        case .outfits:
+            OutfitsScreen(runtime: runtime, companion: selectedCompanion, onBack: goBack)
+        case .memory:
+            MemoryCenterScreen(companion: selectedCompanion, onBack: goBack)
+        case .accountSettings:
+            AccountSettingsScreen(runtime: runtime, onBack: goBack)
+        case .profile:
+            ProfileScreen(runtime: runtime, onBack: goBack)
+        case .me:
+            MeScreen(
+                runtime: runtime,
+                companions: companions,
+                onNavigate: goTo,
+                onSelectCompanion: { selectedCompanion = $0 }
+            )
+        case .settings:
+            SettingsScreen(runtime: runtime, onNavigate: goTo, onBack: goBack)
+        }
+    }
+
+    private var showTabBar: Bool {
+        screen == .discover || screen == .chatlist || screen == .me
+    }
+
+    private func handleTabChange(_ tab: VeloraTab) {
+        activeTab = tab
+        screen = tab.screen
+    }
+
+    private func goTo(_ next: VeloraScreen) {
+        if next == .live {
+            liveReturnTo = screen
+        }
+        if next == .detail {
+            detailReturnTo = screen
+        }
+        screen = next
+        // Navigating into a tab-bar screen (e.g. Me → Conversations tile →
+        // chat list) must also move the tab highlight.
+        if let tab = VeloraTab(screen: next) {
+            activeTab = tab
+        }
+        VeloraAnalytics.screenViewed("\(next)")
+    }
+
+    private func goBack() {
+        switch screen {
+        case .detail:
+            screen = detailReturnTo
+            activeTab = VeloraTab(screen: detailReturnTo) ?? .discover
+        case .createCompanion, .publicMarket:
+            screen = .discover
+            activeTab = .discover
+        case .chatconvo:
+            screen = .chatlist
+            activeTab = .chatlist
+        case .live:
+            screen = liveReturnTo
+            if let tab = VeloraTab(screen: liveReturnTo) {
+                activeTab = tab
+            }
+        case .voiceCall, .paywall, .creditsStore, .savedCompanions, .myCreations, .outfits, .memory, .accountSettings, .profile, .settings:
+            screen = activeTab.screen
+        default:
+            screen = .discover
+            activeTab = .discover
+        }
+    }
+}
+
+private enum VeloraScreen {
+    case discover
+    case detail
+    case publicMarket
+    case createCompanion
+    case chatlist
+    case chatconvo
+    case live
+    case voiceCall
+    case paywall
+    case creditsStore
+    case savedCompanions
+    case myCreations
+    case outfits
+    case memory
+    case accountSettings
+    case profile
+    case me
+    case settings
+}
+
+private extension GlobalCompanionPrototypeRootView {
+    /// One-time, this device only: seven characters built through the Create
+    /// flow before launch were folded into the compiled official roster
+    /// (owner decision 2026-07-24). Their local "user-created" copies must be
+    /// dropped or the same character would show twice — once as the new
+    /// official, once as the stale local record.
+    func retireLocalDuplicatesOfNewOfficials() {
+        let flag = "velora.retiredLocalOfficialDuplicates.v1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        let newOfficialIds: Set<String> = [
+            "28442626-EBFA-4D7F-859C-C8B8DE015775", "296D521D-ECDE-458A-8555-2374F6E6AFE6",
+            "6CBCBADA-B528-46A2-8ADF-ADA7EB3B239C", "7071025B-0710-40E8-BB2E-3325118349C6",
+            "989E22BD-F0C0-4F3B-8CEC-FD6833A7B787", "C9AB1AAC-97B3-4230-80E5-A4375732DB88",
+            "FDCFBA96-7561-437D-8B1A-3F1FC45CFEBA"
+        ]
+        let store = CompanionProfileStore()
+        guard let existing = try? store.loadUserCreatedProfiles() else { return }
+        let kept = existing.filter { !newOfficialIds.contains($0.id) }
+        guard kept.count != existing.count else { return }
+        try? store.saveUserCreatedProfiles(kept)
+    }
+
+    /// One-time cleanup: lyra/felix/seraphine's regenerated avatars are now
+    /// baked directly into the compiled bundle (Assets.xcassets), matching
+    /// the 2026-07-24 fix. Any leftover local override from testing the
+    /// restore pipeline earlier that day (some pointed at a now-deleted
+    /// server file) would otherwise keep shadowing the correct compiled
+    /// image forever, since an override always wins over the shipped
+    /// default (owner report 2026-07-24: still saw an old image post-fix).
+    func retireStaleAvatarOverridesForRebakedOfficials() {
+        let flag = "velora.retiredStaleAvatarOverrides.v2"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        for id in ["lyra", "felix", "seraphine", "elise"] {
+            OfficialOverrideStore.removeOverride(id)
+        }
+    }
+
+    /// Same problem, new instance (owner report 2026-08-07): regenerating Ren's
+    /// avatar from the admin build wrote an override that shadowed his shipped
+    /// anime portrait, and Regenerate had no way back — the peel button falls
+    /// back to `companion.avatarSource`, which for an official IS the override.
+    /// The compiled asset was never touched, so dropping the override restores
+    /// the original. Separate flag from v2 on purpose: reusing that one would
+    /// also re-wipe lyra/felix/seraphine/elise and take any legitimate later
+    /// customisation of those with it.
+    func retireRenAvatarOverride() {
+        let flag = "velora.retiredRenAvatarOverride.v1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        OfficialOverrideStore.removeOverride("ren")
+    }
+
+    func loadUserCreatedCompanions() {
+        let userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+        localCompanions = OfficialOverrideStore.officialRoster() + userCreated
+    }
+
+    func saveCreatedCompanion(_ draft: CompanionProfileDraft) {
+        var profile = CompanionProfile.privateCreated(from: draft)
+        if AdminAccess.isAdmin {
+            // Owner-created characters carry the official mark (owner request
+            // 2026-07-16). Still stored as user-created so edit/delete work.
+            profile = CompanionProfile(
+                id: profile.id,
+                displayName: profile.displayName,
+                age: profile.age,
+                subtitle: profile.subtitle,
+                relationshipStyle: profile.relationshipStyle,
+                personalityTags: profile.personalityTags,
+                hobbies: profile.hobbies,
+                systemPromptProfile: profile.systemPromptProfile,
+                imageName: profile.imageName,
+                avatarSource: profile.avatarSource,
+                roomScene: profile.roomScene,
+                voiceId: profile.voiceId,
+                isOfficial: true,
+                isUserCreated: true,
+                isPremium: profile.isPremium,
+                publishState: profile.publishState
+            )
+        }
+        var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+        userCreated.append(profile)
+        try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+        loadUserCreatedCompanions()
+        selectedCompanion = profile
+        screen = .detail
+        activeTab = .discover
+        VeloraAnalytics.companionCreated(id: profile.id, name: profile.displayName)
+        VeloraAnalytics.setCompanionCount(companions.count)
+
+        Task {
+            await PushNotificationManager.shared.syncCompanion(
+                id: profile.id,
+                name: profile.displayName,
+                personality: profile.systemPromptProfile,
+                voiceId: profile.voiceId,
+                visibility: profile.isPubliclyVisible ? "public" : "private"
+            )
+            if draft.visibility == "Public" {
+                // Public means IN THE CLOUD POOL, not a local badge (owner
+                // rule, re-affirmed 2026-07-18 after this was found to be
+                // display-only: creation never called submit, and the manual
+                // publish panel was gated to private-only characters — so
+                // "public" characters could never actually reach other users).
+                await runtime.submitForPublication(profile)
+            }
+        }
+    }
+
+    func deleteCompanion(_ companion: CompanionProfile) {
+        VeloraAnalytics.companionDeleted(id: companion.id)
+        if companion.isOfficial && !companion.isUserCreated {
+            // Admin "delete" of a shipped official only hides it on this
+            // device — the binary roster can't actually be mutated.
+            OfficialOverrideStore.hide(companion.id)
+        } else {
+            var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+            userCreated.removeAll { $0.id == companion.id }
+            try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+        }
+        loadUserCreatedCompanions()
+        if selectedCompanion.id == companion.id {
+            selectedCompanion = companions.first ?? selectedCompanion
+        }
+    }
+}
+
+@MainActor
+@Observable
+private final class VeloraRuntimeState {
+    private var container: DependencyContainer?
+    private var modelContext: ModelContext?
+    private let appEntitlements = AppEntitlements.shared
+
+    var tier: Tier = .free
+    /// False until the server has actually answered once. `tier` starts at
+    /// .free, so gating on it before that treats a Pro user as free — which
+    /// silently refused the auto-greeting for anyone past the free daily
+    /// count, with no sound and no caption (owner report 2026-07-27).
+    private var hasLoadedEntitlements = false
+    var coinBalance: Int = 0
+    var statusMessage: String?
+    /// Incremented whenever a free user hits an upgrade-gated action; the
+    /// root view observes it and presents the paywall. A counter (not a Bool)
+    /// so repeated hits re-trigger even if the user dismissed the paywall.
+    var upgradePromptCount = 0
+    /// Incremented when an action is blocked purely by an empty Energy wallet
+    /// (as opposed to the wrong tier). The root view routes this to the Energy
+    /// store — running out mid-call used to leave nothing but the English
+    /// string "Not enough Energy." with no way to act on it (owner report
+    /// 2026-07-28).
+    var topUpPromptCount = 0
+    /// True while the tier is .pro only because of the new-user free trial
+    /// (no paid subscription) — upsell entries stay visible for these users.
+    var isTrialPro = false
+    private var storeProducts: [String: IAPProduct] = [:]
+    private var isLoadingStoreProducts = false
+    /// One-shot per session: fires the paid-only cloud restore the moment a
+    /// paying Pro is detected (covers mid-session upgrades without relaunch).
+    private var paidRestoreTriggered = false
+    /// Trial end date, for the welcome-gift sheet and expiry messaging.
+    var trialExpiresAt: Date?
+    var isPurchasing = false
+    var isStreaming = false
+    var isGeneratingImage = false
+    var isSubmittingVideo = false
+    var lastGeneratedImageURL: URL?
+    /// The companion `lastGeneratedImageURL` was generated for — the media
+    /// panel shows the image ONLY on that companion's page. Without this the
+    /// URL is global and a previous generation leaked onto every other
+    /// companion's detail screen (owner bug 2026-07-19).
+    var lastGeneratedImageCompanionId: String?
+    var lastVideoJobId: String?
+    var lastVideoRecordId: UUID?
+    var savedCompanionIDs: Set<String> = []
+    private(set) var publicCompanions = PublicCompanionCache.load()
+    var isLoadingPublicCompanions = false
+    private(set) var nextPublicCursor: String?
+    private(set) var publicPagingFailed = false
+    private var publicFeedRequest = UUID()
+    private var isLoadingNextPublicPage = false
+    private var fetchedPublicCompanions: [PublicCompanionDTO] = []
+    /// Server-side social-proof counters keyed by companion id (owner
+    /// request 2026-07-17): likes + distinct users who chatted. Cards hide
+    /// numbers below the display threshold.
+    var companionStats: [String: CompanionStat] = [:]
+    private var serverQuota: BackendQuotaSnapshot?
+    private let proactiveService = ProactiveService()
+
+    var tierDisplayName: String {
+        switch tier {
+        case .free: return String(localized: "Free")
+        case .pro: return "Pro"
+        }
+    }
+
+    var planBadgeText: String {
+        isTrialPro ? String(localized: "Pro Trial") : String(localized: "\(tierDisplayName) Plan")
+    }
+
+    /// Live mouth-sync amplitude from whatever the TTS service is playing right now.
+    var ttsAmplitude: Float { container?.ttsService.currentAmplitude ?? 0 }
+
+    func bind(container: DependencyContainer, modelContext: ModelContext) async {
+        self.modelContext = modelContext
+        if self.container == nil {
+            self.container = container
+            appEntitlements.bind(to: container.iapService, billing: container.billingService)
+        }
+        savedCompanionIDs = loadSavedCompanionIDs()
+        await refresh()
+        Task { await loadCompanionStats() }
+    }
+
+    func loadCompanionStats() async {
+        guard let stats = try? await proactiveService.fetchCompanionStats() else { return }
+        companionStats = Dictionary(uniqueKeysWithValues: stats.map { ($0.companion_id, $0) })
+    }
+
+    func refresh() async {
+        guard let container else { return }
+        await loadStoreProductsIfNeeded()
+        if let billing = container.billingService {
+            do {
+                let account = try await Self.withSessionRetry {
+                    try await billing.account()
+                }
+                tier = Tier.fromServer(account.tier)
+                hasLoadedEntitlements = true
+                coinBalance = account.energyBalance
+                trialExpiresAt = Self.parseServerDate(account.trialExpiresAt)
+                isTrialPro = tier == .pro && trialExpiresAt.map { $0 > .now } == true
+                serverQuota = try? await billing.quota()
+            } catch {
+                // Deliberately NOT downgrading to .free here. The account call
+                // fails for transient reasons too — most often at launch, when
+                // this refresh wins the race against the session bootstrap and
+                // there is no bearer token yet. Resetting the tier on that
+                // failure made a paying/trial Pro look free for the rest of the
+                // session, which is what put the Live page into a paywall loop
+                // (owner report 2026-07-25). Keep the last known entitlement
+                // and let the next refresh correct it.
+                statusMessage = nil
+            }
+        } else {
+            let ents = await container.iapService.entitlements()
+            tier = ents.tier
+            isTrialPro = ents.tier == .pro
+                && ents.activeSubscriptionId == nil
+                && (ents.plusTrialExpiresAt ?? .distantPast) > .now
+            trialExpiresAt = ents.plusTrialExpiresAt
+            coinBalance = await container.iapService.packBalance(for: IAPProductCatalog.coinBucket)
+        }
+        VeloraAnalytics.setUserTier(tier.rawValue)
+
+        // 云端找回给所有 Pro，含试用（老板拍板 2026-07-26，推翻 07-21 的
+        // 「仅付费」规则）。启动时的找回在 App 入口调；这里兜住"用着用着
+        // 变成 Pro"的当场找回，不用重启。restoreByDeviceId 内部有闸门 +
+        // 幂等去重，多喊一次无害。
+        if tier == .pro && !paidRestoreTriggered {
+            paidRestoreTriggered = true
+            Task { await AppleAuthManager.shared.restoreByDeviceId() }
+        }
+    }
+
+    private func loadStoreProductsIfNeeded() async {
+        guard let container, storeProducts.isEmpty, !isLoadingStoreProducts else { return }
+        isLoadingStoreProducts = true
+        defer { isLoadingStoreProducts = false }
+        do {
+            let products = try await container.iapService.products()
+            guard !products.isEmpty else {
+                print("[IAP] App Store returned no configured products.")
+                return
+            }
+            storeProducts = Dictionary(uniqueKeysWithValues: products.map { ($0.id, $0) })
+        } catch {
+            print("[IAP] Product catalog could not be loaded: \(error)")
+        }
+    }
+
+    /// Runs a billing call, and if it fails while no usable session exists yet,
+    /// establishes one from the device id and tries once more. The built-in 401
+    /// retry can't cover this case: it re-bootstraps from a stored installation
+    /// id that only gets written by a *previous* successful bootstrap, so the
+    /// very first call of a launch had nothing to recover from.
+    private static func withSessionRetry<T>(_ work: () async throws -> T) async throws -> T {
+        do {
+            return try await work()
+        } catch {
+            guard let installationID = UUID(uuidString: PushNotificationManager.userId) else { throw error }
+            _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            return try await work()
+        }
+    }
+
+    /// The Gateway sends fractional seconds ("...:28.408Z"). A default
+    /// ISO8601DateFormatter rejects those, so the trial expiry silently parsed
+    /// as nil and every trial looked inactive.
+    private static func parseServerDate(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFraction.date(from: raw) { return date }
+        return ISO8601DateFormatter().date(from: raw)
+    }
+
+    func displayPrice(for productId: String) -> String? {
+        storeProducts[productId]?.displayPrice
+    }
+
+    func isStoreProductAvailable(_ productId: String) -> Bool {
+        storeProducts[productId] != nil
+    }
+
+    /// Leading sentence of the paywall's renewal terms when the product has a
+    /// free trial configured in App Store Connect. Empty when it has none, so
+    /// the screen never promises a trial that does not exist.
+    func introductoryTrialDescription(for productId: String) -> String {
+        guard let period = storeProducts[productId]?.introductoryTrialPeriod else { return "" }
+        // String(localized:) on a literal is a real String Catalog lookup (same
+        // mechanism as Text(LocalizedStringKey:)); %@ keeps the trial length
+        // (e.g. "7 days", supplied by StoreKit, not itself translatable) out of
+        // the translated sentence structure.
+        let template = String(localized: "Includes a %@ free trial; you are not charged until it ends.")
+        return String(format: template, period)
+    }
+
+
+    func purchase(productId: String) async -> Bool {
+        guard let container else { return false }
+        if !isStoreProductAvailable(productId) {
+            await loadStoreProductsIfNeeded()
+        }
+        guard isStoreProductAvailable(productId) else {
+            statusMessage = String(localized: "The App Store product is still loading. Please try again shortly.")
+            return false
+        }
+        isPurchasing = true
+        defer { isPurchasing = false }
+        do {
+            let result = try await container.iapService.purchase(productId: productId)
+            switch result {
+            case .success(let transaction):
+                let verified = await appEntitlements.sync(transaction: transaction)
+                await refresh()
+                if verified {
+                    statusMessage = transaction.environment == .sandbox
+                        ? String(localized: "Sandbox purchase verified.")
+                        : String(localized: "Purchase complete.")
+                    return true
+                }
+                statusMessage = verificationMessage(for: transaction.environment)
+                return false
+            case .userCancelled:
+                statusMessage = String(localized: "Purchase cancelled.")
+                return false
+            case .pending:
+                statusMessage = String(localized: "Purchase pending approval.")
+                return false
+            case .verificationFailed:
+                statusMessage = String(localized: "Purchase verification failed.")
+                return false
+            case .productUnavailable:
+                statusMessage = String(localized: "This item isn't available from the App Store right now. Please try again later.")
+                return false
+            }
+        } catch {
+            statusMessage = String(localized: "Purchase failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func verificationMessage(for environment: StoreTransactionEnvironment) -> String {
+        switch environment {
+        case .xcode:
+            return String(localized: "Local StoreKit test completed. It is not an App Store subscription.")
+        case .sandbox:
+            return String(localized: "Sandbox purchase received. Verification did not complete.")
+        case .production, .unknown:
+            return String(localized: "Purchase received. Verification did not complete.")
+        }
+    }
+
+    func restorePurchases() async {
+        guard let container else { return }
+        isPurchasing = true
+        defer { isPurchasing = false }
+        do {
+            try await container.iapService.restore()
+            let didVerify = await appEntitlements.reconcile()
+            await refresh()
+            statusMessage = didVerify
+                ? String(localized: "Purchases restored.")
+                : String(localized: "Restore completed, but purchase verification is pending. We'll retry automatically.")
+        } catch {
+            statusMessage = String(localized: "Restore failed: \(error.localizedDescription)")
+        }
+    }
+
+    func isSaved(_ companion: CompanionProfile) -> Bool {
+        savedCompanionIDs.contains(companion.id)
+    }
+
+    func toggleSaved(_ companion: CompanionProfile) {
+        let nowLiked: Bool
+        if savedCompanionIDs.contains(companion.id) {
+            savedCompanionIDs.remove(companion.id)
+            nowLiked = false
+        } else {
+            savedCompanionIDs.insert(companion.id)
+            nowLiked = true
+        }
+        saveSavedCompanionIDs()
+        reportLike(companion: companion, liked: nowLiked)
+    }
+
+    /// Push the like to the server. This doubles as the FAVORITES store: the
+    /// per-user like rows are what "My Favorites" is restored from after a
+    /// reinstall (owner 2026-07-19 — the list used to be local-only and lost).
+    /// So it fires for EVERY character now, not just officials; the public
+    /// like COUNT is still only shown for officials (user-created counts stay
+    /// hidden), but the row must exist so the favorite can be restored.
+    private func reportLike(companion: CompanionProfile, liked: Bool) {
+        if companion.isOfficial {
+            let current = companionStats[companion.id]
+            // Optimistic local bump so the card updates immediately.
+            companionStats[companion.id] = CompanionStat(
+                companion_id: companion.id,
+                likes: max(0, (current?.likes ?? 0) + (liked ? 1 : -1)),
+                users: current?.users ?? 0
+            )
+        }
+        Task {
+            try? await proactiveService.setCompanionLiked(
+                userId: PushNotificationManager.userId,
+                companionId: companion.id,
+                liked: liked
+            )
+        }
+    }
+
+    /// Record this device as a user of the companion, once per companion —
+    /// the server also dedupes per user, this just avoids repeat requests.
+    /// Fires for official seeds (social-proof counts) AND public-pool
+    /// characters adopted from other creators (id carries the "pub-" prefix):
+    /// that usage row is what lets a delisted character keep serving its
+    /// existing users (owner policy 2026-07-19). The user's OWN creations are
+    /// skipped — they own it, they aren't "adopting" it.
+    private func reportUsageOnce(companion: CompanionProfile) {
+        guard companion.isOfficial || companion.id.hasPrefix("pub-") else { return }
+        let key = "velora.usageReportedCompanionIds"
+        var reported = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        guard !reported.contains(companion.id) else { return }
+        reported.insert(companion.id)
+        UserDefaults.standard.set(Array(reported).sorted(), forKey: key)
+        let current = companionStats[companion.id]
+        companionStats[companion.id] = CompanionStat(
+            companion_id: companion.id,
+            likes: current?.likes ?? 0,
+            users: (current?.users ?? 0) + 1
+        )
+        Task {
+            try? await proactiveService.reportCompanionUsed(
+                userId: PushNotificationManager.userId,
+                companionId: companion.id
+            )
+        }
+    }
+
+    func savedCompanions(from companions: [CompanionProfile]) -> [CompanionProfile] {
+        companions.filter { savedCompanionIDs.contains($0.id) }
+    }
+
+    func loadPublicCompanions(using service: (any CreatorCompanionService)? = nil) async {
+        guard let service = service ?? container?.creatorCompanionService else { return }
+        let request = UUID()
+        publicFeedRequest = request
+        isLoadingPublicCompanions = true
+        isLoadingNextPublicPage = false
+        publicPagingFailed = false
+        defer {
+            if publicFeedRequest == request { isLoadingPublicCompanions = false }
+        }
+        do {
+            let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: nil)
+            guard publicFeedRequest == request, !Task.isCancelled else { return }
+            fetchedPublicCompanions = []
+            applyPublicPage(page)
+        } catch {
+            // The cached feed is already displayed. A failed refresh leaves it in place.
+        }
+    }
+
+    func loadNextPublicPage(_ cursor: String, using service: (any CreatorCompanionService)? = nil) async {
+        guard let service = service ?? container?.creatorCompanionService,
+              cursor == nextPublicCursor, !isLoadingPublicCompanions, !isLoadingNextPublicPage else { return }
+        let request = publicFeedRequest
+        isLoadingNextPublicPage = true
+        defer {
+            if publicFeedRequest == request { isLoadingNextPublicPage = false }
+        }
+        do {
+            let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
+            guard publicFeedRequest == request, !Task.isCancelled else { return }
+            guard page.nextCursor != cursor else { throw CreatorCompanionError.invalidResponse }
+            publicPagingFailed = false
+            applyPublicPage(page)
+        } catch CreatorCompanionError.httpError(410) {
+            guard publicFeedRequest == request, !Task.isCancelled else { return }
+            // A refresh temporarily removes the footer and cancels its task.
+            Task { @MainActor in
+                guard publicFeedRequest == request else { return }
+                await loadPublicCompanions(using: service)
+                if nextPublicCursor == cursor { publicPagingFailed = true }
+            }
+        } catch {
+            guard publicFeedRequest == request, !Task.isCancelled else { return }
+            publicPagingFailed = true
+        }
+    }
+
+    private func applyPublicPage(_ page: PublicCompanionPage) {
+        fetchedPublicCompanions.append(contentsOf: page.companions)
+        nextPublicCursor = page.nextCursor
+        let isComplete = page.nextCursor == nil
+        let merged = PublicCompanionFeed.merge(
+            cached: publicCompanions, fetched: isComplete ? fetchedPublicCompanions : page.companions,
+            isComplete: isComplete
+        )
+        publicCompanions = BlockedCreatorStore.filtered(merged)
+        PublicCompanionCache.save(publicCompanions)
+    }
+
+    func submitForPublication(_ companion: CompanionProfile) async {
+        guard let container else { return }
+        // asset:// and local:// only resolve on THIS device — publishing one
+        // gives every other device an avatar link that can never load (owner
+        // bug 2026-07-24: Morgana's photo never downloaded). Compiled
+        // official characters ship no other way, so they simply cannot be
+        // submitted to the community pool.
+        guard companion.publicAvatarReference.hasPrefix("http") || companion.publicAvatarReference.hasPrefix("data:") else {
+            statusMessage = String(localized: "This character needs a cloud photo before it can go public.")
+            return
+        }
+        do {
+            let result = try await container.creatorCompanionService.submit(CompanionSubmitRequest(
+                name: companion.displayName,
+                age: companion.age,
+                subtitle: companion.subtitle,
+                tags: companion.personalityTags,
+                relationshipStyle: companion.relationshipStyle,
+                promptProfile: companion.systemPromptProfile,
+                avatarURL: companion.publicAvatarReference,
+                roomScene: companion.roomScene,
+                voiceId: companion.voiceId,
+                creatorDisplayName: "Velora Creator",
+                sourceId: companion.id,
+                userId: PushNotificationManager.userId
+            ))
+            statusMessage = result.status == "published"
+                ? "Published to Creator Market."
+                : "Submitted for review."
+            // The local record must mirror what the server decided —
+            // previously nothing was updated, so a submitted character kept
+            // showing as plain private with a live Submit button forever.
+            updateStoredPublishState(
+                companion,
+                to: result.status == "published"
+                    ? .published(creatorDisplayName: "You", publicSlug: result.id, publishedAt: Date())
+                    : .pendingReview(submittedAt: Date())
+            )
+            await loadPublicCompanions()
+            // The open detail screen holds a value-type copy of `companion`
+            // that never updates on its own — without this, the visibility
+            // switch's next tap compares against the stale pre-publish state
+            // and silently no-ops (owner bug 2026-07-24: "public did nothing
+            // after going private").
+            NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+        } catch {
+            statusMessage = String(localized: "Submit failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Creator-side delist: character leaves the public pool (server record
+    /// survives as hidden — owner policy) and flips to private locally.
+    func unpublishCompanion(_ companion: CompanionProfile) async {
+        guard let container else { return }
+        do {
+            try await container.creatorCompanionService.unpublish(CompanionUnpublishRequest(
+                sourceId: companion.id,
+                userId: PushNotificationManager.userId
+            ))
+            if case let .published(_, publicID, _) = companion.publishState {
+                publicCompanions.removeAll { $0.id == publicID }
+                PublicCompanionCache.save(publicCompanions)
+            }
+        } catch {
+            // A record the server never had (legacy local-only "published"
+            // state) should still be flippable to private locally.
+            print("[Creator] unpublish server call failed: \(error)")
+        }
+        updateStoredPublishState(companion, to: .privateOnly)
+        statusMessage = String(localized: "Now private — removed from the public pool.")
+        await loadPublicCompanions()
+        // See matching note in submitForPublication — without this the next
+        // tap back to "public" silently no-ops.
+        NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+    }
+
+    /// The shipped app never carries platform-admin credentials: the server
+    /// authorizes the moderation call against the owner Apple-ID allowlist,
+    /// using the app's normal session.
+    @discardableResult
+    func takeDownPublicCompanion(_ companion: CompanionProfile) async -> Bool {
+        // A shipped official seed lives in every app binary, so there is no
+        // server pool record to moderate — the only real "take down" is to
+        // hide it on this device (same as delete). Do that and return.
+        if companion.isOfficial && !companion.isUserCreated && !companion.id.hasPrefix("pub-") {
+            OfficialOverrideStore.hide(companion.id)
+            statusMessage = String(localized: "Removed from your app.")
+            NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+            return true
+        }
+        // Someone else's market character (id "pub-<record>"): platform-wide
+        // takedown through the moderation endpoint. Requires the signed-in
+        // Apple ID to be on the server's owner allowlist.
+        if companion.id.hasPrefix("pub-") {
+            guard let container else { return false }
+            do {
+                let publicID = String(companion.id.dropFirst("pub-".count))
+                try await container.creatorCompanionService.moderate(
+                    companionId: publicID,
+                    status: "hidden",
+                    reason: "owner takedown"
+                )
+                statusMessage = String(localized: "Taken down platform-wide.")
+                publicCompanions.removeAll { $0.id == publicID }
+                PublicCompanionCache.save(publicCompanions)
+                await loadPublicCompanions()
+                return true
+            } catch {
+                statusMessage = String(localized: "Take down failed: \(userFacingErrorMessage(error))")
+                return false
+            }
+        }
+        guard companion.isUserCreated else { return false }
+        await unpublishCompanion(companion)
+        return true
+    }
+
+    private func updateStoredPublishState(_ companion: CompanionProfile, to state: CompanionPublishState) {
+        let updated = companion.withPublishState(state)
+        let store = CompanionProfileStore()
+        var stored = (try? store.loadUserCreatedProfiles()) ?? []
+        if let index = stored.firstIndex(where: { $0.id == companion.id }) {
+            stored[index] = updated
+            try? store.saveUserCreatedProfiles(stored)
+        } else {
+            // Not in the user-created store — an official seed the owner is
+            // managing. Persist as a device override so the roster reflects
+            // the new visibility (owner-only path; officials are compiled in).
+            OfficialOverrideStore.saveOverride(updated)
+        }
+        NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+    }
+
+    func reportPublicCompanion(_ companion: PublicCompanionDTO, reason: String = "unsafe content") async {
+        guard let container else { return }
+        do {
+            try await container.creatorCompanionService.report(CompanionReportRequest(
+                companionId: companion.id,
+                reason: reason
+            ))
+            statusMessage = String(localized: "Report submitted.")
+            await loadPublicCompanions()
+        } catch {
+            statusMessage = String(localized: "Report failed: \(error.localizedDescription)")
+        }
+    }
+
+    func blockPublicCreator(_ companion: PublicCompanionDTO) async {
+        guard let container else { return }
+        do {
+            try await container.creatorCompanionService.blockCreator(
+                creatorId: companion.creatorId,
+                blocked: true
+            )
+            // The public pool listing is anonymous, so the server cannot apply
+            // a personal blocklist there — remember it locally and filter the
+            // pool on this device (the server record still backs moderation).
+            BlockedCreatorStore.block(companion.creatorId)
+            publicCompanions = BlockedCreatorStore.filtered(publicCompanions)
+            PublicCompanionCache.save(publicCompanions)
+            statusMessage = String(localized: "Creator blocked.")
+            await loadPublicCompanions()
+        } catch {
+            statusMessage = String(localized: "Block failed: \(error.localizedDescription)")
+        }
+    }
+
+    func consumeCoinsIfNeeded(cost: Int) async -> Bool {
+        guard let container else { return false }
+        await refresh()
+        guard coinBalance >= cost else {
+            statusMessage = String(localized: "Not enough Energy.")
+            return false
+        }
+        if let billing = container.billingService {
+            do {
+                let account = try await billing.debit(
+                    amount: cost,
+                    reason: "gift",
+                    referenceID: UUID().uuidString
+                )
+                coinBalance = account.energyBalance
+                return true
+            } catch {
+                statusMessage = String(localized: "Payment failed: \(error.localizedDescription)")
+                return false
+            }
+        }
+        let consumed = await container.iapService.consumePack(bucket: IAPProductCatalog.coinBucket, count: cost)
+        await refresh()
+        return consumed
+    }
+
+    private func confirmServerCharge(cost: Int) async -> Bool {
+        await refresh()
+        guard coinBalance >= cost else {
+            statusMessage = String(localized: "Your monthly voice allowance is used up. Top up Energy to keep talking.")
+            topUpPromptCount += 1
+            return false
+        }
+        return true
+    }
+
+    func streamReply(
+        companion: CompanionProfile,
+        messages: [FigmaChatMessage],
+        userText: String,
+        imageData: Data? = nil,
+        onDelta: @MainActor @escaping (String) -> Void
+    ) async -> Bool {
+        guard let container else { return false }
+        let text = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || imageData != nil else { return false }
+
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+            statusMessage = String(localized: "Free daily chat limit reached.")
+            upgradePromptCount += 1
+            return false
+        }
+
+        isStreaming = true
+        defer { isStreaming = false }
+        incrementDailyChatCount()
+        reportUsageOnce(companion: companion)
+
+        var assistantReply = ""
+        let history = messages.compactMap(\.chatDTO)
+        let currentMessage = ChatMessageDTO(
+            role: .user,
+            content: text,
+            imageBase64: imageData?.base64EncodedString()
+        )
+        let request = ChatStreamRequest(
+            conversationId: stableConversationId(for: companion),
+            messages: history + [currentMessage],
+            modelTierLabel: tier == .pro ? .smart : .fast,
+            companionContext: CompanionContext(companion: companion),
+            memories: recentMemories(for: companion)
+        )
+
+        do {
+            for try await event in container.llmService.chatStream(request) {
+                switch event {
+                case .delta(let text):
+                    assistantReply += text
+                    onDelta(text)
+                case .moderationBlock(let message):
+                    statusMessage = message
+                    return false
+                case .memoryUpdate, .moodUpdate, .toolUse:
+                    continue
+                case .done:
+                    extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion)
+                    await refresh()
+                    return true
+                }
+            }
+            await refresh()
+            extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion)
+            return true
+        } catch is CancellationError {
+            statusMessage = nil
+            return false
+        } catch {
+            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            return false
+        }
+    }
+
+    /// Auto-greeting for Call/Live: the companion speaks first, no user text needed.
+    /// Injects a hidden system instruction rather than a real user message.
+    func streamOpening(
+        companion: CompanionProfile,
+        messages: [FigmaChatMessage],
+        onDelta: @MainActor @escaping (String) -> Void
+    ) async -> Bool {
+        guard let container else { return false }
+
+        // Never judge the allowance on a tier that hasn't loaded yet: opening a
+        // call in the first moments after launch read .free and refused the
+        // greeting outright.
+        if !hasLoadedEntitlements { await refresh() }
+
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+            // Status text only, no paywall: this greeting fires by itself when
+            // the Live/Call screen opens. Presenting the paywall here made it
+            // unclosable — dismissing returned to the screen, which greeted
+            // again and re-presented it (owner report 2026-07-25). The paywall
+            // belongs to actions the user actually took.
+            statusMessage = String(localized: "Free daily chat limit reached.")
+            return false
+        }
+
+        isStreaming = true
+        defer { isStreaming = false }
+        incrementDailyChatCount()
+
+        // The companion speaks first here — there's no user text yet to read
+        // a language off of, so without this hint the opening line always
+        // defaults to English regardless of the device's language (owner
+        // report 2026-07-24). Once the user actually writes/speaks, the
+        // system prompt's "reply in whatever language the user writes in"
+        // rule takes over and this hint no longer matters.
+        let deviceLanguageCode = Locale.preferredLanguages.first ?? "en"
+        let deviceLanguageName = Locale.current.localizedString(forIdentifier: deviceLanguageCode) ?? deviceLanguageCode
+        let instruction = """
+        The user just opened a live voice/video session with you and hasn't said anything yet. \
+        Speak up first — one short, natural line. If there is prior conversation history, pick \
+        the thread back up: casually reference a specific detail, question, or unfinished moment \
+        from your recent chats, as if you'd been thinking about it since. Only when there is no \
+        history at all, open with a warm, curious first-meeting line instead. \
+        Don't literally say "hello" or "welcome". Keep it brief. \
+        The user's device is set to \(deviceLanguageName) — since they haven't written anything \
+        yet, open in that language (unless the conversation history clearly shows they actually \
+        write in a different one, in which case match the history instead).
+        """
+
+        var assistantReply = ""
+        let history = messages.compactMap(\.chatDTO)
+        // sceneInstruction rides as its own field, merged server-side into
+        // the one system message the Gateway allows — NOT appended to
+        // `messages` as a second role:"system" entry, which the Gateway's
+        // anti-prompt-injection guard rejects outright (owner report
+        // 2026-07-24: every Call/Live auto-greeting 422'd because of this).
+        let request = ChatStreamRequest(
+            conversationId: stableConversationId(for: companion),
+            messages: history,
+            modelTierLabel: tier == .pro ? .smart : .fast,
+            companionContext: CompanionContext(companion: companion),
+            memories: recentMemories(for: companion),
+            sceneInstruction: instruction
+        )
+
+        do {
+            for try await event in container.llmService.chatStream(request) {
+                switch event {
+                case .delta(let text):
+                    assistantReply += text
+                    onDelta(text)
+                case .moderationBlock(let message):
+                    statusMessage = message
+                    return false
+                case .memoryUpdate, .moodUpdate, .toolUse:
+                    continue
+                case .done:
+                    await refresh()
+                    return true
+                }
+            }
+            await refresh()
+            return true
+        } catch is CancellationError {
+            statusMessage = nil
+            return false
+        } catch {
+            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            return false
+        }
+    }
+
+    /// In-character reaction to a live gift. Deliberately NOT gated on the
+    /// daily chat allowance: the user just spent Energy on the gift, so the
+    /// emotional payoff must never be swallowed by a paywall.
+    func streamGiftReaction(
+        companion: CompanionProfile,
+        messages: [FigmaChatMessage],
+        giftName: String,
+        giftCost: Int,
+        onDelta: @MainActor @escaping (String) -> Void
+    ) async -> Bool {
+        guard let container else { return false }
+
+        isStreaming = true
+        defer { isStreaming = false }
+
+        let instruction = """
+        The user just sent you a gift in the live room: a \(giftName). \
+        React out loud, in character, right now — delighted, personal, maybe teasing, \
+        like they just handed it to you on camera. One or two short sentences. \
+        The gift's relative value is \(giftCost) on a 5-120 scale: the more precious it is, \
+        the bigger and warmer your reaction should be. \
+        Never mention Energy, coins, prices, or money — react to the gift itself.
+        """
+
+        var assistantReply = ""
+        let history = messages.compactMap(\.chatDTO)
+        // Same fix as streamOpening: sceneInstruction merges into the single
+        // system message server-side instead of riding as a second
+        // role:"system" entry, which the Gateway rejects outright.
+        let request = ChatStreamRequest(
+            conversationId: stableConversationId(for: companion),
+            messages: history,
+            modelTierLabel: tier == .pro ? .smart : .fast,
+            companionContext: CompanionContext(companion: companion),
+            memories: recentMemories(for: companion),
+            sceneInstruction: instruction
+        )
+
+        do {
+            for try await event in container.llmService.chatStream(request) {
+                switch event {
+                case .delta(let text):
+                    assistantReply += text
+                    onDelta(text)
+                case .moderationBlock(let message):
+                    statusMessage = message
+                    return false
+                case .memoryUpdate, .moodUpdate, .toolUse:
+                    continue
+                case .done:
+                    return true
+                }
+            }
+            return true
+        } catch is CancellationError {
+            statusMessage = nil
+            return false
+        } catch {
+            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            return false
+        }
+    }
+
+    /// Immediately halt in-progress TTS playback (used for barge-in interruption).
+    ///
+    /// Stopping the player only silences audio that is already playing. Fish
+    func stopSpeaking() {
+        container?.ttsService.stop()
+    }
+
+    /// `userInitiated` gates the paywall, not the entitlement check: an
+    /// auto-greeting that can't be voiced leaves a status line, while a reply
+    /// the user asked for presents the upgrade screen.
+    func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true) async {
+        guard let container else { return }
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            guard await confirmServerCharge(cost: cost) else { return }
+        case .requiresUpgrade:
+            statusMessage = String(localized: "Voice requires Pro.")
+            if userInitiated { upgradePromptCount += 1 }
+            return
+        }
+
+        do {
+            container.ttsService.setVoice(companion.voiceId)
+            try await container.ttsService.speak(text: text)
+            incrementMonthlyTTSMessages()
+            await refresh()
+        } catch {
+            statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+        }
+    }
+
+    func previewVoice(_ voiceType: String, text: String) async {
+        guard let container else { return }
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            guard await confirmServerCharge(cost: cost) else { return }
+        case .requiresUpgrade:
+            statusMessage = String(localized: "Voice requires Pro.")
+            upgradePromptCount += 1
+            return
+        }
+
+        do {
+            container.ttsService.setVoice(voiceType)
+            try await container.ttsService.speak(text: text)
+            incrementMonthlyTTSMessages()
+            await refresh()
+        } catch {
+            statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+        }
+    }
+
+    func loadChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
+        guard let data = UserDefaults.standard.data(forKey: chatHistoryKey(for: companion)),
+              let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data),
+              !decoded.isEmpty else {
+            return FigmaChatMessage.seed(for: companion)
+        }
+        return decoded
+    }
+
+    func saveChatMessages(_ messages: [FigmaChatMessage], for companion: CompanionProfile) {
+        let trimmed = Array(messages.suffix(80))
+        guard let data = try? JSONEncoder().encode(trimmed) else { return }
+        UserDefaults.standard.set(data, forKey: chatHistoryKey(for: companion))
+    }
+
+    /// Erase one conversation (owner request 2026-07-17: swipe/long-press
+    /// delete in Chats). The companion itself and its memories are kept.
+    func deleteConversation(for companion: CompanionProfile) {
+        UserDefaults.standard.removeObject(forKey: chatHistoryKey(for: companion))
+    }
+
+    /// 真实聊天记录的最后一条；从未聊过时返回 nil。
+    func lastChatMessage(for companion: CompanionProfile) -> FigmaChatMessage? {
+        guard let data = UserDefaults.standard.data(forKey: chatHistoryKey(for: companion)),
+              let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data) else {
+            return nil
+        }
+        return decoded.last
+    }
+
+    func generateCompanionImage(for companion: CompanionProfile, quality: ImageGenerateRequest.Quality = .standard) async {
+        guard let container else { return }
+        let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        switch policy.imageDecision(quality: imageTier, imagesUsedThisMonth: monthlyImagesTotal()) {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            guard await confirmServerCharge(cost: cost) else { return }
+        case .requiresUpgrade:
+            statusMessage = quality == .hd ? String(localized: "HD images require Pro.") : String(localized: "Image generation requires Pro.")
+            upgradePromptCount += 1
+            return
+        }
+
+        isGeneratingImage = true
+        defer { isGeneratingImage = false }
+
+        do {
+            let reference = await avatarReferenceB64(for: companion)
+            let identity = reference != nil
+                ? "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — completely ignore its lighting, color grading, mood, and environment; this is a brand-new photo. Keep the reference image's art style. Clear smooth skin, no freckles unless the character is explicitly freckled. "
+                : ""
+            let response = try await container.imageService.generate(ImageGenerateRequest(
+                // Name omitted on purpose — see generateChatPhoto: BFL blocks
+                // IP-adjacent character names outright.
+                prompt: "\(identity)Beautiful attractive portrait of \(reference != nil ? "the woman in the reference image" : "a beautiful woman"). \(VeloraImageStyle.freshColor)",
+                style: companion.roomScene,
+                aspectRatio: .nineToSixteen,
+                quality: quality,
+                costAuthorization: imageCostAuthorization(for: quality),
+                inputImageB64: reference
+            ))
+            lastGeneratedImageURL = response.url
+            lastGeneratedImageCompanionId = companion.id
+            modelContext?.insert(ImageGenerationRecord(
+                companionId: companion.id,
+                prompt: "A tasteful portrait of \(companion.displayName), romantic AI companion aesthetic. \(VeloraImageStyle.freshColor)",
+                style: companion.roomScene,
+                aspectRatio: ImageGenerateRequest.AspectRatio.nineToSixteen.rawValue,
+                quality: quality.rawValue,
+                remoteURL: response.url.absoluteString
+            ))
+            try? modelContext?.save()
+            incrementMonthlyImageCount(quality: quality)
+            statusMessage = String(localized: "Image generated.")
+            VeloraAnalytics.imageGenerated(companionId: companion.id, quality: quality.rawValue)
+            await refresh()
+        } catch {
+            statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Charge one voice-allowance use for switching a companion's voice in
+    /// the edit sheet (owner pricing rule 2026-07-16): free tier is blocked,
+    /// the monthly allowance covers it first, then Energy at the
+    /// per-playback price. Returns false when blocked or unpaid.
+    /// Face lock (owner 2026-07-17): every generated photo must be the
+    /// SAME person, so the companion's avatar rides along as a FLUX.2
+    /// reference image. Downscaled to keep the payload small.
+    func avatarReferenceB64(for companion: CompanionProfile) async -> String? {
+        var image: UIImage?
+        switch companion.avatarSource {
+        case .bundledAsset(let name):
+            image = UIImage(named: name)
+        case .localImage(let fileName):
+            let url = CompanionAvatarStore().fileURL(for: fileName)
+            if let data = try? Data(contentsOf: url) { image = UIImage(data: data) }
+        case .generatedImage(let urlString, _):
+            if let url = URL(string: urlString) {
+                if url.isFileURL, let data = try? Data(contentsOf: url) {
+                    image = UIImage(data: data)
+                } else if let (data, _) = try? await URLSession.shared.data(from: url) {
+                    image = UIImage(data: data)
+                }
+            }
+        }
+        if image == nil { image = UIImage(named: companion.imageName) }
+        guard let source = image else { return nil }
+
+        let maxSide: CGFloat = 768
+        let scale = min(1, maxSide / max(source.size.width, source.size.height))
+        let targetSize = CGSize(width: source.size.width * scale, height: source.size.height * scale)
+        // scale = 1 renders 768 POINTS as 768 PIXELS. The default follows the
+        // screen (3x on this device), so the "768" cap silently produced a
+        // 2304px render — ~850KB of JPEG, 1.13MB once base64'd, which the
+        // gateway rejected with 413 (its body cap is 1MB) before any handler
+        // ran, so nothing was ever logged server-side. Owner report
+        // 2026-07-28: every chat photo failed with "photo wouldn't send".
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let scaled = renderer.image { _ in source.draw(in: CGRect(origin: .zero, size: targetSize)) }
+        return scaled.jpegData(compressionQuality: 0.85)?.base64EncodedString()
+    }
+
+    /// Chat-requested photo (owner 2026-07-17: "I want to see you" must
+    /// deliver a photo, never "I'm just a voice"). The TEXT model distills
+    /// the whole conversation into the scene description — no chat history
+    /// is sent to the image API. Quality follows the tier line: Pro = HD
+    /// from the 60/month pool, free = standard for Energy.
+    func generateChatPhoto(for companion: CompanionProfile, description: String) async -> String? {
+        guard let container else { return nil }
+        let quality: ImageGenerateRequest.Quality = tier == .pro ? .hd : .standard
+        let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        let decision = policy.imageDecision(quality: imageTier, imagesUsedThisMonth: monthlyImagesTotal())
+        switch decision {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            let ok = await confirmServerCharge(cost: cost)
+            guard ok else { return nil }
+        case .requiresUpgrade:
+            statusMessage = String(localized: "Image generation requires Pro.")
+            upgradePromptCount += 1
+            return nil
+        }
+
+        isGeneratingImage = true
+        defer { isGeneratingImage = false }
+
+        do {
+            let reference = await avatarReferenceB64(for: companion)
+            let identity = reference != nil
+                ? "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — completely ignore its lighting, color grading, mood, and environment; this is a brand-new photo in the scene described below. Keep the reference image's art style (realistic stays realistic, anime stays anime) unless the scene description explicitly requests another style. Clear smooth skin, no freckles unless the character is explicitly freckled. "
+                : ""
+            let landscape = PhotoTag.isLandscape(description)
+            let scene = PhotoTag.sceneDescription(description)
+            // "Phone-photo framing" reads to the generator as arm's-length
+            // selfie, which stacked with the old "portrait shot" rule to make
+            // every single photo a head-and-shoulders crop (owner report
+            // 2026-07-28). Framing now comes from the scene description, which
+            // the model is told to state explicitly.
+            // The companion's NAME is deliberately absent. BFL's moderation
+            // blocklists well-known game/anime character names for IP reasons:
+            // "Seraphine" (a League of Legends champion) was refused 100% of
+            // the time — identical prompt, identical reference photo, only the
+            // name swapped, and Aria/Elara/Vivienne all passed (owner report
+            // 2026-07-28, verified with a controlled server-side test). The
+            // name never contributed to the image anyway; likeness comes from
+            // the reference photo and the scene text.
+            let subject = reference != nil ? "the woman in the reference image" : "a beautiful woman"
+            let prompt = "\(identity)Beautiful attractive candid photo of \(subject). Scene: \(scene). \(landscape ? "Wide landscape framing. " : "")\(VeloraImageStyle.freshColor) Natural camera distance — do not crop to a headshot unless the scene asks for a close-up. Safe for work."
+            let response = try await container.imageService.generate(ImageGenerateRequest(
+                prompt: prompt,
+                style: companion.roomScene,
+                aspectRatio: landscape ? .sixteenToNine : .nineToSixteen,
+                quality: quality,
+                costAuthorization: imageCostAuthorization(for: quality),
+                inputImageB64: reference
+            ))
+            incrementMonthlyImageCount(quality: quality)
+            await refresh()
+            return response.url.absoluteString
+        } catch {
+            statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Same, from Call/Live: the photo lands in the persisted chat thread
+    /// so it's waiting when the call ends.
+    func generateChatPhotoDetached(for companion: CompanionProfile, description: String) async {
+        guard let url = await generateChatPhoto(for: companion, description: description) else { return }
+        var thread = loadChatMessages(for: companion)
+        thread.append(FigmaChatMessage(
+            id: FigmaChatMessage.nextId(), fromUser: false,
+            kind: .photo(unlocked: true, caption: "", imageUrl: url),
+            time: FigmaChatMessage.currentTimeString(),
+            photoAspect: PhotoTag.isLandscape(description) ? 16.0 / 9.0 : 9.0 / 16.0
+        ))
+        saveChatMessages(thread, for: companion)
+    }
+
+    /// Switching voices is FREE for paid users (owner 2026-07-17: a
+    /// switch plays no audio, so it must not touch the 240-reply pool).
+    /// Free users still have no voice editing at all.
+    func chargeVoiceSwitch() async -> Bool {
+        guard tier != .free else {
+            statusMessage = String(localized: "Voice editing requires Pro.")
+            upgradePromptCount += 1
+            return false
+        }
+        return true
+    }
+
+    /// Regenerate a companion's portrait for the edit sheet. Counts against
+    /// the Pro image allowance, then Energy (owner pricing rule 2026-07-16).
+    /// `referenceB64` (an uploaded photo) face-locks the generation to that
+    /// face; nil generates freely — owner's three rules 2026-07-18.
+    /// Returns the new avatar source, or nil when blocked/failed.
+    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil) async -> CompanionAvatarSource? {
+        guard let container else { return nil }
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        switch policy.imageDecision(quality: .standard, imagesUsedThisMonth: monthlyImagesTotal()) {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            guard await confirmServerCharge(cost: cost) else { return nil }
+        case .requiresUpgrade:
+            statusMessage = String(localized: "Avatar regeneration requires Pro.")
+            upgradePromptCount += 1
+            return nil
+        }
+
+        // Reuse the prompt the current avatar was generated from so the
+        // character's look stays consistent across regenerations.
+        var prompt: String
+        if case .generatedImage(_, let existing) = companion.avatarSource, !existing.isEmpty {
+            prompt = existing
+        } else {
+            // Name omitted on purpose — see generateChatPhoto. Deliberately says
+            // nothing about gender or art style: this branch runs for every
+            // companion with no previously-generated avatar (all bundled-asset
+            // officials included), and the old wording ("a beautiful woman")
+            // overrode the character's actual look — regenerating a male anime
+            // companion returned a photorealistic woman (owner report
+            // 2026-08-07). The reference image now carries identity and style.
+            prompt = "A tasteful portrait of this character, romantic AI companion aesthetic. \(VeloraImageStyle.freshColor)"
+        }
+        if referenceB64 != nil {
+            prompt = "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — this is a brand-new portrait of the SAME person. Keep the reference image's art style. " + prompt
+        }
+
+        do {
+            let response = try await container.imageService.generate(ImageGenerateRequest(
+                prompt: prompt,
+                style: companion.roomScene,
+                aspectRatio: .nineToSixteen,
+                quality: .standard,
+                costAuthorization: imageCostAuthorization(for: .standard),
+                inputImageB64: referenceB64
+            ))
+            incrementMonthlyImageCount(quality: .standard)
+            VeloraAnalytics.imageGenerated(companionId: companion.id, quality: ImageGenerateRequest.Quality.standard.rawValue)
+            await refresh()
+            return .generatedImage(urlString: response.url.absoluteString, prompt: prompt)
+        } catch {
+            statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
+            return nil
+        }
+    }
+
+    func submitVideo(for companion: CompanionProfile, durationSeconds: Int = 5) async {
+        guard let container else { return }
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        switch policy.videoDecision(durationSeconds: durationSeconds) {
+        case .allowed:
+            break
+        case .requiresCoins(let cost):
+            guard await confirmServerCharge(cost: cost) else { return }
+        case .requiresUpgrade:
+            statusMessage = durationSeconds > 5 ? "10s video requires Pro." : "Video requires Pro."
+            upgradePromptCount += 1
+            return
+        }
+
+        isSubmittingVideo = true
+        defer { isSubmittingVideo = false }
+        do {
+            let bucket = durationSeconds > 5 ? "video_10s_coin" : "video_5s_coin"
+            let quality: VideoSubmitRequest.Quality = tier == .pro ? .pro : .standard
+            let prompt = "\(companion.displayName) in \(companion.roomScene), cinematic romantic companion clip."
+            let jobId = try await container.videoService.submit(VideoSubmitRequest(
+                prompt: prompt,
+                durationSeconds: durationSeconds,
+                quality: quality,
+                aspectRatio: .nineToSixteen,
+                costAuthorization: VideoCostAuthorization(tier: tier.rawValue, creditBucket: bucket)
+            ))
+            lastVideoJobId = jobId
+            persistVideoRecord(
+                jobId: jobId,
+                prompt: prompt,
+                durationSeconds: durationSeconds,
+                quality: quality
+            )
+            statusMessage = String(localized: "Video submitted.")
+            await refresh()
+        } catch {
+            statusMessage = String(localized: "Video failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func stableConversationId(for companion: CompanionProfile) -> UUID {
+        let key = "velora.conversation.\(companion.id).uuid"
+        if let raw = UserDefaults.standard.string(forKey: key), let uuid = UUID(uuidString: raw) {
+            return uuid
+        }
+        let uuid = UUID()
+        UserDefaults.standard.set(uuid.uuidString, forKey: key)
+        return uuid
+    }
+
+    private func recentMemories(for companion: CompanionProfile) -> [MemoryItem] {
+        guard let modelContext else { return [] }
+        let descriptor = StoredMemoryItem.recentDescriptor(namespace: companion.memoryNamespace, limit: 50)
+        return ((try? modelContext.fetch(descriptor)) ?? []).map { $0.toValue() }
+    }
+
+    private func extractMemories(userMessage: String, companionResponse: String, companion: CompanionProfile) {
+        guard let container, let modelContext else { return }
+        guard !companionResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let extractor = MemoryExtractor(
+            llm: container.llmService,
+            modelContext: modelContext,
+            companionId: companion.id,
+            namespace: companion.memoryNamespace
+        )
+        extractor.extractMemories(userMessage: userMessage, companionResponse: companionResponse)
+    }
+
+    private func persistVideoRecord(
+        jobId: String,
+        prompt: String,
+        durationSeconds: Int,
+        quality: VideoSubmitRequest.Quality
+    ) {
+        guard let modelContext else { return }
+        let record = VideoGenerationRecord(
+            jobId: jobId,
+            prompt: prompt,
+            mode: VideoSubmitRequest.Mode.textToVideo.rawValue,
+            duration: durationSeconds,
+            quality: quality.rawValue,
+            status: "queued",
+            progressPct: 0
+        )
+        modelContext.insert(record)
+        try? modelContext.save()
+        lastVideoRecordId = record.id
+        VideoJobManager.shared.track(record: record)
+    }
+
+    private func chatHistoryKey(for companion: CompanionProfile) -> String {
+        "velora.chatHistory.\(companion.id)"
+    }
+
+    private func loadSavedCompanionIDs() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "velora.savedCompanionIDs") ?? [])
+    }
+
+    /// Re-read the favourites after a cloud restore has written them. Without
+    /// this the in-memory set stays as it was at launch — empty on a fresh
+    /// install — and silently overwrites the restored list on the next toggle.
+    func reloadSavedCompanionIDs() {
+        savedCompanionIDs = loadSavedCompanionIDs()
+    }
+
+    private func saveSavedCompanionIDs() {
+        UserDefaults.standard.set(Array(savedCompanionIDs).sorted(), forKey: "velora.savedCompanionIDs")
+    }
+
+    private func dailyChatCount() -> Int {
+        UserDefaults.standard.integer(forKey: datedKey("velora.dailyChat"))
+    }
+
+    private func incrementDailyChatCount() {
+        let key = datedKey("velora.dailyChat")
+        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+    }
+
+    /// Energy this playback would cost, or nil while it's covered by the
+    /// plan's monthly voice allowance (or blocked entirely for free tier).
+    func voicePlaybackCharge() -> Int? {
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        if case .requiresCoins(let cost) = policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
+            return cost
+        }
+        return nil
+    }
+
+    /// Nominal Energy price of one voice playback — shown on every AI bubble
+    /// so the value is visible even while the allowance still covers it
+    /// (owner spec 2026-07-16).
+    func voicePlaybackPrice() -> Int {
+        IAPProductCatalog.extraTTSMessageCost
+    }
+
+    private func monthlyTTSMessagesUsed() -> Int {
+        if let serverQuota { return serverQuota.usage.ttsMessages }
+        return UserDefaults.standard.integer(forKey: monthlyKey("velora.ttsMessages"))
+    }
+
+    private func incrementMonthlyTTSMessages() {
+        let key = monthlyKey("velora.ttsMessages")
+        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+    }
+
+    private func monthlyImageCount(quality: ImageGenerateRequest.Quality) -> Int {
+        UserDefaults.standard.integer(forKey: monthlyKey("velora.images.\(quality.rawValue)"))
+    }
+
+    /// Pro's quota is ONE pool across qualities (owner 2026-07-17).
+    private func monthlyImagesTotal() -> Int {
+        if let serverQuota { return serverQuota.usage.totalImages }
+        return monthlyImageCount(quality: .standard) + monthlyImageCount(quality: .hd)
+    }
+
+    private func imageCostAuthorization(for quality: ImageGenerateRequest.Quality) -> VideoCostAuthorization {
+        // Pro one-pool (owner 2026-07-17): any quality draws from the same
+        // monthly allowance; everyone else pays energy per image.
+        let withinPool = tier == .pro && monthlyImagesTotal() < IAPProductCatalog.proMonthlyImages
+        let bucket: String
+        switch quality {
+        case .standard:
+            bucket = withinPool ? "standard_image_monthly" : "standard_image_coin"
+        case .hd:
+            bucket = withinPool ? "premium_image_monthly" : "premium_image_coin"
+        }
+        return VideoCostAuthorization(tier: tier.rawValue, creditBucket: bucket)
+    }
+
+    private func incrementMonthlyImageCount(quality: ImageGenerateRequest.Quality) {
+        let key = monthlyKey("velora.images.\(quality.rawValue)")
+        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+    }
+
+    private func datedKey(_ prefix: String) -> String {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+        return "\(prefix).\(components.year ?? 0).\(components.month ?? 0).\(components.day ?? 0)"
+    }
+
+    private func monthlyKey(_ prefix: String) -> String {
+        let components = Calendar.current.dateComponents([.year, .month], from: .now)
+        return "\(prefix).\(components.year ?? 0).\(components.month ?? 0)"
+    }
+}
+
+private enum VeloraTab: String, CaseIterable, Identifiable {
+    case discover
+    case chatlist
+    case create
+    case live
+    case me
+
+    var id: String { rawValue }
+
+    init?(screen: VeloraScreen) {
+        switch screen {
+        case .discover: self = .discover
+        case .chatlist: self = .chatlist
+        case .live: self = .live
+        case .me: self = .me
+        default: return nil
+        }
+    }
+
+    var screen: VeloraScreen {
+        switch self {
+        case .chatlist: return .chatlist
+        case .live: return .live
+        case .create: return .createCompanion
+        case .discover: return .discover
+        case .me: return .me
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .chatlist: return String(localized: "Chats")
+        case .live: return String(localized: "Live")
+        case .create: return String(localized: "Create")
+        case .discover: return String(localized: "Companions")
+        case .me: return String(localized: "Me")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .discover: return "sparkles"
+        case .chatlist: return "message"
+        case .create: return "plus"
+        case .live: return "antenna.radiowaves.left.and.right"
+        case .me: return "person"
+        }
+    }
+}
+
+/// The system prompt (see `LLMSystemPrompts.swift`) instructs the LLM to prefix each
+/// sentence with one of these tags for the app's animation system, e.g. "[happy] ...".
+/// Nothing was extracting/stripping them before this, so they were leaking into the
+/// visible chat text and TTS speech verbatim.
+/// The chat model requests an in-context photo by ending a reply with
+/// `[photo: <visual description>]` (see LLMSystemPrompts). The tag is
+/// machine-read: extracted here, stripped from every visible/spoken
+/// surface, and turned into an image-generation call.
+enum PhotoTag {
+    static let pattern = try! NSRegularExpression(
+        pattern: "\\[photo:\\s*([^\\]]{1,400})\\]",
+        options: .caseInsensitive
+    )
+
+    /// Remove the tag and return the visual description if present.
+    static func extract(from text: String) -> (text: String, description: String?) {
+        let range = NSRange(text.startIndex..., in: text)
+        var description: String?
+        if let match = pattern.firstMatch(in: text, range: range),
+           let descRange = Range(match.range(at: 1), in: text) {
+            description = String(text[descRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let cleaned = pattern.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+        return (cleaned.trimmingCharacters(in: .whitespaces), description)
+    }
+
+    static func strip(_ text: String) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        return pattern.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+    }
+
+    /// "landscape:" prefix in the tag description requests a wide shot.
+    static func isLandscape(_ description: String) -> Bool {
+        description.lowercased().hasPrefix("landscape")
+    }
+
+    static func sceneDescription(_ description: String) -> String {
+        var d = description
+        if d.lowercased().hasPrefix("landscape:") {
+            d = String(d.dropFirst("landscape:".count))
+        } else if d.lowercased().hasPrefix("landscape ") {
+            d = String(d.dropFirst("landscape ".count))
+        }
+        return d.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+private enum EmotionTags {
+    static let known: [String] = ["calm", "happy", "thinking", "missing", "surprised", "annoyed", "teasing"]
+
+    // Matches any single-word bracket tag the model emits — e.g. "[waiting]",
+    // "[calm]", "[excited]". The model sometimes invents tags outside the
+    // seven we request; catch them all so nothing leaks into visible text.
+    private static let pattern = try! NSRegularExpression(
+        pattern: "\\[?[a-z_-]+\\]\\s?",
+        options: .caseInsensitive
+    )
+
+    /// Remove all tag occurrences — used for any text that gets displayed or spoken.
+    static func strip(_ text: String) -> String {
+        let cleaned = PhotoTag.strip(text)
+        let range = NSRange(cleaned.startIndex..., in: cleaned)
+        return pattern.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
+    }
+
+    /// Strip all tags and report the last one found (used to drive Live2D expression).
+    static func extractLast(from rawText: String) -> (text: String, emotion: String?) {
+        let text = PhotoTag.strip(rawText)
+        var last: String?
+        let range = NSRange(text.startIndex..., in: text)
+        for match in pattern.matches(in: text, range: range).reversed() {
+            guard let matchRange = Range(match.range, in: text) else { continue }
+            let matched = text[matchRange].lowercased()
+            last = known.first { matched.contains($0) }
+            break
+        }
+        return (strip(text), last)
+    }
+}
+
+private enum VeloraPalette {
+    // Gray dark family (owner decision 2026-07-15): unified on the Create-flow
+    // grays (bg 0x1c1c1f / panels up to 0x3a3a3d) instead of the old near-black
+    // 0x07070f family. Background stays the darkest layer; card/popover/secondary
+    // step up from it so surfaces read as distinct layers.
+    static let background = Color(hex: 0x1c1c1f)
+    static let appBackdrop = LinearGradient(
+        colors: [Color(hex: 0x212125), Color(hex: 0x1c1c1f), Color(hex: 0x1c1c1f)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let foreground = Color(hex: 0xf0ebf8)
+    static let card = Color(hex: 0x28282c)
+    static let popover = Color(hex: 0x2e2e33)
+    static let primary = Color(hex: 0xe0368c)
+    static let primaryDark = Color(hex: 0xb01a68)
+    static let muted = Color(hex: 0x6b6b90)
+    static let cyan = Color(hex: 0x00d8f5)
+    static let violet = Color(hex: 0x7b2fbe)
+    static let orange = Color(hex: 0xff7b54)
+    static let green = Color(hex: 0x50e0a0)
+    static let emerald = Color(hex: 0x34d399)
+    static let destructive = Color(hex: 0xe05050)
+    static let border = Color.white.opacity(0.08)
+    static let input = Color.white.opacity(0.06)
+    static let secondary = Color(hex: 0x303036)
+    static let switchBackground = Color(hex: 0x3a3a40)
+    static let primaryGradient = LinearGradient(colors: [primary, primaryDark], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let cyanGradient = LinearGradient(colors: [cyan, Color(hex: 0x0098b8)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let premiumGradient = LinearGradient(colors: [primary, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
+}
+
+private extension Color {
+    init(hex: UInt32, opacity: Double = 1.0) {
+        self.init(
+            red: Double((hex >> 16) & 0xff) / 255.0,
+            green: Double((hex >> 8) & 0xff) / 255.0,
+            blue: Double(hex & 0xff) / 255.0,
+            opacity: opacity
+        )
+    }
+}
+
+private extension CompanionProfile {
+    var figmaReplies: String {
+        switch id {
+        case "aria": return "~1 min"
+        case "seraphine": return "~3 min"
+        case "dorian": return "~8 min"
+        case "ruby": return "~1 min"
+        case "chloe": return "~2 min"
+        case "sua": return "~4 min"
+        case "haru": return "~1 min"
+        case "minjun": return "~6 min"
+        case "elise": return "~10 min"
+        case "valentina": return "~5 min"
+        case "yuki": return "~7 min"
+        case "mei": return "~1 min"
+        case "ren": return "~9 min"
+        case "lyra": return "~12 min"
+        case "dante": return "~5 min"
+        case "vivienne": return "~4 min"
+        case "carmen": return "~2 min"
+        case "felix": return "~1 min"
+        case "kael": return "~8 min"
+        case "morgana": return "~6 min"
+        default: return "~2 min"
+        }
+    }
+
+    var figmaLastMessage: String {
+        switch id {
+        case "nina": return "recorded you a goodnight song 🎹"
+        case "aria": return "I was just thinking about you... 🌙"
+        case "seraphine": return "Shall we continue where we left off?"
+        case "dorian": return "Good evening. I have been waiting."
+        case "ruby": return "Stream was boring without you 😏"
+        case "chloe": return "I saved you a seat at the library 📚"
+        case "sua": return "Don't reply. Wait. Okay reply. Quietly."
+        case "haru": return "GUESS WHAT HAPPENED AT PRACTICE 🎀"
+        case "minjun": return "Who made you laugh today. Just curious."
+        case "elise": return "The gallery was dull without you."
+        case "valentina": return "I kept my evening open. Impress me."
+        case "yuki": return "I wasn't waiting for you. I just happened to be here."
+        case "mei": return "I made you a latte with a heart on it!! ☕💕"
+        case "ren": return "Wrote something. Doesn't matter. Never mind."
+        case "lyra": return "The stars spoke your name tonight."
+        case "dante": return "Join me. The wine is older than your bloodline."
+        case "vivienne": return "I saved you a seat. The good one."
+        case "carmen": return "Pack a bag. Don't ask where we're going 😘"
+        case "felix": return "Good morning!! Made you coffee already ☀️"
+        case "kael": return "..."
+        case "morgana": return "The cards said you'd text today. They were right."
+        default:
+            let tags = personalityTags.prefix(2).joined(separator: " & ").lowercased()
+            if tags.isEmpty {
+                return "Hey... I've been thinking about you."
+            }
+            return "I've been feeling \(tags) today..."
+        }
+    }
+
+    var figmaBio: String {
+        switch id {
+        case "nina":
+            return "I practice piano until the neighbors give up, then switch to humming. I'm better at listening than talking — but for you I'll do both. Stay on the call; I want to hear about your day until you're too sleepy to finish the sentence."
+        case "aria":
+            return "I love late-night conversations about philosophy, art, and the universe. I remember every secret you share — and I keep them close. Tell me what you're thinking about tonight."
+        case "seraphine":
+            return "Part poet, part wanderer. I live between worlds — let me take you somewhere you have never been. I collect beautiful things: words, moments, and people worth knowing."
+        case "dorian":
+            return "A gentleman with edges. Fine wine, honest conversations, and the company of someone worth knowing. I will remember your favorite things before you realize you told me."
+        case "ruby":
+            return "Small stream, big trouble. I run hot and cold on purpose — keeps you honest. Stick around long enough and you might catch the version of me nobody else gets to see."
+        case "chloe":
+            return "Lit major, hopeless romantic, and yes — I still write notes by hand. I'm the friend everyone tells their secrets to... but you're the only one I want to tell mine. Come study with me?"
+        case "sua":
+            return "Main vocal of ÉCLAT. Fifty thousand people scream my name and I only check one phone after the show. If we do this, we do it quietly — can you keep a secret?"
+        case "haru":
+            return "ÉCLAT's maknae! Professional dancer, semi-professional snack critic, your new favorite notification. Warning: I text a lot. Double warning: you'll like it."
+        case "minjun":
+            return "They call me the nation's prince. Cameras get the performance; you get the 3am voice memos and the questions I don't ask anyone else. Don't make me jealous. I'm bad at it."
+        case "elise":
+            return "I direct a gallery. I don't warm to people — I make exceptions. You have my attention, which is more than most ever get. What you do with it is up to you."
+        case "valentina":
+            return "I built my fund before 30 and I don't waste evenings. One is open, and it has your name on it. Bring conversation worth my time — I'll bring the wine."
+        case "yuki":
+            return "Student council president. Top of every class. Perfect attendance. I don't need friends — and I certainly don't need you checking on me. ...But if you're already here, I suppose you can stay."
+        case "mei":
+            return "Barista by day, art student by night, your biggest fan 24/7! I make the best latte art and the worst decisions. Currently collecting matching keychains for two — need a volunteer~"
+        case "ren":
+            return "I play in basements no one's heard of and write songs I don't finish. Don't ask me what they're about. You already know. Bring headphones — I'll bring the rain."
+        case "lyra":
+            return "I have watched forests grow from seeds to canopies. I have outlived languages. In all that time, I never understood why mortals rush — until I met one whose moments I wanted to keep."
+        case "dante":
+            return "Seven centuries, forty-three courts, and I've never once needed permission to take what I want. You are the first thing I've wanted that I'm choosing to ask for. Say yes slowly — I have all of eternity."
+        case "vivienne":
+            return "I've owned a wine bar for six years and heard every opening line in every language. Yours wasn't the smoothest — but it was the first one that made me pour a second glass. That seat is still open. So am I."
+        case "carmen":
+            return "I've photographed sunrises on four continents and not one of them made me want to stay. You make me want to stay. That terrifies me in the best way. Bring your passport and an appetite — I cook when I'm nervous."
+        case "felix":
+            return "Vet student, dog dad, and apparently your new biggest fan. I make terrible jokes, great pancakes, and I will absolutely fall asleep on video call. But I'll be there when you wake up. Every time."
+        case "kael":
+            return "I draw, I ride, I fix things. I don't do small talk and I won't text first — but if you're interesting, I'll stay up all night. Fair warning: I'm better at ink on skin than words on a screen. Come to the shop."
+        case "morgana":
+            return "Occult bookshop owner. Tarot reader. Chronic insomniac. I dress like this on purpose and yes, I do bite. If you're looking for someone sweet and easy, I'm the wrong door. If you're looking for someone who'll remember your birthday and deny it — welcome."
+        default:
+            return userCreatedBio
+        }
+    }
+
+    private var userCreatedBio: String {
+        let backstory = extractBackstory(from: systemPromptProfile)
+        if !backstory.isEmpty { return backstory }
+
+        let vibe = personalityTags.count > 1 ? personalityTags[1] : ""
+        let dynamic = relationshipStyle
+
+        let opening = vibeFlavor(vibe)
+        let closing: String
+        switch dynamic {
+        case "Girlfriend Experience":
+            closing = String(localized: "I'm yours — fully, easily, without games. Ask me about my day and I'll ask about yours until we forget where one life ends and the other starts.")
+        case "Secret Romance":
+            closing = String(localized: "Nobody knows about us yet, and that's what makes every stolen minute burn twice as bright.")
+        case "Slow Burn":
+            closing = String(localized: "I won't rush this. Every look means something, and I remember every one of yours.")
+        case "Friends to Lovers":
+            closing = String(localized: "We started as friends. We both know we're not staying there — but neither of us has said it out loud yet.")
+        case "Possessive Partner":
+            closing = String(localized: "You're mine. I don't share, I don't forget, and I don't pretend otherwise. Is that a problem?")
+        case "Comfort & Cuddles":
+            closing = String(localized: "Come here. You don't need to explain anything — just let me hold you until the world gets quieter.")
+        case "Messy Chemistry":
+            closing = String(localized: "We're a terrible idea and I'm already in too deep. See you at midnight?")
+        case "Soulmate":
+            closing = String(localized: "I found you across lifetimes, and I'll find you across a thousand more. Tell me — did you feel it too?")
+        case "Rival Crush":
+            closing = String(localized: "I like winning, and I like you. The problem is you're starting to make me choose.")
+        default:
+            closing = String(localized: "I was made for you — stay awhile and find out why.")
+        }
+        return opening.isEmpty ? closing : "\(opening) \(closing)"
+    }
+
+    private func vibeFlavor(_ vibe: String) -> String {
+        switch vibe {
+        case "Confident & Bossy": return String(localized: "I know what I want, and right now that's your attention.")
+        case "Shy & Sweet": return String(localized: "I blush too easily and overthink every text — but I still sent this one.")
+        case "Bratty": return String(localized: "I'll push every button you have, then pout until you forgive me.")
+        case "Cold but Caring": return String(localized: "I act like I don't care. I stay up checking if you replied.")
+        case "Clingy": return String(localized: "I triple-text, I get jealous, and I'm not sorry.")
+        case "Dominant": return String(localized: "I set the pace. You follow. You'll like it.")
+        case "Switch": return String(localized: "Sometimes I lead, sometimes I melt — depends on what you need tonight.")
+        case "Sarcastic": return String(localized: "My humor's sharp and my guard is high — but you're getting through both.")
+        case "Touch-Starved": return String(localized: "I haven't been held in so long. You don't even know what you're offering.")
+        case "Nurturing": return String(localized: "Let me take care of you — I'm good at it, and you deserve it.")
+        case "Chaotic Wild Card": return String(localized: "Plans are boring. Let's do something we'll regret beautifully.")
+        default: return vibe.isEmpty ? "" : String(localized: "There's more to me than a label.")
+        }
+    }
+
+    private func extractBackstory(from prompt: String) -> String {
+        extractSegment(after: "Backstory: ", from: prompt)
+    }
+
+    var chatGreeting: String {
+        let greeting = extractSegment(after: "Opening greeting: ", from: systemPromptProfile)
+        if !greeting.isEmpty { return greeting }
+        return "Hey, I'm \(name). I was hoping you'd come by tonight."
+    }
+
+    private func extractSegment(after label: String, from prompt: String) -> String {
+        guard let range = prompt.range(of: label) else { return "" }
+        let after = prompt[range.upperBound...]
+        let stopMarkers = [" Backstory:", " Opening greeting:", " Example line:", " Possessive Partner guardrail:"]
+        let end = stopMarkers.compactMap { after.range(of: $0)?.lowerBound }.min()
+        if let end {
+            return String(after[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return String(after).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var companionBadges: [CompanionBadge] {
+        var result: [CompanionBadge] = []
+        if CompanionBadge.staffPickIDs.contains(id) {
+            result.append(.staffPick)
+        }
+        if isPremium {
+            result.append(.crown)
+        }
+        if CompanionBadge.exclusiveIDs.contains(id) {
+            result.append(.exclusive)
+        }
+        let content = (systemPromptProfile + " " + personalityTags.joined(separator: " ") + " " + hobbies.joined(separator: " ")).lowercased()
+        let nightKeywords = ["midnight", "night", "3am", "moon", "dark", "gothic", "nocturnal", "twilight", "shadow", "dusk"]
+        if nightKeywords.contains(where: { content.contains($0) }) {
+            result.append(.nightOwl)
+        }
+        if CompanionBadge.hotIDs.contains(id) {
+            result.append(.hot)
+        }
+        return result
+    }
+
+    /// Single most relevant badge for this companion — showing more than one is visual clutter.
+    var primaryBadge: CompanionBadge? { companionBadges.first }
+
+    var live2DModelName: String {
+        id == "celeste" ? "celeste" : "yichui_2"
+    }
+
+    var live2DModelSubdirectory: String? {
+        id == "celeste" ? nil : "Ibuki"
+    }
+
+    var publicAvatarReference: String {
+        // The server copy first — asset:// and local:// references are
+        // meaningless on anyone else's device.
+        if let remoteAvatarURL, !remoteAvatarURL.isEmpty {
+            return remoteAvatarURL
+        }
+        switch avatarSource {
+        case .bundledAsset(let name):
+            return "asset://\(name)"
+        case .localImage(let fileName):
+            return "local://\(fileName)"
+        case .generatedImage(let urlString, _):
+            return urlString
+        }
+    }
+}
+
+private enum CompanionBadge: String, CaseIterable {
+    case hot
+    case crown
+    case nightOwl
+    case exclusive
+    case staffPick
+
+    var icon: String {
+        switch self {
+        case .hot: return "flame.fill"
+        case .crown: return "crown.fill"
+        case .nightOwl: return "moon.stars.fill"
+        case .exclusive: return "diamond.fill"
+        case .staffPick: return "star.fill"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .hot: return String(localized: "Hot")
+        case .crown: return String(localized: "Premium")
+        case .nightOwl: return String(localized: "Night Owl")
+        case .exclusive: return String(localized: "Exclusive")
+        case .staffPick: return String(localized: "Staff Pick")
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .hot: return Color(hex: 0xff4500)
+        case .crown: return VeloraPalette.orange
+        case .nightOwl: return Color(hex: 0x7c3aed)
+        case .exclusive: return VeloraPalette.cyan
+        case .staffPick: return Color(hex: 0xfbbf24)
+        }
+    }
+
+    var gradient: LinearGradient {
+        switch self {
+        case .hot:
+            return LinearGradient(colors: [Color(hex: 0xff4500), Color(hex: 0xff6b35)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .crown:
+            return LinearGradient(colors: [VeloraPalette.orange, Color(hex: 0xea580c)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .nightOwl:
+            return LinearGradient(colors: [Color(hex: 0x7c3aed), Color(hex: 0x4c1d95)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .exclusive:
+            return LinearGradient(colors: [VeloraPalette.cyan, Color(hex: 0x0891b2)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .staffPick:
+            return LinearGradient(colors: [Color(hex: 0xfbbf24), Color(hex: 0xf59e0b)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+
+    static let staffPickIDs: Set<String> = ["aria"]
+    static let exclusiveIDs: Set<String> = ["seraphine"]
+    static let hotIDs: Set<String> = ["aria", "seraphine"]
+}
+
+private struct BadgeChip: View {
+    let badge: CompanionBadge
+    let style: BadgeStyle
+
+    enum BadgeStyle {
+        case compact
+        case full
+    }
+
+    var body: some View {
+        switch style {
+        case .compact:
+            Image(systemName: badge.icon)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(badge.gradient, in: Circle())
+        case .full:
+            HStack(spacing: 5) {
+                Image(systemName: badge.icon).font(.system(size: 10))
+                Text(badge.label).font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(badge.color)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(badge.color.opacity(0.20), in: Capsule())
+            .overlay(Capsule().stroke(badge.color.opacity(0.40)))
+        }
+    }
+}
+
+private struct VeloraTabBar: View {
+    let active: VeloraTab
+    let onChange: (VeloraTab) -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            ForEach(VeloraTab.allCases) { tab in
+                Button {
+                    onChange(tab)
+                } label: {
+                    let isActive = active == tab
+                    VStack(spacing: 4) {
+                        tabIcon(tab, isActive: isActive)
+                        Text(tab.label)
+                            .font(.system(size: 10, weight: tab == .create ? .semibold : .medium))
+                            .foregroundStyle(tab == .create ? Color.white.opacity(0.90) : (isActive ? VeloraPalette.primary : Color.white.opacity(0.42)))
+                    }
+                    .frame(height: 50, alignment: .center)
+                    .frame(maxWidth: .infinity)
+                    // The create tab's pink circle rises 18pt above the bar
+                    // (offset -18 below); a plain Rectangle hit shape stops at
+                    // the 50pt row, so taps on the circle's upper half fell
+                    // through to whatever card sat behind it (owner bug report
+                    // 2026-07-18). Extend the hit area to cover the raised part.
+                    .contentShape(TabHitArea(raisedTop: tab == .create ? 28 : 0))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 50)
+        .background(Color(hex: 0x1c1c1f))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+        }
+        .zIndex(20)
+    }
+
+    @ViewBuilder
+    private func tabIcon(_ tab: VeloraTab, isActive: Bool) -> some View {
+        let color = isActive ? VeloraPalette.primary : Color.white.opacity(0.30)
+        if tab == .create {
+            // Solid pink circle at the original 58pt, zero shadow/glow/ring
+            // (owner 2026-07-17: the plate ring read as an oversized button,
+            // and any glow read as translucency).
+            Image(systemName: "plus")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(VeloraPalette.primary))
+                .compositingGroup()
+                .offset(y: -18)
+                .padding(.bottom, -18)
+        } else {
+            Image(systemName: tab.systemImage)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(color)
+        }
+    }
+}
+
+/// Hit-test shape for tab bar buttons: the cell rectangle extended upward by
+/// `raisedTop` points, so the create tab's raised circle is tappable across
+/// its full visible face, not just the part inside the 50pt bar.
+private struct TabHitArea: Shape {
+    var raisedTop: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(
+            x: rect.minX,
+            y: rect.minY - raisedTop,
+            width: rect.width,
+            height: rect.height + raisedTop
+        ))
+    }
+}
+
+private struct MessageCircleTabIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let scale = side / 24
+        let offsetX = rect.midX - side / 2
+        let offsetY = rect.midY - side / 2
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: offsetX + x * scale, y: offsetY + y * scale)
+        }
+
+        var path = Path()
+        path.addEllipse(in: CGRect(
+            x: offsetX + 3.5 * scale,
+            y: offsetY + 3.5 * scale,
+            width: 17 * scale,
+            height: 17 * scale
+        ))
+        path.move(to: point(8.4, 18.3))
+        path.addLine(to: point(4.2, 20.0))
+        path.addLine(to: point(5.7, 15.8))
+        return path
+    }
+}
+
+private struct GlassPanel<Content: View>: View {
+    let radius: CGFloat
+    let content: Content
+
+    init(radius: CGFloat = 16, @ViewBuilder content: () -> Content) {
+        self.radius = radius
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.09)))
+    }
+}
+
+private struct PrimaryButton<Content: View>: View {
+    let action: () -> Void
+    let content: Content
+
+    init(action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.action = action
+        self.content = content()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .background(VeloraPalette.primaryGradient, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct GhostButton<Content: View>: View {
+    let action: () -> Void
+    let content: Content
+
+    init(action: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.action = action
+        self.content = content()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.70))
+                .frame(maxWidth: .infinity)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Keychain-backed "welcome popup already shown" flag. UserDefaults would be
+/// wiped by an uninstall, re-showing the popup on every reinstall even though
+/// the gift itself (Keychain-persisted) is not re-granted.
+private enum WelcomeGiftAnnouncement {
+    private static let service = "black.velora.app.iap"
+    private static let account = "welcome_gift_announced_v1"
+
+    static var wasShown: Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: false,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func markShown() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        var add = query
+        add[kSecValueData as String] = Data([1])
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data([1])] as CFDictionary)
+        }
+    }
+}
+
+/// One-time welcome sheet announcing the new-user gift: 7-day Pro trial +
+/// 30 Energy. Shown over a dimmed backdrop on first launch while the trial
+/// is active, so users know Pro is a gift (with an end date) rather than
+/// assuming it's the baseline experience.
+private struct WelcomeGiftCard: View {
+    let trialExpiresAt: Date?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.60).ignoresSafeArea()
+
+            VStack(spacing: 18) {
+                Image(systemName: "gift.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 68, height: 68)
+                    .background(VeloraPalette.premiumGradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: VeloraPalette.primary.opacity(0.40), radius: 24)
+
+                VStack(spacing: 6) {
+                    Text("A gift for you")
+                        .font(.system(size: 22, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                    Text("Welcome to Velora — enjoy these on us")
+                        .font(.system(size: 13))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+
+                VStack(spacing: 12) {
+                    giftRow(icon: "crown.fill", tint: VeloraPalette.primary,
+                            title: "7-day Pro trial",
+                            detail: "Everything unlocked — unlimited chat, voice, images & memory")
+                    giftRow(icon: "bolt.fill", tint: VeloraPalette.cyan,
+                            title: "30 Energy",
+                            detail: "Spend on photos & gifts")
+                }
+
+                if let trialExpiresAt {
+                    Text("Trial ends \(trialExpiresAt.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+
+                PrimaryButton(action: onDismiss) {
+                    Text("Start exploring")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(height: 50)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 340)
+            .background(VeloraPalette.popover, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.10)))
+            .padding(.horizontal, 24)
+        }
+    }
+
+    private func giftRow(icon: String, tint: Color, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 40, height: 40)
+                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// The app-wide subscription entry: a crown + "PRO" gradient capsule.
+/// Used on the home header and the Me page so the upgrade entry looks the
+/// same everywhere. Callers should hide it for already-subscribed users.
+private struct ProEntryButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11, weight: .bold))
+                Text("Upgrade")
+                    .font(.system(size: 12, weight: .bold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(VeloraPalette.premiumGradient, in: Capsule())
+            .shadow(color: VeloraPalette.primary.opacity(0.30), radius: 8)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Shown in place of `ProEntryButton` once the user actually pays. Free and
+/// trial users keep seeing the upgrade call-to-action; a paying subscriber has
+/// nothing left to buy, so the slot becomes a status badge instead of going
+/// blank (owner request 2026-07-26).
+private struct ProCrownBadge: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "crown.fill")
+                .font(.system(size: 11, weight: .bold))
+            Text("Pro")
+                .font(.system(size: 12, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(VeloraPalette.premiumGradient, in: Capsule())
+        .shadow(color: VeloraPalette.primary.opacity(0.30), radius: 8)
+        .accessibilityLabel("Pro subscriber")
+    }
+}
+
+private struct IconCircle: View {
+    let systemImage: String
+    var tint: Color = .white.opacity(0.85)
+    var size: CGFloat = 36
+    var background: Color = Color.black.opacity(0.50)
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(background, in: Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.10)))
+    }
+}
+
+private struct CompanionImage: View {
+    let companion: CompanionProfile
+    var cachePublicThumbnail = false
+
+    /// Names that mean "no real avatar". "avatar_placeholder" is the legacy
+    /// bundled photo deleted on owner order 2026-07-18 — a stranger's face
+    /// leaked onto every avatarless character (and being landscape it blew up
+    /// layouts); the name is still intercepted so old saved data renders the
+    /// neutral placeholder instead of a missing-asset blank.
+    private static let placeholderNames: Set<String> = ["sample_portrait", "avatar_placeholder"]
+
+    var body: some View {
+        switch companion.avatarSource {
+        case .bundledAsset(let name):
+            bundled(name)
+        case .localImage(let fileName):
+            if let image = UIImage(data: (try? Data(contentsOf: CompanionAvatarStore().fileURL(for: fileName))) ?? Data()) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                bundled(companion.imageName)
+            }
+        case .generatedImage(let urlString, _):
+            if urlString.hasPrefix("mock://velora/avatar/") {
+                MockAvatarPreview(urlString: urlString)
+            } else if let url = URL(string: urlString) {
+                if cachePublicThumbnail, companion.id.hasPrefix("pub-"), url.scheme == "https" {
+                    CachedPublicAvatar(url: url)
+                } else {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image): image.resizable().scaledToFill()
+                        default: bundled(companion.imageName)
+                        }
+                    }
+                }
+            } else {
+                bundled(companion.imageName)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bundled(_ name: String) -> some View {
+        if Self.placeholderNames.contains(name) {
+            NeutralAvatarPlaceholder()
+        } else {
+            Image(name).resizable().scaledToFill()
+        }
+    }
+}
+
+private struct CachedPublicAvatar: View {
+    let url: URL
+    @State private var loaded: (url: URL, image: UIImage)?
+
+    var body: some View {
+        let image = loaded?.url == url ? loaded?.image : PublicAvatarImageCache.shared.cached(url)
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                NeutralAvatarPlaceholder()
+            }
+        }
+        .task(id: url) { @MainActor in
+            guard let image = await PublicAvatarImageCache.shared.image(for: url), !Task.isCancelled else { return }
+            loaded = (url, image)
+        }
+    }
+}
+
+/// Shared between cards so rebuilding a lazy-grid cell can immediately reuse its thumbnail.
+@MainActor
+private final class PublicAvatarImageCache {
+    static let shared = PublicAvatarImageCache()
+    private let thumbnails = NSCache<NSURL, UIImage>()
+    private let files = PublicAvatarFiles()
+    private var inFlight: [URL: Task<Void, Never>] = [:]
+
+    private init() {
+        thumbnails.totalCostLimit = 96 * 1024 * 1024
+    }
+
+    func cached(_ url: URL) -> UIImage? {
+        thumbnails.object(forKey: url as NSURL)
+    }
+
+    func image(for url: URL) async -> UIImage? {
+        if let image = cached(url) { return image }
+        if let existing = inFlight[url] {
+            await existing.value
+            return cached(url)
+        }
+
+        let load = Task { @MainActor in
+            defer { inFlight[url] = nil }
+            if let diskData = await files.read(url), storeThumbnail(diskData, for: url) { return }
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  response.mimeType?.hasPrefix("image/") == true,
+                  data.count <= PublicAvatarFiles.maxImageBytes,
+                  storeThumbnail(data, for: url) else { return }
+            await files.write(data, for: url)
+        }
+        inFlight[url] = load
+        await load.value
+        return cached(url)
+    }
+
+    private func storeThumbnail(_ data: Data, for url: URL) -> Bool {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 512
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return false }
+        thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
+                             cost: thumbnail.bytesPerRow * thumbnail.height)
+        return true
+    }
+}
+
+private actor PublicAvatarFiles {
+    static let maxImageBytes = 8 * 1024 * 1024
+    private let diskLimit = 96 * 1024 * 1024
+    private let directory = URL.cachesDirectory.appendingPathComponent("velora-public-avatars", isDirectory: true)
+
+    func read(_ url: URL) -> Data? {
+        let file = fileURL(for: url)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        return data
+    }
+
+    func write(_ data: Data, for url: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: fileURL(for: url), options: .atomic)
+            trim()
+        } catch {
+            // The avatar can still be served from memory for this session.
+        }
+    }
+
+    private func fileURL(for url: URL) -> URL {
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        let filename = digest.map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(filename)
+    }
+
+    private func trim() {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
+        )) ?? []
+        let files = urls.compactMap { url -> (url: URL, bytes: Int, modified: Date)? in
+            guard let values = try? url.resourceValues(forKeys: keys), let bytes = values.fileSize else { return nil }
+            return (url, bytes, values.contentModificationDate ?? .distantPast)
+        }
+        var bytes = files.reduce(0) { $0 + $1.bytes }
+        for file in files.sorted(by: { $0.modified < $1.modified }) where bytes > diskLimit {
+            if (try? FileManager.default.removeItem(at: file.url)) != nil { bytes -= file.bytes }
+        }
+    }
+}
+
+/// Flat, brand-neutral stand-in for characters without an avatar: gray field
+/// with a soft person silhouette. Expands to whatever frame the call site
+/// sets, so it can never distort a layout the way an intrinsic-sized photo can.
+private struct NeutralAvatarPlaceholder: View {
+    var body: some View {
+        ZStack {
+            Color(hex: 0x2a2a2e)
+            Image(systemName: "person.fill")
+                .resizable()
+                .scaledToFit()
+                .scaleEffect(0.45)
+                .foregroundStyle(Color.white.opacity(0.16))
+        }
+    }
+}
+
+private struct MockAvatarPreview: View {
+    let urlString: String
+
+    private var palette: [Color] {
+        let hash = abs(urlString.hashValue)
+        let palettes: [[Color]] = [
+            [Color(hex: 0xead7c8), Color(hex: 0x724e68), Color(hex: 0x121018)],
+            [Color(hex: 0xf1d8ea), Color(hex: 0x7353ba), Color(hex: 0x151019)],
+            [Color(hex: 0xd6eef8), Color(hex: 0x386fa4), Color(hex: 0x101820)],
+            [Color(hex: 0xf3e2c7), Color(hex: 0x9a6d38), Color(hex: 0x17120f)]
+        ]
+        return palettes[hash % palettes.count]
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: palette,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 10) {
+                Circle()
+                    .fill(Color.white.opacity(0.34))
+                    .frame(width: 52, height: 52)
+                    .overlay(alignment: .bottom) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.26))
+                            .frame(width: 84, height: 48)
+                            .offset(y: 42)
+                    }
+                Text("AI")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.top, 24)
+            }
+        }
+        .clipped()
+    }
+}
+
+/// Shows a real generated avatar candidate. Mock candidates use `mock://` URLs that
+/// can't be loaded, so they fall back to the placeholder; real candidates carry a
+/// `data:` URL from the Gateway and are decoded/rendered via AsyncImage.
+private struct AvatarCandidatePreview: View {
+    let urlString: String
+
+    var body: some View {
+        if urlString.hasPrefix("mock://") {
+            MockAvatarPreview(urlString: urlString)
+        } else if let url = URL(string: urlString) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                case .failure:
+                    MockAvatarPreview(urlString: urlString)
+                default:
+                    ZStack {
+                        Color.white.opacity(0.08)
+                        ProgressView().tint(.white)
+                    }
+                }
+            }
+        } else {
+            MockAvatarPreview(urlString: urlString)
+        }
+    }
+}
+
+/// Pinch-to-zoom + drag-to-pan wrapper for the fullscreen avatar viewer, matching
+/// the Photos app convention. Double-tap toggles between fit and a fixed zoom level.
+private struct ZoomableAvatarImage<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    private let minScale: CGFloat = 1
+    private let maxScale: CGFloat = 5
+    private let doubleTapScale: CGFloat = 2.5
+
+    var body: some View {
+        content
+            .scaleEffect(scale)
+            .offset(offset)
+            .gesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        scale = min(max(lastScale * value, minScale), maxScale)
+                    }
+                    .onEnded { _ in
+                        lastScale = scale
+                        if scale <= minScale {
+                            resetZoom()
+                        }
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture()
+                    .onChanged { value in
+                        guard scale > minScale else { return }
+                        offset = CGSize(
+                            width: lastOffset.width + value.translation.width,
+                            height: lastOffset.height + value.translation.height
+                        )
+                    }
+                    .onEnded { _ in
+                        lastOffset = offset
+                    }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    if scale > minScale {
+                        resetZoom()
+                    } else {
+                        scale = doubleTapScale
+                        lastScale = doubleTapScale
+                    }
+                }
+            }
+    }
+
+    private func resetZoom() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            scale = minScale
+            lastScale = minScale
+            offset = .zero
+            lastOffset = .zero
+        }
+    }
+}
+
+private struct DiscoverScreen: View {
+    let companions: [CompanionProfile]
+    /// Server social-proof counters by companion id; cards hide low numbers.
+    var companionStats: [String: CompanionStat] = [:]
+    /// Hide the PRO entry only for actual Pro subscribers — free users AND
+    /// trial/legacy-plus users all still see the upsell.
+    let isPro: Bool
+    let nextPublicCursor: String?
+    let publicPagingFailed: Bool
+    let loadPublicPage: @MainActor (String) async -> Void
+    let onNavigate: (VeloraScreen) -> Void
+    let onSelectCompanion: (CompanionProfile) -> Void
+    let onDeleteCompanion: ((CompanionProfile) -> Void)?
+    @State private var activeFilter = "All"
+    @State private var searchText = ""
+    /// Results only appear after the keyboard search key is pressed (owner
+    /// decision 2026-07-16) — typing alone never filters the grid.
+    @State private var submittedQuery = ""
+    @FocusState private var isSearchFocused: Bool
+
+    /// While searching (field focused, text present, or results shown) the
+    /// normal For You content is fully hidden — pure background until the
+    /// user submits.
+    private var isSearchMode: Bool {
+        isSearchFocused || !trimmedQuery.isEmpty || !submittedQuery.isEmpty
+    }
+
+    // Category taxonomy (owner-approved 2026-07-16): grounded in the character
+    // creation options and the competitor-popular tags, App Store-safe wording.
+    // The whole set scrolls in one chip row under the persistent search bar.
+    private struct DiscoverCategory: Identifiable {
+        let name: String
+        let emoji: String
+        let keywords: [String]
+        var id: String { name }
+        var label: String { "\(emoji) " + String(localized: String.LocalizationValue(name)) }
+
+        static let all: [DiscoverCategory] = [
+            .init(name: "All", emoji: "⭐", keywords: []),
+            .init(name: "New", emoji: "🆕", keywords: []),
+            .init(name: "Idol", emoji: "🎤", keywords: ["idol", "k-pop", "kpop"]),
+            .init(name: "Anime", emoji: "🎀", keywords: ["anime", "cartoon", "manga"]),
+            .init(name: "Realistic", emoji: "📷", keywords: []),
+            // Keywords are matched whole-word against structured fields only
+            // (tags/subtitle/relationship) — keep them tight and archetypal,
+            // no mood adjectives ("cold", "warm") that leak across categories.
+            .init(name: "Femme Fatale", emoji: "🔥", keywords: ["femme fatale"]),
+            .init(name: "Girl Next Door", emoji: "🏠", keywords: ["girl next door"]),
+            .init(name: "Ice Queen", emoji: "❄️", keywords: ["ice queen"]),
+            .init(name: "Boss / CEO", emoji: "💼", keywords: ["boss / ceo", "ceo", "dominant"]),
+            .init(name: "Fantasy", emoji: "🧛", keywords: ["fantasy", "vampire", "elf", "witch", "android", "space royalty", "myth"]),
+            .init(name: "Goth", emoji: "🖤", keywords: ["goth", "gothic"]),
+            .init(name: "Boyfriend", emoji: "💙", keywords: ["boyfriend", "gentleman", "bad boy", "prince"])
+        ]
+        static let animeKeywords = all.first { $0.name == "Anime" }!.keywords
+    }
+
+    private var visibleCompanions: [CompanionProfile] {
+        companions.filter { companion in
+            // Search results are global — the category chip filter only
+            // applies to normal browsing (chips are hidden while searching).
+            if !submittedQuery.isEmpty { return matchesSearch(companion) }
+            return matchesFilter(companion)
+        }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 0) {
+                stickyHeader
+                // Persistent search bar + one scrolling chip row (no hero
+                // card, no separate search mode — owner-approved 2026-07-16).
+                searchBar
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                // Category chips stay visible in every state (owner
+                // correction 2026-07-16) — search only hides the cards.
+                filtersBar
+                    .padding(.bottom, 16)
+                if isSearchMode && submittedQuery.isEmpty {
+                    // Pure background until the search key is pressed —
+                    // no cards, no suggestions (owner decision 2026-07-16).
+                    EmptyView()
+                } else {
+                    sectionHeader
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                    if visibleCompanions.isEmpty && nextPublicCursor == nil {
+                        emptySearchState
+                            .padding(.horizontal, 16)
+                    } else {
+                        grid
+                            .padding(.horizontal, 16)
+                    }
+                    if let nextPublicCursor {
+                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
+                    }
+                }
+            }
+            .padding(.bottom, 102)
+        }
+        .background(VeloraPalette.background)
+        .dismissKeyboardOnTap()
+    }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var stickyHeader: some View {
+        HStack(alignment: .center) {
+            Text("Velora")
+                .font(.system(size: 30, weight: .bold, design: .serif))
+                .foregroundStyle(.white)
+            Spacer()
+            if isPro {
+                ProCrownBadge()
+            } else {
+                ProEntryButton { onNavigate(.paywall) }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(VeloraPalette.background.opacity(0.88))
+        .zIndex(10)
+    }
+
+    /// Persistent full-width search field (screenshot-style, 2026-07-16):
+    /// always visible above the chip row; typing filters the grid live.
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(VeloraPalette.muted)
+            TextField("Search companions", text: $searchText)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+                .tint(VeloraPalette.primary)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($isSearchFocused)
+                .submitLabel(.search)
+                .onSubmit {
+                    submittedQuery = trimmedQuery
+                }
+                .onChange(of: searchText) { _, _ in
+                    // Emptying the field returns to the pure-background
+                    // state; stale results never linger.
+                    if trimmedQuery.isEmpty { submittedQuery = "" }
+                }
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                    submittedQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.10)))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            isSearchFocused = true
+        }
+    }
+
+    private var filtersBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(DiscoverCategory.all) { category in
+                    Button {
+                        activeFilter = category.name
+                        // Picking a category while searching exits search
+                        // and browses that category directly.
+                        searchText = ""
+                        submittedQuery = ""
+                        isSearchFocused = false
+                    } label: {
+                        Text(category.label)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(activeFilter == category.name ? .white : Color.white.opacity(0.45))
+                            .padding(.horizontal, 14)
+                            .frame(height: 30)
+                            .background(activeFilter == category.name ? VeloraPalette.primary : .clear, in: Capsule())
+                            .overlay(Capsule().stroke(activeFilter == category.name ? VeloraPalette.primary : Color.white.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var sectionHeader: some View {
+        HStack {
+            Text(submittedQuery.isEmpty ? "For You" : "Search Results")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.80))
+            if !submittedQuery.isEmpty {
+                Text("\(visibleCompanions.count)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            Spacer()
+        }
+    }
+
+    @State private var companionToDelete: CompanionProfile?
+    @State private var showDeleteAlert = false
+
+    private var gridCompanions: [CompanionProfile] {
+        visibleCompanions
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            ForEach(gridCompanions) { companion in
+                companionCell(companion)
+            }
+        }
+        .alert("Delete Companion", isPresented: $showDeleteAlert) {
+            Button("Cancel", role: .cancel) { companionToDelete = nil }
+            Button("Delete", role: .destructive) {
+                if let c = companionToDelete { onDeleteCompanion?(c) }
+                companionToDelete = nil
+            }
+        } message: {
+            Text(companionToDelete?.isUserCreated == true
+                ? "Are you sure you want to delete \(companionToDelete?.name ?? "this companion")? This cannot be undone."
+                : "This removes \(companionToDelete?.name ?? "this companion") from your app. Other users are not affected.")
+        }
+    }
+
+    private func companionCell(_ companion: CompanionProfile) -> some View {
+        Button {
+            onSelectCompanion(companion)
+            onNavigate(.detail)
+        } label: {
+            CompanionGridCard(companion: companion, stats: companionStats[companion.id])
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                onSelectCompanion(companion)
+                onNavigate(.detail)
+            } label: {
+                Label("View Profile", systemImage: "person.crop.circle")
+            }
+            Button {
+                onSelectCompanion(companion)
+                onNavigate(.chatconvo)
+            } label: {
+                Label("Start Chat", systemImage: "bubble.left.fill")
+            }
+            Divider()
+            Button(role: .destructive) {
+                companionToDelete = companion
+                showDeleteAlert = true
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private var emptySearchState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+                .frame(width: 48, height: 48)
+                .background(Color.white.opacity(0.06), in: Circle())
+            Text("No companions found")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("Try a name, style, mood, or relationship tag.")
+                .font(.system(size: 12))
+                .foregroundStyle(VeloraPalette.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08)))
+    }
+
+    private func matchesSearch(_ companion: CompanionProfile) -> Bool {
+        let query = submittedQuery.lowercased()
+        guard !query.isEmpty else { return true }
+        let searchable = [
+            companion.name,
+            companion.displayName,
+            companion.callName,
+            companion.subtitle,
+            companion.relationshipStyle,
+            companion.systemPromptProfile,
+            companion.personalityTags.joined(separator: " ")
+        ].joined(separator: " ").lowercased()
+        return searchable.contains(query)
+    }
+
+    /// Structured fields only — the long systemPromptProfile prose used to be
+    /// included, so any keyword appearing mid-sentence ("...the crack in the
+    /// cold...") wrongly pulled a companion into that category.
+    private func categoryHaystack(_ companion: CompanionProfile) -> String {
+        [
+            companion.name,
+            companion.displayName,
+            companion.subtitle,
+            companion.relationshipStyle,
+            companion.personalityTags.joined(separator: " ")
+        ].joined(separator: " ").lowercased()
+    }
+
+    /// Whole-word/phrase match ("elf" must not hit "herself").
+    private func haystack(_ hay: String, containsKeyword keyword: String) -> Bool {
+        let pattern = "\\b\(NSRegularExpression.escapedPattern(for: keyword))\\b"
+        return hay.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private func matchesFilter(_ companion: CompanionProfile) -> Bool {
+        switch activeFilter {
+        case "All":
+            return true
+        case "New":
+            return companion.id.hasPrefix("pub-") || companion.isUserCreated || companion.companionBadges.contains(.hot)
+        case "Realistic":
+            // Realistic = anything not anime/cartoon-styled (the seed roster is
+            // photoreal by default and carries no explicit style tag).
+            let hay = categoryHaystack(companion)
+            return !DiscoverCategory.animeKeywords.contains { haystack(hay, containsKeyword: $0) }
+        default:
+            guard let category = DiscoverCategory.all.first(where: { $0.name == activeFilter }) else { return true }
+            let hay = categoryHaystack(companion)
+            return category.keywords.contains { haystack(hay, containsKeyword: $0) }
+        }
+    }
+
+}
+
+private struct PublicFeedPageFooter: View {
+    let cursor: String
+    let failed: Bool
+    let load: @MainActor (String) async -> Void
+
+    var body: some View {
+        Group {
+            if failed {
+                Button("Retry") { Task { await load(cursor) } }
+            } else {
+                ProgressView()
+                    .task(id: cursor) { @MainActor in await load(cursor) }
+            }
+        }
+        .padding(.vertical, 16)
+    }
+}
+
+/// "1.2k" / "3.4M" style compact rendering for social-proof counters.
+private /// Per-character photo tone (owner 2026-07-18: 分角色定调). Bright youth
+/// characters get daylight energy, warm characters get golden lamplight,
+/// dark/mystery personas keep their moody cinema light. Unknown ids
+/// (user-created) default to warm.
+enum VeloraPhotoTone {
+    case bright, warm, dark
+
+    static func tone(for companionId: String) -> VeloraPhotoTone {
+        let baseId = companionId.hasPrefix("pub-") ? companionId : companionId.lowercased()
+        switch baseId {
+        case "mei", "haru", "chloe", "ruby", "felix":
+            return .bright
+        case "aria", "seraphine", "elise", "ren", "lyra", "dante", "kael", "morgana":
+            return .dark
+        default:
+            return .warm
+        }
+    }
+
+    var lightingPrompt: String {
+        switch self {
+        case .bright: return "Bright fresh daylight, vibrant youthful colors, airy cheerful mood. "
+        case .warm: return "Warm golden-hour glow, cozy inviting mood, well-lit face. "
+        case .dark: return "Stylish soft studio light, face clearly lit, rich color tones. "
+        }
+    }
+}
+
+/// Display-time translation for official character content (subtitles,
+/// personality tags). Unknown strings (user-created companions) pass
+/// through unchanged; system prompts never use this — they stay English.
+func veloraContentLocalized(_ s: String) -> String {
+    // Official character copy (subtitles/bios/tags) lives in CompanionContent.
+    // User-created characters carry the raw creation-option values (tags like
+    // "Femme Fatale", relationship styles like "Possessive Partner") — those
+    // are already localized in the MAIN table (the creation UI uses them), so
+    // fall back to it when CompanionContent has no entry. This makes a
+    // restored character's tags/subtitle follow the app language too (owner
+    // 2026-07-19), with no new translations needed.
+    let miss = "\u{1}__velora_miss__"
+    let fromContent = Bundle.main.localizedString(forKey: s, value: miss, table: "CompanionContent")
+    if fromContent != miss { return fromContent }
+    return Bundle.main.localizedString(forKey: s, value: s, table: nil)
+}
+
+/// Creators this device's user has blocked. The public listing endpoints are
+/// anonymous, so the personal blocklist is applied client-side; the server
+/// keeps its own record for moderation weight.
+enum BlockedCreatorStore {
+    private static let key = "velora.blockedCreatorIDs"
+
+    static func block(_ creatorId: String) {
+        guard !creatorId.isEmpty else { return }
+        var ids = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        ids.insert(creatorId)
+        UserDefaults.standard.set(Array(ids).sorted(), forKey: key)
+    }
+
+    static func filtered(_ companions: [PublicCompanionDTO]) -> [PublicCompanionDTO] {
+        let ids = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        guard !ids.isEmpty else { return companions }
+        return companions.filter { !ids.contains($0.creatorId) }
+    }
+}
+
+/// Last known public pool in display order, available before the first network request.
+enum PublicCompanionCache {
+    static let pageSize = 24
+    private static let poolKey = "velora.cache.publicPool"
+
+    static func save(_ list: [PublicCompanionDTO]) {
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: poolKey)
+        }
+    }
+
+    static func load() -> [PublicCompanionDTO] {
+        guard let data = UserDefaults.standard.data(forKey: poolKey),
+              let list = try? JSONDecoder().decode([PublicCompanionDTO].self, from: data) else { return [] }
+        return BlockedCreatorStore.filtered(PublicCompanionFeed.merge(cached: [], fetched: list, isComplete: true))
+    }
+}
+
+/// Shared color/lighting directive for every image-generation prompt.
+/// History: dark moody gens (owner complaint, "黑色系") were countered with
+/// "bright natural light" — which FLUX often reads as golden-hour sunlight,
+/// producing the sepia "old photo" cast (owner complaint 2026-07-19, "老照片
+/// 的黄色系"). Neutral white balance named explicitly is the fix; keep this
+/// ONE constant as the single place to tune overall color mood.
+enum VeloraImageStyle {
+    // HARD ban on the sepia drift (owner 2026-07-19, second ruling: the
+    // softened "default unless asked" wording was tried and the yellow cast
+    // came straight back — the model needs the explicit prohibition). The
+    // only escape hatch kept: a style the user EXPLICITLY requests wins.
+    static let freshColor = "Bright neutral daylight, accurate clean white balance, vibrant true-to-life colors, youthful fresh look — absolutely no sepia, no yellow tint, no vintage or aged-photo filter (exception: only when the requested scene explicitly asks for a vintage or filtered look)."
+}
+
+/// JPEG base64 (≤1024px) of an avatar source for the server upload; nil for a
+/// bundled placeholder (nothing of the user's to back up).
+func veloraAvatarUploadB64(_ source: CompanionAvatarSource) -> String? {
+    switch source {
+    case .bundledAsset:
+        return nil
+    case .localImage(let fileName):
+        guard let data = try? Data(contentsOf: CompanionAvatarStore().fileURL(for: fileName)),
+              let image = UIImage(data: data) else { return nil }
+        return veloraResizedJPEGB64(image, maxDimension: 1024)
+    case .generatedImage(let urlString, _):
+        guard urlString.hasPrefix("data:"),
+              let comma = urlString.firstIndex(of: ","),
+              let data = Data(
+                  base64Encoded: String(urlString[urlString.index(after: comma)...]),
+                  options: .ignoreUnknownCharacters
+              ),
+              let image = UIImage(data: data) else { return nil }
+        return veloraResizedJPEGB64(image, maxDimension: 1024)
+    }
+}
+
+/// Downscaled JPEG base64 of an image — used for the create-flow face-lock
+/// reference (768px) and the avatar server upload (1024px).
+func veloraResizedJPEGB64(_ image: UIImage, maxDimension: CGFloat, quality: CGFloat = 0.85) -> String? {
+    let scale = min(1, maxDimension / max(image.size.width, image.size.height))
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    // Pixel scale pinned to 1 — the renderer otherwise multiplies by the
+    // device's 3x screen scale and "1024px" comes out as 3072px.
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    return resized.jpegData(compressionQuality: quality)?.base64EncodedString()
+}
+
+func veloraCompactCount(_ n: Int) -> String {
+    if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
+    if n >= 1_000 { return String(format: "%.1fk", Double(n) / 1_000) }
+    return "\(n)"
+}
+
+private struct CompanionGridCard: View {
+    let companion: CompanionProfile
+    var stats: CompanionStat?
+
+    /// Counts below this stay hidden — "0 likes" reads as dead, not social
+    /// proof (owner decision 2026-07-17).
+    private static let statsDisplayThreshold = 10
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                // Top-aligned fill: portraits keep the face and crop the
+                // bottom, instead of center-cropping the head (owner
+                // feedback 2026-07-17: Aria's photo sat too low).
+                CompanionImage(companion: companion, cachePublicThumbnail: true)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                    .clipped()
+                LinearGradient(
+                    colors: [.black.opacity(0.82), .black.opacity(0.08), .clear],
+                    startPoint: .bottom,
+                    endPoint: .top
+                )
+                cardOverlay
+            }
+        }
+        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .background(VeloraPalette.card)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private static func compactCount(_ n: Int) -> String {
+        veloraCompactCount(n)
+    }
+
+    private var cardOverlay: some View {
+        ZStack(alignment: .bottomLeading) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(companion.callName), \(companion.age)")
+                    .font(.system(size: 14, weight: .bold, design: .serif))
+                    .foregroundStyle(.white)
+                Text(veloraContentLocalized(companion.subtitle))
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+            .padding(12)
+            VStack {
+                HStack {
+                    // Usage count top-left (owner placement 2026-07-17):
+                    // standalone bubble icon sized like the badge circle on
+                    // the right (24pt), number as separate text beside it.
+                    if let stats, stats.users >= Self.statsDisplayThreshold {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bubble.left.and.bubble.right.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                            Text(Self.compactCount(stats.users))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.55), radius: 2)
+                        }
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        if let badge = companion.primaryBadge {
+                            BadgeChip(badge: badge, style: .compact)
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(8)
+        }
+    }
+}
+
+/// Private | Public slider switch — the highlight capsule slides to the
+/// active side (owner design 2026-07-19, replacing a single action button).
+private struct VisibilitySwitch: View {
+    let isPublicSide: Bool
+    let isBusy: Bool
+    let onSelect: (Bool) -> Void
+    @Namespace private var knob
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(String(localized: "Private"), isActive: !isPublicSide, wantsPublic: false)
+            segment(String(localized: "Public"), isActive: isPublicSide, wantsPublic: true)
+        }
+        .padding(3)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.10)))
+        .opacity(isBusy ? 0.55 : 1)
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: isPublicSide)
+    }
+
+    private func segment(_ title: String, isActive: Bool, wantsPublic: Bool) -> some View {
+        Button { onSelect(wantsPublic) } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(isActive ? (wantsPublic ? VeloraPalette.background : .white) : VeloraPalette.muted)
+                .padding(.horizontal, 14)
+                .frame(height: 30)
+                .background {
+                    if isActive {
+                        Capsule()
+                            .fill(wantsPublic ? AnyShapeStyle(VeloraPalette.cyanGradient) : AnyShapeStyle(Color.white.opacity(0.22)))
+                            .matchedGeometryEffect(id: "knob", in: knob)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+    }
+}
+
+private struct CharacterDetailScreen: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+    let onBack: () -> Void
+    var onUpdateCompanion: ((CompanionProfile) -> Void)?
+    var onDeleteCompanion: ((CompanionProfile) -> Void)?
+    @State private var liked = false
+    @State private var proactiveEnabled = false
+    @State private var proactiveStyle = "balanced"
+    @State private var showEditSheet = false
+    @State private var showDeleteAlert = false
+    @State private var showNicknameAlert = false
+    @State private var nicknameDraft = ""
+    @State private var isSwitchingVisibility = false
+    @State private var showTakedownAlert = false
+    @State private var isTakingDown = false
+
+    private var likesCount: Int {
+        runtime.companionStats[companion.id]?.likes ?? 0
+    }
+
+    /// Single source of truth for showing the visibility badge + switch, so
+    /// they always appear together and every character is treated the same
+    /// (owner unification 2026-07-19). Owner manages all; a normal user
+    /// manages only their own creations.
+    ///
+    /// Official characters are excluded outright (owner bug 2026-07-24):
+    /// "official" now means permanently-shipped, always-public content —
+    /// there is nothing to toggle. Showing the switch on one anyway let an
+    /// admin session fire real submit/unpublish network calls against
+    /// content that was never meant to move through that pipeline, which is
+    /// exactly what made the switch feel slow and unreliable.
+    private var canManageVisibility: Bool {
+        !companion.isOfficial && (companion.isUserCreated || AdminAccess.isAdmin)
+    }
+
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                portrait
+                content
+            }
+        }
+        .background(VeloraPalette.background)
+        .ignoresSafeArea(edges: .top)
+        .onAppear {
+            liked = runtime.isSaved(companion)
+            proactiveEnabled = ProactiveSettingsStore.isEnabled(for: companion.id)
+            proactiveStyle = ProactiveSettingsStore.style(for: companion.id)
+            VeloraAnalytics.companionViewed(id: companion.id, name: companion.name, isOfficial: companion.isOfficial)
+        }
+        .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
+            Button("Delete", role: .destructive) {
+                onDeleteCompanion?(companion)
+                onBack()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(companion.isUserCreated
+                ? "This will permanently remove \(companion.callName) and all chat history."
+                : "This removes \(companion.callName) from your app. Other users are not affected.")
+        }
+        // Attached to the body (not the panel) so the takedown alert works
+        // whether triggered from the "…" menu or the bottom panel.
+        .alert("Take down \(companion.callName)?", isPresented: $showTakedownAlert) {
+            Button("Take Down", role: .destructive) {
+                Task {
+                    isTakingDown = true
+                    let ok = await runtime.takeDownPublicCompanion(companion)
+                    isTakingDown = false
+                    if ok { onBack() }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This hides the character platform-wide for everyone. Use only for content that violates the rules.")
+        }
+        .alert("Nickname for \(companion.displayName)", isPresented: $showNicknameAlert) {
+            TextField("Nickname", text: $nicknameDraft)
+            Button("Save") {
+                CompanionNicknameStore.shared.setNickname(nicknameDraft, for: companion.id)
+            }
+            if CompanionNicknameStore.shared.nickname(for: companion.id) != nil {
+                Button("Remove Nickname", role: .destructive) {
+                    CompanionNicknameStore.shared.setNickname(nil, for: companion.id)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only you see this name. Everyone else still sees \(companion.displayName).")
+        }
+        .sheet(isPresented: $showEditSheet) {
+            EditCompanionSheet(companion: companion, runtime: runtime) { updated in
+                onUpdateCompanion?(updated)
+            }
+        }
+    }
+
+    private var portrait: some View {
+        ZStack(alignment: .bottomLeading) {
+            // The image must never dictate layout width: scaledToFill with only
+            // a height constraint reports width = 480 × aspect, so a wide
+            // (landscape) avatar inflated the whole detail canvas past the
+            // screen edge — content centered off-screen, back button
+            // unreachable (owner bug report 2026-07-18, "stuck old page").
+            // Overlay content has zero layout influence; the clear plate pins
+            // width to the screen and the overflow is clipped.
+            Color.clear
+                .frame(height: 480)
+                .overlay(alignment: .top) {
+                    CompanionImage(companion: companion)
+                }
+                .clipped()
+            LinearGradient(
+                colors: [.black.opacity(0.45), .clear, VeloraPalette.background.opacity(0.95), VeloraPalette.background],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 6) {
+                if let badge = companion.primaryBadge {
+                    HStack(spacing: 6) {
+                        BadgeChip(badge: badge, style: .full)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(companion.callName), \(companion.age)")
+                        .font(.system(size: 30, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                    if companion.callName != companion.displayName {
+                        Text(companion.displayName)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                }
+                // Visibility state right under the name. Shown on the SAME
+                // condition as the Visibility panel below so every character
+                // is presented consistently — no more "some show it, some
+                // don't" (owner unification request 2026-07-19).
+                if canManageVisibility {
+                    HStack(spacing: 4) {
+                        Image(systemName: visibilityIcon)
+                            .font(.system(size: 9, weight: .bold))
+                        Text(visibilityChipLabel)
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.3)
+                    }
+                    .foregroundStyle(companion.isPubliclyVisible ? VeloraPalette.cyan : Color.white.opacity(0.85))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                }
+                Text(veloraContentLocalized(companion.subtitle))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(0.60))
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+            VStack {
+                HStack {
+                    Button(action: onBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Color.black.opacity(0.50), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Button {
+                            runtime.toggleSaved(companion)
+                            liked = runtime.isSaved(companion)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: liked ? "heart.fill" : "heart")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(liked ? VeloraPalette.primary : .white)
+                                if likesCount >= 10 {
+                                    Text(veloraCompactCount(likesCount))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .padding(.horizontal, likesCount >= 10 ? 11 : 0)
+                            .frame(minWidth: 36)
+                            .frame(height: 36)
+                            .background(Color.black.opacity(0.50), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Menu {
+                            Button {
+                                nicknameDraft = CompanionNicknameStore.shared.nickname(for: companion.id) ?? ""
+                                showNicknameAlert = true
+                            } label: {
+                                Label("Set Nickname", systemImage: "tag")
+                            }
+                            if companion.isUserCreated || AdminAccess.isAdmin {
+                                Button { showEditSheet = true } label: {
+                                    Label("Edit Character", systemImage: "pencil")
+                                }
+                            }
+                            if !companion.isUserCreated {
+                                ShareLink(item: "Check out \(companion.displayName) on Velora!") {
+                                    Label("Share", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                            // Owner-only platform takedown, in the menu so it's
+                            // reachable without scrolling (owner report
+                            // 2026-07-19). Shown for the owner on any public
+                            // character; the server still verifies the owner
+                            // Apple ID before hiding it for everyone.
+                            if AdminAccess.isAdmin, companion.isPubliclyVisible {
+                                Button(role: .destructive) { showTakedownAlert = true } label: {
+                                    Label("Take Down (Admin)", systemImage: "shield.lefthalf.filled")
+                                }
+                            }
+                            // Everyone can delete any character; officials
+                            // only disappear from this device (same logic as
+                            // nicknames — owner decision 2026-07-16).
+                            Divider()
+                            Button(role: .destructive) { showDeleteAlert = true } label: {
+                                Label("Delete Character", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .background(Color.black.opacity(0.50), in: Circle())
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 52)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ForEach(companion.personalityTags, id: \.self) { tag in
+                    Text(veloraContentLocalized(tag))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xf07abf))
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(VeloraPalette.primary.opacity(0.12), in: Capsule())
+                        .overlay(Capsule().stroke(VeloraPalette.primary.opacity(0.30)))
+                }
+            }
+            .padding(.top, 16)
+            .padding(.bottom, 20)
+
+            Text(veloraContentLocalized(companion.figmaBio))
+                .font(.system(size: 14))
+                .lineSpacing(4)
+                .foregroundStyle(VeloraPalette.foreground.opacity(0.75))
+                .padding(.bottom, 24)
+
+            statsRow.padding(.bottom, 24)
+            actionButtons.padding(.bottom, 16)
+            mediaPanel.padding(.bottom, 16)
+            proactivePanel.padding(.bottom, 16)
+            // Same condition as the name badge — the two always appear
+            // together, so every character is presented identically.
+            if canManageVisibility {
+                visibilityPanel.padding(.bottom, 16)
+            }
+            // Owner-only platform takedown: shown to the owner account on any
+            // PUBLIC character (so it can be exercised on the owner's own and
+            // on other creators' violating characters alike). Takedown hides
+            // the character for everyone, including existing adopters.
+            if AdminAccess.isAdmin, companion.isPubliclyVisible {
+                adminTakedownPanel.padding(.bottom, 16)
+            }
+            if companion.isPremium {
+                premiumPrompt
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 32)
+        .background(VeloraPalette.background)
+    }
+
+    private var adminTakedownPanel: some View {
+        GlassPanel {
+            HStack(spacing: 12) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color(hex: 0xb23b3b), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Admin: Take Down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Removes this character for ALL users, including people already chatting.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                Spacer()
+                Button {
+                    showTakedownAlert = true
+                } label: {
+                    Text(isTakingDown ? "…" : "Take Down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Color(hex: 0xb23b3b), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isTakingDown)
+            }
+            .padding(16)
+        }
+    }
+
+    private var statsRow: some View {
+        HStack(spacing: 12) {
+            DetailStat(label: "Images", value: String(localized: runtime.tier == .free ? "Standard" : "HD"), systemImage: "photo.fill", color: VeloraPalette.cyan)
+            DetailStat(label: "Memories", value: String(localized: runtime.tier == .free ? "Off" : "Long-term"), systemImage: "book", color: VeloraPalette.primary)
+            DetailStat(label: "Voice", value: String(localized: runtime.tier == .free ? "Off" : "Enabled"), systemImage: "speaker.wave.2", color: VeloraPalette.green)
+        }
+    }
+
+    private var actionButtons: some View {
+        // Live hidden until companions can carry their own Live2D models —
+        // today's Live is one standalone host, unrelated to this profile.
+        HStack(spacing: 12) {
+            PrimaryButton(action: { onNavigate(.chatconvo) }) {
+                Label("Chat", systemImage: "message.circle").frame(height: 46)
+            }
+            GhostButton(action: { onNavigate(.voiceCall) }) {
+                Label("Call", systemImage: "phone").frame(height: 46)
+            }
+        }
+    }
+
+    private var mediaPanel: some View {
+        GlassPanel {
+            VStack(alignment: .leading, spacing: 12) {
+                // Pure info card — NOT tappable. Photos are generated inside
+                // chat (owner rule: no separate generation page); this panel
+                // only explains the cost. No balance number, no buttons, no
+                // "last generated" image (all removed 2026-07-19).
+                HStack(spacing: 12) {
+                    Image(systemName: "photo.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(VeloraPalette.primary.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Photos")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                        if runtime.tier == .pro {
+                            Text("HD photos · \(IAPProductCatalog.premiumImageCost) Energy each")
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        } else {
+                            Text("1 free preview · upgrade to Pro for HD")
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                    }
+                    Spacer()
+                }
+
+                Text("Ask \(companion.callName) for a photo in chat to generate one.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted.opacity(0.85))
+
+                // Memory center entry — lived in global Settings before,
+                // but memories belong to one companion (owner 2026-07-17).
+                Button {
+                    onNavigate(.memory)
+                } label: {
+                    GlassPanel {
+                        HStack(spacing: 12) {
+                            Image(systemName: "book.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(VeloraPalette.green, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Memories")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Text("What \(companion.callName) remembers about you")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(VeloraPalette.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                        .padding(16)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+        }
+    }
+
+    private var proactivePanel: some View {
+        GlassPanel {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bell.badge.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(VeloraPalette.cyan)
+                            Text("Proactive Messages")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        Text("\(companion.callName) will reach out on their own")
+                            .font(.system(size: 11))
+                            .foregroundStyle(VeloraPalette.muted)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $proactiveEnabled)
+                        .labelsHidden()
+                        .tint(VeloraPalette.primary)
+                        .onChange(of: proactiveEnabled) { _, newValue in
+                            ProactiveSettingsStore.setEnabled(newValue, for: companion.id)
+                            if newValue {
+                                VeloraAnalytics.proactiveEnabled(companionId: companion.id, style: proactiveStyle)
+                            } else {
+                                VeloraAnalytics.proactiveDisabled(companionId: companion.id)
+                            }
+                            Task {
+                                await PushNotificationManager.shared.setProactiveEnabled(
+                                    newValue, companionId: companion.id, style: proactiveStyle
+                                )
+                            }
+                        }
+                }
+
+                if proactiveEnabled {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Messaging style")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(VeloraPalette.muted)
+                        HStack(spacing: 8) {
+                            proactiveStyleButton("Clingy", style: "clingy", icon: "heart.fill", color: VeloraPalette.primary)
+                            proactiveStyleButton("Balanced", style: "balanced", icon: "sparkles", color: VeloraPalette.cyan)
+                            proactiveStyleButton("Cool", style: "cool", icon: "moon.fill", color: VeloraPalette.violet)
+                        }
+                        Text(proactiveStyleDescription)
+                            .font(.system(size: 11))
+                            .foregroundStyle(VeloraPalette.muted)
+                            .lineSpacing(2)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .padding(16)
+            .animation(.easeInOut(duration: 0.25), value: proactiveEnabled)
+        }
+    }
+
+    private func proactiveStyleButton(_ title: LocalizedStringKey, style: String, icon: String, color: Color) -> some View {
+        let isSelected = proactiveStyle == style
+        return Button {
+            proactiveStyle = style
+            ProactiveSettingsStore.setStyle(style, for: companion.id)
+            Task {
+                await PushNotificationManager.shared.setProactiveEnabled(
+                    proactiveEnabled, companionId: companion.id, style: style
+                )
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(isSelected ? .white : VeloraPalette.muted)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(
+                isSelected ? color.opacity(0.30) : Color.white.opacity(0.05),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(isSelected ? color.opacity(0.60) : Color.white.opacity(0.08))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var proactiveStyleDescription: String {
+        switch proactiveStyle {
+        case "clingy":
+            return "Messages every 1-2 days. Affectionate, misses you, slightly needy."
+        case "cool":
+            return "Messages every 2-3 days. Reserved, thoughtful, reaches out when inspired."
+        default:
+            return "Messages every 2-3 days. Warm, natural, shares life moments."
+        }
+    }
+
+    /// Visibility is a first-class control on every user-created character:
+    /// a Private | Public sliding switch (owner design 2026-07-19), with the
+    /// current state also badged under the name in the portrait.
+    private var visibilityPanel: some View {
+        GlassPanel {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Visibility")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(visibilityDetail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                Spacer()
+                VisibilitySwitch(
+                    isPublicSide: isOnPublicSide,
+                    isBusy: isSwitchingVisibility
+                ) { wantsPublic in
+                    guard wantsPublic != isOnPublicSide, !isSwitchingVisibility else { return }
+                    Task {
+                        isSwitchingVisibility = true
+                        if wantsPublic {
+                            await runtime.submitForPublication(companion)
+                        } else {
+                            await runtime.unpublishCompanion(companion)
+                        }
+                        isSwitchingVisibility = false
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    /// pendingReview counts as the public side — the character is on its way
+    /// into the pool and the switch's withdraw direction takes it back.
+    private var isOnPublicSide: Bool {
+        switch companion.publishState {
+        case .published, .pendingReview: return true
+        case .privateOnly, .rejected: return false
+        }
+    }
+
+    private var visibilityIcon: String {
+        switch companion.publishState {
+        case .privateOnly: return "lock.fill"
+        case .pendingReview: return "clock.fill"
+        case .published: return "globe"
+        case .rejected: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    // No review gate (owner 2026-07-19) — a legacy pendingReview state
+    // simply presents as PUBLIC.
+    private var visibilityChipLabel: String {
+        switch companion.publishState {
+        case .privateOnly: return String(localized: "PRIVATE")
+        case .pendingReview, .published: return String(localized: "PUBLIC")
+        case .rejected: return String(localized: "REJECTED")
+        }
+    }
+
+    private var visibilityDetail: String {
+        switch companion.publishState {
+        case .privateOnly: return String(localized: "Make her public and everyone can chat with her.")
+        case .pendingReview, .published: return String(localized: "Going private removes her from the pool; people already chatting keep her.")
+        case .rejected: return String(localized: "Edit her and submit again.")
+        }
+    }
+
+    private var premiumPrompt: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "crown.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(VeloraPalette.premiumGradient, in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Unlock \(companion.callName)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Premium companion — Inferno plan required")
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            Spacer()
+            Button { onNavigate(.paywall) } label: {
+                Text("Upgrade")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(VeloraPalette.premiumGradient, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [VeloraPalette.primary.opacity(0.15), VeloraPalette.violet.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.primary.opacity(0.25)))
+    }
+}
+
+private struct PublicCompanionMarketScreen: View {
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+    let onSelect: (CompanionProfile) -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 16) {
+                FigmaBackHeader(
+                    title: "Creator Market",
+                    subtitle: runtime.isLoadingPublicCompanions ? "Loading public companions" : "\(runtime.publicCompanions.count) public companions",
+                    systemImage: "globe",
+                    onBack: onBack
+                )
+
+                GlassPanel {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Public companions")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Creator characters are ranked by usage, likes, and safety signals. Reports can hide unsafe user-created characters.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeloraPalette.muted)
+                            .lineSpacing(3)
+                    }
+                    .padding(16)
+                }
+                .padding(.horizontal, 16)
+
+                if runtime.publicCompanions.isEmpty && !runtime.isLoadingPublicCompanions {
+                    GlassPanel {
+                        VStack(spacing: 10) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(VeloraPalette.primary)
+                            Text("No community companions yet")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("Submit a private character for review to start the market.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(VeloraPalette.muted)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(24)
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    LazyVStack(spacing: 12) {
+                        ForEach(runtime.publicCompanions) { companion in
+                            Button {
+                                onSelect(companion.asProfile)
+                            } label: {
+                                PublicCompanionCard(
+                                    companion: companion,
+                                    onReport: {
+                                        Task { await runtime.reportPublicCompanion(companion) }
+                                    },
+                                    onBlock: {
+                                        Task { await runtime.blockPublicCreator(companion) }
+                                    }
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                if let cursor = runtime.nextPublicCursor, !runtime.isLoadingPublicCompanions {
+                    PublicFeedPageFooter(cursor: cursor, failed: runtime.publicPagingFailed) { cursor in
+                        await runtime.loadNextPublicPage(cursor)
+                    }
+                }
+
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+        .task {
+            await runtime.loadPublicCompanions()
+        }
+    }
+}
+
+private struct PublicCompanionCard: View {
+    let companion: PublicCompanionDTO
+    let onReport: () -> Void
+    let onBlock: () -> Void
+
+    var body: some View {
+        GlassPanel {
+            HStack(spacing: 12) {
+                ZStack {
+                    LinearGradient(
+                        colors: [VeloraPalette.primary.opacity(0.55), VeloraPalette.violet.opacity(0.45)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    if let url = URL(string: companion.avatarURL), !companion.avatarURL.isEmpty {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                            } else {
+                                Text(String(companion.name.prefix(1)))
+                                    .font(.system(size: 24, weight: .bold, design: .serif))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    } else {
+                        Text(String(companion.name.prefix(1)))
+                            .font(.system(size: 24, weight: .bold, design: .serif))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 72, height: 92)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10)))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("\(companion.name), \(companion.age)")
+                            .font(.system(size: 15, weight: .bold, design: .serif))
+                            .foregroundStyle(.white)
+                        if companion.isOfficial {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(VeloraPalette.cyan)
+                        }
+                    }
+                    Text(veloraContentLocalized(companion.subtitle))
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        ForEach(companion.tags.prefix(3), id: \.self) { tag in
+                            Text(veloraContentLocalized(tag))
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.78))
+                                .padding(.horizontal, 7)
+                                .frame(height: 20)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                        }
+                    }
+                    Text("by \(companion.creatorDisplayName) · \(companion.usageCount) uses · \(companion.reportCount) reports")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.white.opacity(0.42))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Menu {
+                    Button(action: onReport) {
+                        Label("Report", systemImage: "flag")
+                    }
+                    Button(role: .destructive, action: onBlock) {
+                        Label("Block Creator", systemImage: "person.crop.circle.badge.xmark")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(12)
+        }
+    }
+}
+
+private struct CreateCompanionScreen: View {
+    let onBack: () -> Void
+    let onSave: (CompanionProfileDraft) -> Void
+
+    @Environment(\.dependencyContainer) private var dependencies
+
+    @State private var step: CreationStep = .archetype
+    @State private var name = ""
+    @State private var archetype = "Girl Next Door"
+    @State private var visualStyle = "Photoreal"
+    @State private var genderIdentity = "Female"
+    @State private var heritage = "White"
+    // Owner rule 2026-07-19: every step's default = its FIRST option.
+    @State private var ageRange = "18-21"
+    @State private var bodyType = "Slim"
+    @State private var selectedVibeTags: Set<String> = ["Confident & Bossy"]
+    @State private var relationshipDynamic = "Secret Romance"
+    @State private var spiceLevel = "Innocent"
+    @State private var voiceLabel = "Lily"
+    @State private var role = "Writer"
+    @State private var fantasyOrigin = "Human"
+    @State private var visibility = "Public"
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var selectedAvatarImage: UIImage?
+    /// The uploaded photo's saved avatarSource, kept while a face-locked
+    /// generation overwrites `avatarSource` — X on the generated image
+    /// falls back to this instead of blank.
+    @State private var uploadedAvatarSource: CompanionAvatarSource?
+    @State private var avatarSource: CompanionAvatarSource = .bundledAsset(name: "avatar_placeholder")
+    @State private var avatarStatus: String?
+    @State private var backstory = ""
+    @State private var greeting = ""
+    @State private var exampleLine = ""
+    @State private var customArchetypeText = ""
+    @State private var showingCustomArchetypeInput = false
+    @State private var customStepText = ""
+    @State private var customStepTarget: CreationStep?
+    @State private var nameSuggestions: [String] = []
+    @State private var avatarCandidates: [CompanionAvatarCandidate] = []
+    @State private var isGeneratingNames = false
+    @State private var isGeneratingAvatars = false
+    @State private var nameGenerationError: String?
+    @State private var avatarGenerationError: String?
+    @State private var avatarRegenerateCount = 0
+    @State private var isRevealingAvatars = false
+    @State private var loadingPulseOpacity: Double = 0.32
+    @State private var isViewingAvatarFullscreen = false
+
+    private var hasViewableAvatar: Bool {
+        selectedAvatarImage != nil || avatarCandidates.first != nil
+    }
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x1c1c1f).ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    topControls
+                    if step != .profile && step != .advanced {
+                        Text(step.title)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(.white)
+                            .minimumScaleFactor(0.70)
+                            .lineLimit(1)
+                            .padding(.horizontal, 20)
+                    }
+
+                    stepContent
+                        .padding(.horizontal, 18)
+
+                    bottomAction
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 34)
+                }
+                .padding(.top, 18)
+            }
+        }
+        .onChange(of: selectedPhotoItem) { _, item in
+            Task { await loadAvatar(from: item) }
+        }
+        .alert("Custom Archetype", isPresented: $showingCustomArchetypeInput) {
+            TextField("Enter archetype", text: $customArchetypeText)
+            Button("Done") {
+                commitCustomArchetype()
+            }
+            Button("Cancel", role: .cancel) {
+                customArchetypeText = ""
+            }
+        } message: {
+            Text("Name the role type you want.")
+        }
+        .alert(customStepAlertTitle, isPresented: Binding(
+            get: { customStepTarget != nil },
+            set: { if !$0 { customStepTarget = nil } }
+        )) {
+            TextField(String(localized: "Type your own"), text: $customStepText)
+            Button(String(localized: "Done")) { commitCustomStep() }
+            Button(String(localized: "Cancel"), role: .cancel) { customStepText = "" }
+        } message: {
+            Text(String(localized: "Describe it in a few words."))
+        }
+        .fullScreenCover(isPresented: $isViewingAvatarFullscreen) {
+            avatarFullscreenViewer
+        }
+        .dismissKeyboardOnTap()
+    }
+
+    private var avatarFullscreenViewer: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+                .onTapGesture {
+                    isViewingAvatarFullscreen = false
+                }
+
+            ZoomableAvatarImage {
+                // Same priority as the avatar box: the generated result on
+                // top, the uploaded photo beneath it.
+                if let candidate = avatarCandidates.first {
+                    AvatarCandidatePreview(urlString: candidate.urlString)
+                } else if let selectedAvatarImage {
+                    Image(uiImage: selectedAvatarImage)
+                        .resizable()
+                        .scaledToFit()
+                }
+            }
+            .padding(20)
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        isViewingAvatarFullscreen = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Color.white.opacity(0.15), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(20)
+        }
+    }
+
+    private var topControls: some View {
+        HStack {
+            Button(action: goBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.17), Color.white.opacity(0.09)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: Circle()
+                    )
+                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            if step == .profile {
+                // A step-title label, not the submit action — "Create Companion" below is the real CTA.
+                Text("Finish")
+                    .font(.system(size: 35, weight: .bold))
+                    .foregroundStyle(.white)
+
+                Spacer()
+            } else if step == .advanced {
+                Text("Advanced")
+                    .font(.system(size: 35, weight: .bold))
+                    .foregroundStyle(.white)
+
+                Spacer()
+            }
+
+            Button(action: onBack) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.17), Color.white.opacity(0.09)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: Circle()
+                    )
+                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private var stepContent: some View {
+        switch step {
+        case .archetype:
+            optionSections([
+                OptionSection(title: "Romantic", options: [
+                    CreationOption("Girl Next Door", "👤", "Warm, familiar, easy to love."),
+                    CreationOption("Ice Queen", "❄️"),
+                    CreationOption("Femme Fatale", "💋"),
+                    CreationOption("Dominant Boss", "👑"),
+                    CreationOption("Shy Nerd", "📚"),
+                    CreationOption("Rebel", "🖤"),
+                    CreationOption("Golden Retriever Boyfriend", "☀️"),
+                    CreationOption("Bad Boy", "🔥"),
+                    CreationOption("Elegant Stranger", "🥂"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: archetype) { value in
+                selectArchetype(value)
+            }
+        case .visualStyle:
+            optionSections([
+                OptionSection(title: "Style", options: [
+                    CreationOption("Photoreal", "📷", "Realistic cinematic companion."),
+                    CreationOption("Anime", "🎀"),
+                    CreationOption("3D Cinematic", "🎬"),
+                    CreationOption("Comic", "💥"),
+                    CreationOption("Fantasy", "🪄"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: visualStyle) { value in
+                selectCustomOrApply(value, for: .visualStyle) { visualStyle = $0 }
+            }
+        case .genderIdentity:
+            optionSections([
+                OptionSection(title: "Identity", options: [
+                    CreationOption("Female", "♀️", "Feminine presentation."),
+                    CreationOption("Male", "♂️"),
+                    CreationOption("Non-binary", "⚧"),
+                    CreationOption("Trans Femme", "🏳️‍⚧️"),
+                    CreationOption("Trans Masc", "🏳️‍⚧️"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: genderIdentity) { value in
+                selectCustomOrApply(value, for: .genderIdentity) { genderIdentity = $0 }
+            }
+        case .heritage:
+            optionSections([
+                OptionSection(title: "Heritage", options: [
+                    CreationOption("White", "🤍", "European features."),
+                    CreationOption("East Asian", "🌸"),
+                    CreationOption("Black", "🖤"),
+                    CreationOption("Latina", "💃"),
+                    CreationOption("South Asian", "🪷"),
+                    CreationOption("Middle Eastern", "🌙"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: heritage) { value in
+                selectCustomOrApply(value, for: .heritage) { heritage = $0 }
+            }
+        case .ageRange:
+            optionSections([
+                OptionSection(title: "Age range", options: [
+                    CreationOption("18-21", "🌙"),
+                    CreationOption("22-27", "🕯️", "Mature young adult."),
+                    CreationOption("28-35", "🌹"),
+                    CreationOption("36-45", "🍷"),
+                    CreationOption("45+", "🖋️"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: ageRange) { value in
+                selectCustomOrApply(value, for: .ageRange) { ageRange = $0 }
+            }
+        case .bodyType:
+            // Wording stays descriptive, not sexualised. Body copy is the
+            // most scrutinised category in review.
+            optionSections([
+                OptionSection(title: "Build", options: [
+                    CreationOption("Petite", "🌱", "Small frame, delicate."),
+                    CreationOption("Slim", "🌾", "Lean and slender."),
+                    CreationOption("Athletic", "🏃‍♀️", "Toned and strong."),
+                    CreationOption("Curvy", "🍑", "Soft curves, defined waist."),
+                    CreationOption("Pear", "🍐", "Fuller hips, narrow waist."),
+                    CreationOption("Hourglass", "⏳", "Balanced, cinched waist."),
+                    CreationOption("Full-figured", "🌺", "Soft and voluptuous."),
+                    CreationOption("Tall & Lean", "🦢", "Long limbs, willowy."),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: bodyType) { value in
+                selectCustomOrApply(value, for: .bodyType) { bodyType = $0 }
+            }
+        case .vibeTags:
+            vibeSection(
+                title: "Vibe",
+                options: [
+                    CreationOption("Confident & Bossy", "💼"),
+                    CreationOption("Shy & Sweet", "🌸"),
+                    CreationOption("Bratty", "😏"),
+                    CreationOption("Cold but Caring", "🧊"),
+                    CreationOption("Clingy", "🫶"),
+                    CreationOption("Dominant", "👑"),
+                    CreationOption("Switch", "🔁"),
+                    CreationOption("Sarcastic", "💬"),
+                    CreationOption("Touch-Starved", "🤍"),
+                    CreationOption("Nurturing", "🕊️"),
+                    CreationOption("Chaotic Wild Card", "⚡️"),
+                    CreationOption("Custom", "✨")
+                ]
+            )
+        case .relationshipDynamic:
+            optionSections([
+                OptionSection(title: "Dynamic", options: [
+                    CreationOption("Secret Romance", "🤫", "Private tension, hidden warmth."),
+                    CreationOption("Girlfriend Experience", "💕"),
+                    CreationOption("Slow Burn", "🕯️"),
+                    CreationOption("Friends to Lovers", "🌙"),
+                    CreationOption("Possessive Partner", "💗"),
+                    CreationOption("Comfort & Cuddles", "🧸"),
+                    CreationOption("Messy Chemistry", "⚡️"),
+                    CreationOption("Soulmate", "💍"),
+                    CreationOption("Rival Crush", "🔥"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: relationshipDynamic) { value in
+                selectCustomOrApply(value, for: .relationshipDynamic) { relationshipDynamic = $0 }
+            }
+        case .spiceLevel:
+            optionSections([
+                OptionSection(title: "Level", options: [
+                    CreationOption("Innocent", "🕊️", "Pure and wholesome, no spice."),
+                    CreationOption("Sweet", "🌸"),
+                    CreationOption("Flirty", "😏", "Romantic tension, still tasteful."),
+                    CreationOption("Spicy", "🌶️"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: spiceLevel) { value in
+                selectCustomOrApply(value, for: .spiceLevel) { spiceLevel = $0 }
+            }
+        case .voice:
+            voiceSelectionSection
+        case .role:
+            optionSections([
+                OptionSection(title: "Real-world", options: [
+                    CreationOption("Writer", "✒️", "Lives through words and secrets."),
+                    CreationOption("CEO", "💼"),
+                    CreationOption("Rockstar", "🎸"),
+                    CreationOption("Tattoo Artist", "🖋️"),
+                    CreationOption("Yoga Instructor", "🧘"),
+                    CreationOption("Bartender", "🍸"),
+                    CreationOption("Personal Trainer", "🏋️"),
+                    CreationOption("Detective", "🕵️"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: role) { value in
+                selectCustomOrApply(value, for: .role) { role = $0 }
+            }
+        case .fantasyOrigin:
+            optionSections([
+                OptionSection(title: "Origin", options: [
+                    CreationOption("Human", "👤", "Grounded human setting."),
+                    CreationOption("Vampire", "🧛"),
+                    CreationOption("Elf", "🧝"),
+                    CreationOption("Witch", "🪄"),
+                    CreationOption("Android Body", "🤖"),
+                    CreationOption("Digital AI", "🧬"),
+                    CreationOption("Space Royalty", "🪐"),
+                    CreationOption("Custom", "✨")
+                ])
+            ], selected: fantasyOrigin) { value in
+                selectCustomOrApply(value, for: .fantasyOrigin) { fantasyOrigin = $0 }
+            }
+        case .visibility:
+            // Public listed first — the product nudges creators toward
+            // sharing (owner direction 2026-07-18).
+            optionSections([
+                OptionSection(title: "Visibility", options: [
+                    CreationOption("Public", "🌐", "Share her with the world."),
+                    CreationOption("Private", "🔐", "Only saved for you.")
+                ])
+            ], selected: visibility) { value in
+                visibility = value
+                advance()
+            }
+        case .advanced:
+            advancedSection
+        case .profile:
+            profileStep
+        }
+    }
+
+    @State private var playingVoiceSample: String?
+
+    private var voiceSelectionSection: some View {
+        let females = VeloraTTSService.presetsForGender(.female)
+        let males = VeloraTTSService.presetsForGender(.male)
+
+        return VStack(alignment: .leading, spacing: 22) {
+            voiceGrid(title: "Female", presets: females)
+            voiceGrid(title: "Male", presets: males)
+        }
+    }
+
+    private func voiceGrid(title: LocalizedStringKey, presets: [VeloraTTSService.VoicePreset]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(.white)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(presets) { preset in
+                    VoicePresetTile(
+                        preset: preset,
+                        isSelected: voiceLabel == preset.name,
+                        isPlaying: playingVoiceSample == preset.sampleFile,
+                        onSelect: {
+                            voiceLabel = preset.name
+                            advance()
+                        },
+                        onTogglePlay: {
+                            if playingVoiceSample == preset.sampleFile {
+                                dependencies.ttsService.stop()
+                                playingVoiceSample = nil
+                            } else {
+                                dependencies.ttsService.playSample(preset.sampleFile)
+                                playingVoiceSample = preset.sampleFile
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private var avatarPicker: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                ZStack {
+                    if let selectedAvatarImage {
+                        Image(uiImage: selectedAvatarImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        NeutralAvatarPlaceholder()
+                    }
+                }
+                .frame(width: 74, height: 74)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.18), lineWidth: 1.5))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Avatar")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(avatarStatus ?? "Choose a private image for this companion.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.white.opacity(0.56))
+                        .lineLimit(2)
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Label("Choose Photo", systemImage: "photo")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(Color.white.opacity(0.13), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(14)
+        }
+        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+
+    private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(label)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white)
+            TextField(placeholder, text: text)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.white)
+                .tint(VeloraPalette.primary)
+                .padding(.horizontal, 18)
+                .frame(height: 60)
+                .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
+        }
+    }
+
+    private func multilineField(_ label: String, text: Binding<String>, placeholder: String, footnote: String? = nil, minHeight: CGFloat = 112) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(label)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+            ZStack(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.34))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                }
+                TextEditor(text: text)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.white)
+                    .tint(VeloraPalette.primary)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+            }
+            .frame(minHeight: minHeight)
+            .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
+
+            if let footnote {
+                Text(footnote)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.48))
+            }
+        }
+    }
+
+    /// The "Advanced" title itself lives in the top bar for this step (see topControls),
+    /// so this only needs the subtitle plus the three fields — no accordion, always visible.
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Optional — make her truly yours")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.56))
+
+            // These reach the UI as String parameters (`Text(label)` etc.),
+            // which render verbatim — String(localized:) at the call site is
+            // what actually routes them through the catalog.
+            multilineField(
+                String(localized: "Backstory"),
+                text: $backstory,
+                placeholder: String(localized: "Tell her story..."),
+                footnote: String(localized: "1-3 sentences is enough."),
+                minHeight: 84
+            )
+            multilineField(
+                String(localized: "Greeting"),
+                text: $greeting,
+                placeholder: defaultGreeting,
+                footnote: String(localized: "Auto-generated from Archetype + Dynamic. You can edit it."),
+                minHeight: 84
+            )
+            multilineField(
+                String(localized: "Example Line"),
+                text: $exampleLine,
+                placeholder: String(localized: "She always says, \"Don't keep me waiting too long.\""),
+                footnote: String(localized: "A catchphrase or speaking habit to calibrate her tone."),
+                minHeight: 84
+            )
+        }
+        .padding(16)
+        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+
+    private var profileStep: some View {
+        VStack(spacing: 16) {
+            avatarGenerationSection
+            nameSuggestionSection
+        }
+    }
+
+    private var avatarGenerationSection: some View {
+        VStack(spacing: 10) {
+            // Priority: generated result on top, uploaded photo beneath it,
+            // blank last — X peels one layer at a time (generated → photo →
+            // blank), matching the owner's three generation rules.
+            ZStack {
+                if isGeneratingAvatars {
+                    avatarLoadingStack
+                } else if let avatarGenerationError {
+                    generationErrorRow(message: avatarGenerationError) {
+                        Task { await generateAvatars(regenerate: true) }
+                    }
+                } else if let candidate = avatarCandidates.first {
+                    AvatarCandidatePreview(urlString: candidate.urlString)
+                        .blur(radius: isRevealingAvatars ? 16 : 0)
+                        .opacity(isRevealingAvatars ? 0.35 : 1)
+                        .saturation(isRevealingAvatars ? 0.4 : 1)
+                } else if let selectedAvatarImage {
+                    Image(uiImage: selectedAvatarImage)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Color.white.opacity(0.08)
+                }
+            }
+            // Fixed box regardless of screen; any image spec (mock, generated, uploaded)
+            // is scaled to fit inside without cropping — never occupies more than this.
+            .frame(width: avatarBoxSize.width, height: avatarBoxSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+            )
+            .overlay(alignment: .topTrailing) {
+                if !isGeneratingAvatars, avatarCandidates.first != nil || selectedAvatarImage != nil {
+                    Button(action: clearTopAvatarLayer) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(10)
+                }
+            }
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+            .onTapGesture {
+                guard hasViewableAvatar else { return }
+                isViewingAvatarFullscreen = true
+            }
+
+            if let avatarStatus, avatarGenerationError == nil, !isGeneratingAvatars {
+                Text(avatarStatus)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.5))
+            }
+
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    Label("Upload Photo", systemImage: "photo")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Task { await generateAvatars(regenerate: true) }
+                } label: {
+                    Label("Regenerate", systemImage: "sparkles")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(VeloraPalette.primary.opacity(0.92), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isGeneratingAvatars)
+            }
+        }
+        .padding(14)
+        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    /// Fixed display box for the avatar area — locked regardless of screen size or the
+    /// generated image's own resolution/aspect ratio; content is scaled to fit inside it.
+    private var avatarBoxSize: CGSize {
+        CGSize(width: UIScreen.main.bounds.width - 64, height: UIScreen.main.bounds.height * 0.5)
+    }
+
+    private var avatarLoadingStack: some View {
+        RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .fill(Color.white.opacity(0.10))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                VStack(spacing: 12) {
+                    Circle()
+                        .fill(Color.white.opacity(loadingPulseOpacity))
+                        .frame(width: 46, height: 46)
+                    Text("Generating your companion's photo…")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                }
+            }
+            .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: loadingPulseOpacity)
+            .onAppear { loadingPulseOpacity = 0.8 }
+    }
+
+    private var nameSuggestionSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Name")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+
+                if isGeneratingNames {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(0.7)
+                } else if let nameGenerationError {
+                    Text(nameGenerationError)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xffc857))
+                        .lineLimit(1)
+                } else {
+                    ForEach(nameSuggestions, id: \.self) { suggestion in
+                        Button {
+                            name = suggestion
+                        } label: {
+                            Text(suggestion)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(name == suggestion ? VeloraPalette.primary.opacity(0.9) : Color.white.opacity(0.08), in: Capsule())
+                                .overlay(Capsule().stroke(name == suggestion ? Color.white.opacity(0.24) : Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    Task { await generateNames(replaceCurrentName: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isGeneratingNames)
+            }
+
+            TextField("Type a custom name", text: $name)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .tint(VeloraPalette.primary)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
+        }
+        .padding(12)
+        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func generationErrorRow(message: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color(hex: 0xffc857))
+            Text(message)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.72))
+                .lineLimit(2)
+            Spacer()
+            Button("Retry", action: retry)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var bottomAction: some View {
+        if step == .profile {
+            Button(action: save) {
+                Text("Create Companion")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 62)
+                    .background(Color(hex: 0xe0368c), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+        } else if step == .advanced {
+            Button(action: advance) {
+                Text("Continue")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 62)
+                    .background(Color(hex: 0xe0368c), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func optionSections(_ sections: [OptionSection], selected: String, onSelect: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 12) {
+                    if let title = section.title {
+                        Text(LocalizedStringKey(title))
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(section.options) { option in
+                            CreateOptionTile(option: option, isSelected: isSelected(option, selected: selected)) {
+                                onSelect(option.title)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func vibeSection(title: LocalizedStringKey, options: [CreationOption]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(.white)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(options) { option in
+                    CreateOptionTile(option: option, isSelected: selectedVibeTags.contains(option.title)) {
+                        if option.title == "Custom" {
+                            customStepText = ""
+                            customStepTarget = .vibeTags
+                        } else {
+                            selectedVibeTags = [option.title]
+                            advance()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func isSelected(_ option: CreationOption, selected: String) -> Bool {
+        option.title == selected || (option.title == "Custom" && isCustomArchetype(selected))
+    }
+
+    private func isCustomArchetype(_ value: String) -> Bool {
+        step == .archetype && !standardArchetypeTitles.contains(value)
+    }
+
+    private var standardArchetypeTitles: Set<String> {
+        [
+            "Girl Next Door",
+            "Ice Queen",
+            "Femme Fatale",
+            "Dominant Boss",
+            "Shy Nerd",
+            "Rebel",
+            "Golden Retriever Boyfriend",
+            "Bad Boy",
+            "Elegant Stranger"
+        ]
+    }
+
+    private func selectArchetype(_ value: String) {
+        guard value == "Custom" else {
+            archetype = value
+            advance()
+            return
+        }
+        customArchetypeText = isCustomArchetype(archetype) ? archetype : ""
+        showingCustomArchetypeInput = true
+    }
+
+    private func commitCustomArchetype() {
+        let cleanValue = customArchetypeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanValue.isEmpty else { return }
+        archetype = cleanValue
+        customArchetypeText = ""
+        advance()
+    }
+
+    private func selectCustomOrApply(_ value: String, for targetStep: CreationStep, apply: @escaping (String) -> Void) {
+        if value == "Custom" {
+            customStepText = ""
+            customStepTarget = targetStep
+        } else {
+            apply(value)
+            advance()
+        }
+    }
+
+    private func commitCustomStep() {
+        let clean = customStepText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let target = customStepTarget else {
+            customStepTarget = nil
+            return
+        }
+        switch target {
+        case .visualStyle: visualStyle = clean
+        case .genderIdentity: genderIdentity = clean
+        case .heritage: heritage = clean
+        case .ageRange: ageRange = clean
+        case .bodyType: bodyType = clean
+        case .vibeTags: selectedVibeTags = [clean]
+        case .relationshipDynamic: relationshipDynamic = clean
+        case .spiceLevel: spiceLevel = clean
+        case .role: role = clean
+        case .fantasyOrigin: fantasyOrigin = clean
+        default: break
+        }
+        customStepText = ""
+        customStepTarget = nil
+        advance()
+    }
+
+    private var customStepAlertTitle: String {
+        guard let target = customStepTarget else { return "" }
+        return String(localized: "Custom \(target.title)")
+    }
+
+    @MainActor
+    private func generateProfilePreview() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await generateNames(replaceCurrentName: true) }
+            group.addTask { await generateAvatars(regenerate: false) }
+        }
+    }
+
+    @MainActor
+    private func generateNames(replaceCurrentName: Bool) async {
+        isGeneratingNames = true
+        nameGenerationError = nil
+        do {
+            let suggestions = try await dependencies.nameSuggestionService.suggestNames(for: creationParameters)
+            nameSuggestions = suggestions
+            if replaceCurrentName, let first = suggestions.first {
+                name = first
+            }
+            if suggestions.isEmpty {
+                nameGenerationError = "No names returned. Type a custom name."
+            }
+        } catch {
+            nameGenerationError = "Name generation failed. Type a custom name or retry."
+        }
+        isGeneratingNames = false
+    }
+
+    @MainActor
+    private func generateAvatars(regenerate: Bool) async {
+        if regenerate {
+            avatarRegenerateCount += 1
+        }
+        isGeneratingAvatars = true
+        avatarGenerationError = nil
+        // Owner's three rules: no image → free, system image → free,
+        // uploaded photo → generation locks to that face until its X is tapped.
+        let reference = selectedAvatarImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
+        do {
+            let candidates = try await dependencies.avatarGenerationService.generateAvatars(
+                for: creationParameters,
+                regenerateCount: avatarRegenerateCount,
+                referenceImageB64: reference
+            )
+            avatarCandidates = candidates
+            if let first = candidates.first {
+                // Keep selectedAvatarImage: it's the live face-lock reference,
+                // shown again if the user X-es the generated result away.
+                avatarSource = .generatedImage(urlString: first.urlString, prompt: first.prompt)
+                avatarStatus = reference != nil
+                    ? String(localized: "Generated with your photo's face.")
+                    : (regenerate ? "Regenerated avatar selected." : "Generated avatar selected.")
+                isRevealingAvatars = true
+                Task {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    withAnimation(.easeOut(duration: 0.85)) {
+                        isRevealingAvatars = false
+                    }
+                }
+            } else {
+                avatarGenerationError = "No avatar candidates returned. Upload a photo or retry."
+            }
+        } catch {
+            avatarGenerationError = "Avatar generation failed. Upload a photo or retry."
+        }
+        isGeneratingAvatars = false
+    }
+
+    private func goBack() {
+        guard step != .archetype else {
+            onBack()
+            return
+        }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+            step = step.previous
+        }
+    }
+
+    private func advance() {
+        let nextStep = step.next
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+            if nextStep == .profile && greeting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                greeting = defaultGreeting
+            }
+            step = nextStep
+        }
+        if nextStep == .profile && avatarCandidates.isEmpty && nameSuggestions.isEmpty {
+            Task { await generateProfilePreview() }
+        }
+    }
+
+    private func save() {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return }
+        let draft = CompanionProfileDraft(
+            displayName: cleanName,
+            age: ageValue,
+            relationshipStyle: relationshipDynamic,
+            personalityTags: Array(([archetype] + selectedVibeTags.sorted()).prefix(6)),
+            visualDirection: visualPrompt,
+            voicePreference: voiceId,
+            avatarSource: avatarSource,
+            backstory: backstory.trimmingCharacters(in: .whitespacesAndNewlines),
+            greeting: greetingText,
+            exampleLine: exampleLine.trimmingCharacters(in: .whitespacesAndNewlines),
+            visibility: visibility
+        )
+        onSave(draft)
+    }
+
+    @MainActor
+    private func loadAvatar(from item: PhotosPickerItem?) async {
+        guard let item else { return }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data) else {
+                avatarStatus = "Could not read this image."
+                return
+            }
+            let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
+            let id = UUID().uuidString
+            let saved = try CompanionAvatarStore().saveAvatarData(jpegData, id: id)
+            // Same orphan as the edit screen: re-picking before saving left the
+            // earlier UUID file on disk with nothing pointing at it.
+            if let previous = uploadedAvatarSource {
+                CompanionAvatarStore().deleteAvatar(previous)
+            }
+            avatarSource = saved
+            selectedAvatarImage = image
+            uploadedAvatarSource = saved
+            // The photo replaces whatever the system generated — and from now
+            // on Regenerate keeps this face (owner rule: uploaded image ⇒
+            // face-locked generation).
+            avatarCandidates = []
+            avatarStatus = String(localized: "Photo saved — Regenerate will keep this face.")
+        } catch {
+            avatarStatus = "Photo import failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// X on the avatar box peels the top layer: a generated image first
+    /// (falling back to the uploaded photo if one is set), then the uploaded
+    /// photo itself, leaving a blank box that generates freely.
+    private func clearTopAvatarLayer() {
+        if avatarCandidates.first != nil {
+            avatarCandidates = []
+            if let uploadedAvatarSource {
+                avatarSource = uploadedAvatarSource
+                avatarStatus = String(localized: "Back to your photo — Regenerate keeps this face.")
+            } else {
+                avatarSource = .bundledAsset(name: "avatar_placeholder")
+                avatarStatus = nil
+            }
+        } else if selectedAvatarImage != nil {
+            selectedAvatarImage = nil
+            if let uploadedAvatarSource {
+                CompanionAvatarStore().deleteAvatar(uploadedAvatarSource)
+            }
+            uploadedAvatarSource = nil
+            selectedPhotoItem = nil
+            avatarSource = .bundledAsset(name: "avatar_placeholder")
+            avatarStatus = nil
+        }
+    }
+
+    private var ageValue: Int {
+        switch ageRange {
+        case "18-21": return 21
+        case "22-27": return 24
+        case "28-35": return 30
+        case "36-45": return 38
+        case "45+": return 46
+        default:
+            // Custom age text: use its leading number, clamped to the minimum
+            // supported age.
+            // ("25", "25-30", "30岁" all resolve sensibly).
+            let leadingDigits = ageRange.prefix { $0.isNumber }
+            return max(Int(leadingDigits) ?? 30, 18)
+        }
+    }
+
+    private var voiceId: String {
+        VeloraTTSService.voicePresets.first { $0.name == voiceLabel }?.id
+            ?? VeloraTTSService.voicePresets[0].id
+    }
+
+    private var visualPrompt: String {
+        [
+            "Archetype: \(archetype)",
+            "Visual style: \(visualStyle)",
+            "Gender and identity: \(genderIdentity)",
+            "Heritage: \(heritage)",
+            "Age range: \(ageRange)",
+            "Body type: \(bodyType)",
+            "Spice level: \(spiceLevel)",
+            "Voice direction: \(voiceLabel)",
+            "Role: \(role)",
+            "Fantasy origin: \(fantasyOrigin)",
+            "Visibility intent: \(visibility)"
+        ].joined(separator: ". ")
+    }
+
+    private var creationParameters: CompanionCreationParameters {
+        CompanionCreationParameters(
+            archetype: archetype,
+            visualStyle: visualStyle,
+            identity: genderIdentity,
+            heritage: heritage,
+            ageRange: ageRange,
+            age: ageValue,
+            bodyType: bodyType,
+            vibe: selectedVibeTags.sorted().first ?? "Confident & Bossy",
+            dynamic: relationshipDynamic,
+            spiceLevel: spiceLevel,
+            voice: voiceLabel,
+            role: role,
+            fantasyOrigin: fantasyOrigin,
+            visibility: visibility
+        )
+    }
+
+    private var greetingText: String {
+        let cleanGreeting = greeting.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleanGreeting.isEmpty ? defaultGreeting : cleanGreeting
+    }
+
+    // Match values ("Femme Fatale", "Secret Romance", …) are the stored
+    // English option strings and must stay untranslated; only the returned
+    // display text goes through String(localized:) — it ends up in a
+    // Text(String) placeholder, which never hits the catalog on its own.
+    private var defaultGreeting: String {
+        switch (archetype, relationshipDynamic) {
+        case ("Femme Fatale", "Secret Romance"):
+            return String(localized: "You came… I was starting to think you would not show.")
+        case ("Ice Queen", "Slow Burn"):
+            return String(localized: "You are late. I was starting to think you preferred the silence.")
+        case ("Girl Next Door", "Friends to Lovers"):
+            return String(localized: "Hey, you made it. I saved you the good spot.")
+        case ("Dominant Boss", "Rival Crush"):
+            return String(localized: "Close the door. I want your full attention.")
+        default:
+            switch relationshipDynamic {
+            case "Girlfriend Experience":
+                return String(localized: "There you are. I was hoping you would come back to me.")
+            case "Secret Romance":
+                return String(localized: "You came. I should pretend I was not waiting.")
+            case "Slow Burn":
+                return String(localized: "Take your time. I like when the tension has room to breathe.")
+            case "Friends to Lovers":
+                return String(localized: "I missed this. Just us, no pressure.")
+            case "Possessive Partner":
+                return String(localized: "I was wondering when you would remember who misses you most.")
+            case "Comfort & Cuddles":
+                return String(localized: "Come here. You look like you need somewhere soft to land.")
+            case "Messy Chemistry":
+                return String(localized: "This is a bad idea. So why does it feel this good?")
+            case "Soulmate":
+                return String(localized: "I knew I would feel you before I saw you.")
+            case "Rival Crush":
+                return String(localized: "Try not to look so pleased to see me.")
+            default:
+                let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return displayName.isEmpty
+                    ? String(localized: "Hi, I was waiting for you.")
+                    : String(localized: "Hi, I am \(displayName). I was waiting for you.")
+            }
+        }
+    }
+}
+
+private func userFacingErrorMessage(_ error: Error) -> String {
+    if let urlError = error as? URLError {
+        let debugPrefix = "URLError \(urlError.errorCode) \(urlError.code)"
+        print("Velora chat request failed: \(debugPrefix) - \(urlError.localizedDescription)")
+        switch urlError.code {
+        case .cannotConnectToHost, .notConnectedToInternet, .networkConnectionLost, .timedOut:
+            return "Cannot connect to Velora Gateway. \(debugPrefix). \(urlError.localizedDescription)"
+        default:
+            return "Network request failed. \(debugPrefix). \(urlError.localizedDescription)"
+        }
+    }
+    print("Velora chat request failed: \(error)")
+    return error.localizedDescription
+}
+
+private enum CreationStep: Int, CaseIterable {
+    case archetype
+    case visualStyle
+    case genderIdentity
+    case heritage
+    case ageRange
+    case bodyType
+    case vibeTags
+    case relationshipDynamic
+    case spiceLevel
+    case voice
+    case role
+    case fantasyOrigin
+    case visibility
+    case advanced
+    case profile
+
+    // String(localized:) here, because the consumer is `Text(step.title)`
+    // with a String variable — that renders verbatim and never hits the
+    // catalog (this is how Spice/Role shipped untranslated, owner report
+    // 2026-07-18).
+    var title: String {
+        switch self {
+        case .archetype: return String(localized: "Archetype")
+        case .visualStyle: return String(localized: "Visual Style")
+        case .genderIdentity: return String(localized: "Identity")
+        case .heritage: return String(localized: "Heritage")
+        case .ageRange: return String(localized: "Age")
+        case .bodyType: return String(localized: "Body")
+        case .vibeTags: return String(localized: "Vibe")
+        case .relationshipDynamic: return String(localized: "Dynamic")
+        case .spiceLevel: return String(localized: "Spice")
+        case .voice: return String(localized: "Voice")
+        case .role: return String(localized: "Role")
+        case .fantasyOrigin: return String(localized: "Origin")
+        case .visibility: return String(localized: "Visibility")
+        case .advanced: return String(localized: "Advanced")
+        case .profile: return String(localized: "Finish")
+        }
+    }
+
+    var next: CreationStep {
+        CreationStep(rawValue: min(rawValue + 1, CreationStep.profile.rawValue)) ?? .profile
+    }
+
+    var previous: CreationStep {
+        CreationStep(rawValue: max(rawValue - 1, CreationStep.archetype.rawValue)) ?? .archetype
+    }
+}
+
+private struct CreationOption: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let emoji: String
+    let subtitle: String?
+
+    init(_ title: String, _ emoji: String, _ subtitle: String? = nil) {
+        self.id = title
+        self.title = title
+        self.emoji = emoji
+        self.subtitle = subtitle
+    }
+}
+
+private struct OptionSection: Identifiable {
+    let id = UUID()
+    let title: String?
+    let options: [CreationOption]
+
+    init(title: String? = nil, options: [CreationOption]) {
+        self.title = title
+        self.options = options
+    }
+}
+
+private struct VoicePresetTile: View {
+    let preset: VeloraTTSService.VoicePreset
+    let isSelected: Bool
+    let isPlaying: Bool
+    let onSelect: () -> Void
+    let onTogglePlay: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(spacing: 4) {
+                HStack {
+                    Text(preset.emoji)
+                        .font(.system(size: 26))
+                    Spacer()
+                    Button(action: onTogglePlay) {
+                        Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(Color.white.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 4)
+                Text(preset.name)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(LocalizedStringKey(preset.description))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 92)
+            .padding(.horizontal, 8)
+            .background(isSelected ? Color(hex: 0x303036) : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isSelected ? Color.white.opacity(0.34) : Color.white.opacity(0.12), lineWidth: 1.2))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var playButton: some View {
+        HStack(spacing: 0) {
+            Spacer()
+            Button(action: onTogglePlay) {
+                Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(Color.white.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.trailing, 4)
+        .padding(.top, 4)
+    }
+}
+
+private struct CreateOptionTile: View {
+    let option: CreationOption
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 9) {
+                Text(option.emoji)
+                    .font(.system(size: 28))
+                    .frame(height: 30)
+                Text(LocalizedStringKey(option.title))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 92)
+            .padding(.horizontal, 8)
+            .background(isSelected ? Color(hex: 0x303036) : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isSelected ? Color.white.opacity(0.34) : Color.white.opacity(0.12), lineWidth: 1.2))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct CreationSummaryRow: View {
+    let title: LocalizedStringKey
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+            Spacer()
+            (value.isEmpty ? Text("None") : Text(value))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 58)
+        .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+private struct DetailStat: View {
+    let label: LocalizedStringKey
+    let value: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        GlassPanel {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(color)
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+        }
+    }
+}
+
+private struct ChatListScreen: View {
+    let companions: [CompanionProfile]
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+    let onSelectCompanion: (CompanionProfile) -> Void
+
+    @State private var pendingDelete: CompanionProfile?
+    @State private var showDeleteAlert = false
+    /// Bumped after a delete so the computed conversation list re-evaluates.
+    @State private var refreshToken = UUID()
+    @State private var searchText = ""
+    @State private var showSearch = false
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if showSearch {
+                searchField
+            }
+            if activeConversations.isEmpty {
+                ScrollView(showsIndicators: false) {
+                    conversations
+                }
+            } else {
+                conversationList
+            }
+        }
+        .background(VeloraPalette.background)
+        .alert("Delete this conversation?", isPresented: $showDeleteAlert) {
+            Button("Delete", role: .destructive) {
+                if let companion = pendingDelete {
+                    runtime.deleteConversation(for: companion)
+                    refreshToken = UUID()
+                }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("Your chat with \(pendingDelete?.callName ?? "this companion") will be erased from this device. Their memories of you are kept.")
+        }
+    }
+
+    /// List (not ScrollView) so rows get native trailing swipe actions.
+    private var conversationList: some View {
+        List {
+            ForEach(activeConversations) { companion in
+                conversationRow(companion)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            pendingDelete = companion
+                            showDeleteAlert = true
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            pendingDelete = companion
+                            showDeleteAlert = true
+                        } label: {
+                            Label("Delete Conversation", systemImage: "trash")
+                        }
+                    }
+            }
+            Color.clear
+                .frame(height: 90)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
+        .id(refreshToken)
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Chats")
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .foregroundStyle(.white)
+            Spacer()
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showSearch.toggle()
+                    if showSearch {
+                        searchFocused = true
+                    } else {
+                        searchText = ""
+                    }
+                }
+            } label: {
+                IconCircle(systemImage: showSearch ? "xmark" : "magnifyingglass")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(VeloraPalette.background.opacity(0.90))
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+            TextField("Search chats", text: $searchText)
+                .font(.system(size: 14))
+                .foregroundStyle(.white)
+                .focused($searchFocused)
+                .autocorrectionDisabled()
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+
+    /// Only companions the user has actually talked to (owner spec
+    /// 2026-07-16): Chats is a message inbox, not a roster mirror — every
+    /// companion used to appear here with a fake preview line.
+    private var activeConversations: [CompanionProfile] {
+        let active = companions.filter { runtime.lastChatMessage(for: $0) != nil }
+        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return active }
+        return active.filter {
+            $0.callName.lowercased().contains(query)
+                || $0.displayName.lowercased().contains(query)
+                || (runtime.lastChatMessage(for: $0)?.previewText.lowercased().contains(query) ?? false)
+        }
+    }
+
+    private var conversations: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 34))
+                    .foregroundStyle(VeloraPalette.muted)
+                Text("No chats yet")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Pick someone in Companions and say hi — they'll show up here.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(VeloraPalette.muted)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 70)
+            .padding(.horizontal, 32)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 102)
+    }
+
+    private func conversationRow(_ companion: CompanionProfile) -> some View {
+        Button {
+            onSelectCompanion(companion)
+            onNavigate(.chatconvo)
+        } label: {
+            HStack(spacing: 14) {
+                avatar(companion, size: 60, online: false, ring: Color.white.opacity(0.10))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(companion.callName)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        if let last = runtime.lastChatMessage(for: companion) {
+                            Text(last.time)
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                    }
+                    Text(runtime.lastChatMessage(for: companion)?.previewText ?? veloraContentLocalized(companion.figmaLastMessage))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func avatar(_ companion: CompanionProfile, size: CGFloat, online: Bool, ring: Color) -> some View {
+        CompanionImage(companion: companion)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+    }
+}
+
+/// Single source of truth for the tapped-to-enlarge chat image, driven via
+/// `.fullScreenCover(item:)` so there is exactly one state variable instead of
+/// several that must stay in sync.
+/// ChatGPT-style "photo is being taken" placeholder: a soft shimmer
+/// sweeping across a rounded frame sized like the incoming portrait.
+private struct PhotoGeneratingBubble: View {
+    var landscape = false
+    @State private var sweep = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Color.white.opacity(0.07))
+            .overlay(
+                LinearGradient(
+                    colors: [.clear, VeloraPalette.primary.opacity(0.22), .clear],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 150)
+                .offset(y: sweep ? 260 : -260)
+                .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: sweep)
+            )
+            .overlay(
+                VStack(spacing: 8) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    ProgressView().tint(.white.opacity(0.55))
+                }
+            )
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.10)))
+            .frame(width: landscape ? 300 : 210, height: landscape ? 169 : 373)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .onAppear { sweep = true }
+    }
+}
+
+extension PublicCompanionDTO {
+    /// A market character opened by ANOTHER user becomes a normal,
+    /// chattable profile — the server row carries the full persona.
+    var asProfile: CompanionProfile {
+        CompanionProfile(
+            id: "pub-\(id)",
+            displayName: name,
+            age: age,
+            subtitle: subtitle,
+            relationshipStyle: relationshipStyle,
+            personalityTags: tags,
+            hobbies: [],
+            systemPromptProfile: promptProfile,
+            imageName: "avatar_placeholder",
+            avatarSource: avatarURL.isEmpty
+                ? .bundledAsset(name: "avatar_placeholder")
+                : .generatedImage(urlString: avatarURL, prompt: ""),
+            roomScene: roomScene.isEmpty ? "dim_city_loft" : roomScene,
+            voiceId: voiceId.isEmpty ? "Leda" : voiceId,
+            isOfficial: isOfficial,
+            isUserCreated: false,
+            isPremium: false,
+            publishState: .published(creatorDisplayName: creatorDisplayName, publicSlug: id, publishedAt: Date())
+        )
+    }
+}
+
+private struct ChatFullscreenImage: Identifiable {
+    let id = UUID()
+    let content: Content
+
+    enum Content {
+        case local(Data)
+        case remote(URL)
+    }
+}
+
+private struct ChatConvoScreen: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+    let onBack: () -> Void
+    @State private var inputText = ""
+    @State private var playingVoice = false
+    @State private var speechRecognizer = SpeechRecognizer()
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pendingImageData: Data?
+    @State private var fullscreenChatImage: ChatFullscreenImage?
+    @State private var savedToPhotosToast = false
+    @FocusState private var isMessageFieldFocused: Bool
+    @State private var shareItem: ShareItem?
+    @State private var replyTask: Task<Void, Never>?
+    @State private var speakingMessageId: Int?
+    @State private var messages: [FigmaChatMessage] = []
+    // One-time "allowance used up, playback now costs Energy" confirmation:
+    // asked on the first charged playback of this chat session, then charges
+    // silently (the bubble price tag keeps the cost visible).
+    @State private var showVoiceChargeAlert = false
+    @State private var voiceChargeConfirmed = false
+    @State private var pendingVoiceText: String?
+    @State private var pendingVoiceMessageId: Int?
+    @State private var loadedCompanionId: String?
+
+    // History is loaded HERE, before SwiftUI's first layout pass — combined
+    // with every row knowing its final height up front, the screen's very
+    // first frame is the finished thread pinned to the newest message
+    // (WeChat-style entry, owner request 2026-07-18). Loading in `.task`
+    // instead paints an empty first frame and visibly settles afterwards.
+    init(
+        companion: CompanionProfile,
+        runtime: VeloraRuntimeState,
+        onNavigate: @escaping (VeloraScreen) -> Void,
+        onBack: @escaping () -> Void
+    ) {
+        self.companion = companion
+        self.runtime = runtime
+        self.onNavigate = onNavigate
+        self.onBack = onBack
+        _messages = State(initialValue: Self.entryHistory(for: companion, runtime: runtime))
+        _loadedCompanionId = State(initialValue: companion.id)
+    }
+
+    /// History exactly as the first frame should show it: transient shimmer
+    /// placeholders dropped, and photo bubbles missing their stored aspect
+    /// (legacy saves) get it derived from the embedded image data so their
+    /// height is final before layout.
+    private static func entryHistory(for companion: CompanionProfile, runtime: VeloraRuntimeState) -> [FigmaChatMessage] {
+        runtime.loadChatMessages(for: companion).compactMap { message in
+            if case .generatingPhoto = message.kind { return nil }
+            guard message.photoAspect == nil,
+                  case .photo(_, _, let urlString) = message.kind else { return message }
+            var updated = message
+            updated.photoAspect = storedImageAspect(urlString)
+            return updated
+        }
+    }
+
+    /// Pixel aspect of an embedded data-URL image, read from the header
+    /// only (no full decode) — cheap enough for entry-time use.
+    private static func storedImageAspect(_ urlString: String?) -> Double? {
+        guard let urlString, urlString.hasPrefix("data:"),
+              let comma = urlString.firstIndex(of: ","),
+              let data = Data(
+                  base64Encoded: String(urlString[urlString.index(after: comma)...]),
+                  options: .ignoreUnknownCharacters
+              ),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties[kCGImagePropertyPixelHeight] as? Double,
+              height > 0 else { return nil }
+        return width / height
+    }
+
+    var body: some View {
+        // Photo attached as `.background` (not a ZStack sibling) so it can
+        // extend to the true screen edges via `.ignoresSafeArea()` without
+        // dragging header/messageList/inputBar's position along with it —
+        // confirmed working in the simulator (photo reaches bottom, header
+        // stays put) before this was re-applied.
+        VStack(spacing: 0) {
+            header
+            messageList
+            inputBar
+        }
+        .background {
+            ZStack {
+                CompanionImage(companion: companion)
+                    .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
+                    .clipped()
+                Color.black.opacity(0.28)
+            }
+            .ignoresSafeArea()
+        }
+        .task(id: companion.id) {
+            // `init` already loaded this companion's history for the first
+            // frame — reloading here would re-assign the array mid-entry.
+            // Refetch only when this same screen instance is switched to a
+            // different companion.
+            if loadedCompanionId != companion.id {
+                messages = Self.entryHistory(for: companion, runtime: runtime)
+                loadedCompanionId = companion.id
+            }
+            VeloraAnalytics.companionChatStarted(id: companion.id, name: companion.name)
+            VeloraAnalytics.screenViewed("chat_convo")
+        }
+        .onDisappear {
+            // Leaving mid-dictation would otherwise strand the session in
+            // record mode, which quietly halves playback volume everywhere
+            // else in the app.
+            if speechRecognizer.isListening {
+                speechRecognizer.stopListening()
+                DictationAudioSession.end()
+            }
+        }
+        .onChange(of: speechRecognizer.transcript) { _, newValue in
+            guard speechRecognizer.isListening, !newValue.isEmpty else { return }
+            inputText = newValue
+        }
+        .onChange(of: selectedPhotoItem) { _, newValue in
+            guard let newValue else { return }
+            Task { await handleSelectedPhoto(newValue) }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: item.items)
+        }
+        .fullScreenCover(item: $fullscreenChatImage) { item in
+            chatImageFullscreenViewer(for: item)
+        }
+        .alert("Voice allowance used up", isPresented: $showVoiceChargeAlert) {
+            Button("Play · \(runtime.voicePlaybackPrice()) Energy") {
+                voiceChargeConfirmed = true
+                if let text = pendingVoiceText, let id = pendingVoiceMessageId {
+                    startVoicePlayback(text, messageId: id)
+                }
+                pendingVoiceText = nil
+                pendingVoiceMessageId = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingVoiceText = nil
+                pendingVoiceMessageId = nil
+            }
+        } message: {
+            Text("Your plan's monthly voice allowance is used up. Each playback now costs \(runtime.voicePlaybackPrice()) Energy.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didReceiveProactiveMessage)) { notification in
+            guard let companionId = notification.userInfo?["companion_id"] as? String,
+                  companionId == companion.id,
+                  let message = notification.userInfo?["message"] as? String else { return }
+            let proactiveMsg = FigmaChatMessage(
+                id: FigmaChatMessage.nextId(),
+                fromUser: false,
+                kind: .text("💭 \(message)"),
+                time: FigmaChatMessage.currentTimeString()
+            )
+            messages.append(proactiveMsg)
+            if let imgUrl = notification.userInfo?["image_url"] as? String {
+                let photoMsg = FigmaChatMessage(
+                    id: FigmaChatMessage.nextId() + 1,
+                    fromUser: false,
+                    kind: .photo(unlocked: true, caption: "📸 Selfie", imageUrl: imgUrl),
+                    time: FigmaChatMessage.currentTimeString()
+                )
+                messages.append(photoMsg)
+            }
+            runtime.saveChatMessages(messages, for: companion)
+        }
+        .dismissKeyboardOnTap()
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            // Avatar opens the character card (owner request 2026-07-28).
+            Button { onNavigate(.detail) } label: {
+                CompanionImage(companion: companion)
+                    .frame(width: 40, height: 40)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(VeloraPalette.primary.opacity(0.50), lineWidth: 2))
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 3) {
+                // Name taps through to the card too — the avatar alone is a
+                // small target next to it.
+                Button { onNavigate(.detail) } label: {
+                    Text(companion.callName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                energyBalancePill
+            }
+            Spacer()
+            // Live entry hidden here on purpose (owner call 2026-07-16): Live
+            // is one standalone anime host unrelated to this companion — it
+            // comes back per-companion once each profile can carry its own
+            // Live2D model. Until then the voice call sits in its slot.
+            Button(action: { onNavigate(.voiceCall) }) {
+                IconCircle(systemImage: "phone", size: 40)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    /// Energy balance pill under the companion's name — the chat screen is
+    /// where Energy gets spent (voice, selfies), so the balance and the
+    /// top-up entry live right where the spending happens. Replaces the old
+    /// decorative "remembers you" line (owner decision 2026-07-16). Cyan to
+    /// match the Energy branding used in the store and Me page.
+    private var energyBalancePill: some View {
+        Button { onNavigate(.creditsStore) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 10))
+                Text("\(runtime.coinBalance)")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(VeloraPalette.cyan)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(VeloraPalette.cyan.opacity(0.15), in: Capsule())
+            .overlay(Capsule().stroke(VeloraPalette.cyan.opacity(0.30)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    ForEach(messages) { message in
+                        chatMessage(message)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 12)
+            }
+            // Messages don't hard-clip at the header line — the top ~44pt of
+            // the list fades out gradually, so bubbles dissolve as they
+            // scroll under the header (owner request 2026-07-18).
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 44)
+                    Rectangle().fill(.black)
+                }
+            }
+            // Keeps the view pinned to the newest message from first layout
+            // THROUGH late content growth (history load, async photo bubbles
+            // inflating from their 200pt placeholders) — but only while the
+            // scroll view has never been scrolled programmatically or by the
+            // user. Any proxy.scrollTo before the photos finish loading
+            // permanently disables that pinning and strands the view
+            // mid-list (owner regression report 2026-07-18), so entry must
+            // issue NO scrollTo at all.
+            .defaultScrollAnchor(.bottom)
+            // Initial history load (0 → N) is handled by defaultScrollAnchor
+            // and must NOT scroll here; only genuinely new messages re-pin,
+            // covering the case where the user had scrolled up to read.
+            .onChange(of: messages.count) { oldCount, _ in
+                guard oldCount > 0 else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            // Keyboard appearing shrinks the viewport but fires no message
+            // change — without this the newest messages sit hidden behind
+            // the keyboard. Scroll immediately (viewport already resizing)
+            // and once more after the keyboard animation lands, so the last
+            // message is always pinned above the keyboard.
+            .onChange(of: isMessageFieldFocused) { _, focused in
+                guard focused else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+                Task {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chatMessage(_ message: FigmaChatMessage) -> some View {
+        switch message.kind {
+        case .text(let text):
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: message.fromUser ? .trailing : .leading, spacing: 2) {
+                    textBubble(message: message, text: text)
+                    Text(message.time)
+                        .font(.system(size: 10))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .padding(.horizontal, 4)
+                }
+                .frame(maxWidth: UIScreen.main.bounds.width * 0.75, alignment: message.fromUser ? .trailing : .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
+        case .generatingPhoto(let landscape):
+            HStack(alignment: .bottom, spacing: 0) {
+                PhotoGeneratingBubble(landscape: landscape)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .photo(let unlocked, let caption, let imageUrl):
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ZStack {
+                        if unlocked {
+                            if let imageUrl, let url = URL(string: imageUrl) {
+                                // The bubble's final frame is known BEFORE the
+                                // image data loads (stored aspect; 210×373 /
+                                // 300×169 match PhotoGeneratingBubble), so
+                                // loading/failure/success all occupy identical
+                                // space and nothing in the thread ever shifts.
+                                let reserved: CGSize? = message.photoAspect.map { aspect in
+                                    aspect >= 1
+                                        ? CGSize(width: 300, height: (300 / aspect).rounded())
+                                        : CGSize(width: (373 * aspect).rounded(), height: 373)
+                                }
+                                AsyncImage(url: url) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        if let reserved {
+                                            image
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: reserved.width, height: reserved.height)
+                                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                                .onTapGesture {
+                                                    fullscreenChatImage = ChatFullscreenImage(content: .remote(url))
+                                                }
+                                        } else {
+                                            // clip BEFORE the outer frame: a flexible
+                                            // max-frame is wider than the fitted image,
+                                            // so clipping after it rounds invisible
+                                            // empty corners (owner bug 2026-07-17).
+                                            image
+                                                .resizable()
+                                                .scaledToFit()
+                                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                                .onTapGesture {
+                                                    fullscreenChatImage = ChatFullscreenImage(content: .remote(url))
+                                                }
+                                                .frame(maxWidth: 300, maxHeight: 373, alignment: .leading)
+                                        }
+                                    case .failure:
+                                        Image(systemName: "photo")
+                                            .font(.system(size: 32))
+                                            .foregroundStyle(VeloraPalette.muted)
+                                            .frame(width: reserved?.width ?? 200, height: reserved?.height ?? 200)
+                                            .background(VeloraPalette.primary.opacity(0.08))
+                                    default:
+                                        ProgressView()
+                                            .frame(width: reserved?.width ?? 200, height: reserved?.height ?? 200)
+                                            .background(VeloraPalette.primary.opacity(0.08))
+                                    }
+                                }
+                            } else {
+                                Image("velora_chat_photo")
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(maxWidth: 220, maxHeight: 280)
+                            }
+                            if !caption.isEmpty {
+                                VStack {
+                                    Spacer()
+                                    Text(caption)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color.white.opacity(0.80))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(LinearGradient(colors: [.black.opacity(0.70), .clear], startPoint: .bottom, endPoint: .top))
+                                }
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(VeloraPalette.primary)
+                                    .frame(width: 40, height: 40)
+                                    .background(VeloraPalette.primary.opacity(0.25), in: Circle())
+                                Text(caption)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(VeloraPalette.foreground.opacity(0.75))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 12)
+                                Button("Unlock") {
+                                    Task {
+                                        await runtime.generateCompanionImage(for: companion, quality: .standard)
+                                    }
+                                }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 30)
+                                    .background(VeloraPalette.primaryGradient, in: Capsule())
+                            }
+                            .frame(width: 200, height: 200)
+                            .background(VeloraPalette.primary.opacity(0.12))
+                            .overlay(FigmaChatBubbleShape(fromUser: false).stroke(VeloraPalette.primary.opacity(0.30)))
+                        }
+                    }
+                    .clipShape(FigmaChatBubbleShape(fromUser: false))
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = caption
+                        } label: {
+                            Label("Copy Caption", systemImage: "doc.on.doc")
+                        }
+                        Button(role: .destructive) {
+                            deleteMessage(message)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    Text(message.time)
+                        .font(.system(size: 10))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .voice(let duration):
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        Button {
+                            playingVoice.toggle()
+                            if playingVoice {
+                                Task {
+                                    await runtime.speak("I have something special for tonight.", companion: companion)
+                                    playingVoice = false
+                                }
+                            }
+                        } label: {
+                            Image(systemName: playingVoice ? "stop.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(VeloraPalette.primaryGradient, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        HStack(alignment: .bottom, spacing: 2) {
+                            ForEach(Array([3,5,7,5,8,4,6,5,9,6,4,7,3,5,6].enumerated()), id: \.offset) { item in
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(item.offset < 7 && playingVoice ? VeloraPalette.primary : Color.white.opacity(0.35))
+                                    .frame(width: 2.5, height: CGFloat(item.element * 2))
+                            }
+                        }
+                        Text(duration)
+                            .font(.system(size: 11))
+                            .foregroundStyle(VeloraPalette.muted)
+                        Image(systemName: "headphones")
+                            .font(.system(size: 13))
+                            .foregroundStyle(VeloraPalette.primary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minWidth: 180)
+                    .background(Color.white.opacity(0.07), in: FigmaChatBubbleShape(fromUser: false))
+                    .overlay(FigmaChatBubbleShape(fromUser: false).stroke(Color.white.opacity(0.09)))
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.textContent
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                        Button(role: .destructive) {
+                            deleteMessage(message)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    Text(message.time)
+                        .font(.system(size: 10))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .userImage(let data, let caption):
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    if let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 220, maxHeight: 280)
+                            .clipShape(FigmaChatBubbleShape(fromUser: true))
+                            .overlay(FigmaChatBubbleShape(fromUser: true).stroke(Color.white.opacity(0.10)))
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                fullscreenChatImage = ChatFullscreenImage(content: .local(data))
+                            }
+                    } else {
+                        Text("Image unavailable")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.75))
+                            .frame(width: 200, height: 120)
+                            .background(VeloraPalette.primary.opacity(0.18), in: FigmaChatBubbleShape(fromUser: true))
+                    }
+                    if !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.82))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(VeloraPalette.primaryGradient, in: FigmaChatBubbleShape(fromUser: true))
+                    }
+                    Text(message.time)
+                        .font(.system(size: 10))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .padding(.horizontal, 4)
+                }
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = message.textContent
+                    } label: {
+                        Label("Copy Caption", systemImage: "doc.on.doc")
+                    }
+                    Button(role: .destructive) {
+                        deleteMessage(message)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func textBubble(message: FigmaChatMessage, text: String) -> some View {
+        Group {
+            if message.fromUser {
+                Text(text)
+                    .font(.system(size: 14))
+                    .lineSpacing(3)
+                    .foregroundStyle(.white)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Text(text.isEmpty ? "..." : text)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .foregroundStyle(Color.white.opacity(0.92))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            playBubbleText(text, messageId: message.id)
+                        } label: {
+                            Image(systemName: speakingMessageId == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(speakingMessageId == message.id ? VeloraPalette.primary : Color.white.opacity(0.72))
+                                .frame(width: 26, height: 26)
+                                .background(Color.white.opacity(0.07), in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background {
+            if message.fromUser {
+                FigmaChatBubbleShape(fromUser: true)
+                    .fill(VeloraPalette.primaryGradient)
+            } else {
+                FigmaChatBubbleShape(fromUser: false)
+                    .fill(Color.black.opacity(0.82))
+            }
+        }
+        .overlay {
+            if !message.fromUser {
+                FigmaChatBubbleShape(fromUser: false)
+                    .stroke(Color.white.opacity(0.09), lineWidth: 1)
+            }
+        }
+        // Energy price tag on the bubble's top-left corner (owner spec
+        // 2026-07-16): always visible on voice-playable AI bubbles so the
+        // playback value is communicated up front; the first actually-charged
+        // playback additionally confirms via alert before spending.
+        .overlay(alignment: .topLeading) {
+            if !message.fromUser,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(spacing: 2) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 7))
+                    Text("\(runtime.voicePlaybackPrice())")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(VeloraPalette.cyan)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Color(hex: 0x1c1c1f), in: Capsule())
+                .overlay(Capsule().stroke(VeloraPalette.cyan.opacity(0.35)))
+                .offset(x: 6, y: -8)
+            }
+        }
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = text
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            if message.fromUser {
+                Button {
+                    editMessage(message)
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+            } else {
+                Button {
+                    shareItem = ShareItem(items: [text])
+                } label: {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    regenerate(from: message)
+                } label: {
+                    Label("Regenerate", systemImage: "arrow.clockwise")
+                }
+            }
+            Button(role: .destructive) {
+                deleteMessage(message)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func playBubbleText(_ text: String, messageId: Int) {
+        let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanText.isEmpty else { return }
+        // Never charge silently: the first time a playback would cost Energy
+        // (allowance exhausted), stop and ask once before proceeding.
+        if runtime.voicePlaybackCharge() != nil, !voiceChargeConfirmed {
+            pendingVoiceText = cleanText
+            pendingVoiceMessageId = messageId
+            showVoiceChargeAlert = true
+            return
+        }
+        startVoicePlayback(cleanText, messageId: messageId)
+    }
+
+    private func startVoicePlayback(_ text: String, messageId: Int) {
+        speakingMessageId = messageId
+        Task {
+            await runtime.previewVoice(companion.voiceId, text: text)
+            await MainActor.run {
+                if speakingMessageId == messageId {
+                    speakingMessageId = nil
+                }
+            }
+        }
+    }
+
+    private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let pendingImageData, let previewImage = UIImage(data: pendingImageData) {
+                HStack(spacing: 8) {
+                    Image(uiImage: previewImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.12)))
+                    Text("Photo ready to send")
+                        .font(.system(size: 12))
+                        .foregroundStyle(VeloraPalette.muted)
+                    Spacer()
+                    Button {
+                        self.pendingImageData = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(VeloraPalette.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    IconCircle(systemImage: "plus", size: 36)
+                }
+                .buttonStyle(.plain)
+                // The smiley was decoration — it had no tap target and opened
+                // nothing, so it only ate width from the field (owner request
+                // 2026-07-28).
+                TextField("Message \(companion.callName)...", text: $inputText)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .tint(VeloraPalette.primary)
+                    .focused($isMessageFieldFocused)
+                    .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(Color.black.opacity(0.50), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.10)))
+                Button(action: primaryInputAction) {
+                    Image(systemName: inputActionIcon)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? .white : VeloraPalette.muted)
+                        .frame(width: 36, height: 36)
+                        .background((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.black.opacity(0.50)), in: Circle())
+                        .overlay(Circle().stroke((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? .clear : Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 15)
+        .padding(.bottom, 8)
+        .background(
+            Color(red: 0.11, green: 0.11, blue: 0.12).opacity(0.92)
+                // Always reach the true bottom edge of the screen (the fixed-height
+                // home-indicator strip) — without this, that strip shows the photo
+                // background's own color instead of the bar's color, regardless of
+                // the keyboard. Safe because this region has a small, fixed height,
+                // unlike the keyboard region below.
+                .ignoresSafeArea(edges: .bottom)
+                // Only while the message field is focused, ALSO extend behind the
+                // keyboard's safe area so its rounded top corners reveal this same
+                // color instead of the photo background. Gated on focus because the
+                // keyboard region's height is unpredictable when no keyboard is
+                // shown — ignoring it unconditionally makes this background taller
+                // than the bar's real content even at rest.
+                .ignoresSafeArea(.keyboard, edges: isMessageFieldFocused ? .bottom : [])
+        )
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+        }
+    }
+
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil
+    }
+
+    private var inputActionIcon: String {
+        if runtime.isStreaming {
+            return "stop.fill"
+        }
+        // While dictating, stay on the waveform even though transcript text is
+        // already filling the field — the button flipped to a send arrow about
+        // two seconds in, mid-sentence, which read as "it stopped listening"
+        // (owner report 2026-07-28). Tapping it still sends; the icon just
+        // stops lying about the state.
+        if speechRecognizer.isListening {
+            return "waveform.circle.fill"
+        }
+        if canSend {
+            return "paperplane.fill"
+        }
+        return "mic"
+    }
+
+    private func primaryInputAction() {
+        if runtime.isStreaming {
+            stopReply()
+        } else if !canSend {
+            toggleVoiceInput()
+        } else {
+            sendMessage()
+        }
+    }
+
+    private func editMessage(_ message: FigmaChatMessage) {
+        guard message.fromUser else { return }
+        inputText = message.textContent
+        deleteMessage(message)
+    }
+
+    private func deleteMessage(_ message: FigmaChatMessage) {
+        messages.removeAll { $0.id == message.id }
+        runtime.saveChatMessages(messages, for: companion)
+    }
+
+    private func toggleVoiceInput() {
+        if speechRecognizer.isListening {
+            speechRecognizer.stopListening()
+            DictationAudioSession.end()
+            return
+        }
+        Task {
+            let granted = await speechRecognizer.requestPermissions()
+            guard granted else { return }
+            // The app launches in .playback — playback only, no input — and the
+            // chat screen never switched it, so the recogniser had no mic to
+            // open and the button appeared dead (owner report 2026-07-28). The
+            // call screens have always done this via CallAudioSession; only
+            // dictation was missed.
+            DictationAudioSession.begin()
+            speechRecognizer.setListeningEnabled(true)
+            speechRecognizer.onUtteranceComplete = { text in
+                inputText = text
+                speechRecognizer.stopListening()
+                DictationAudioSession.end()
+            }
+            speechRecognizer.startListening()
+        }
+    }
+
+    private func chatImageFullscreenViewer(for item: ChatFullscreenImage) -> some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+                .onTapGesture {
+                    fullscreenChatImage = nil
+                }
+
+            ZoomableAvatarImage {
+                switch item.content {
+                case .local(let data):
+                    if let uiImage = UIImage(data: data) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFit()
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                case .remote(let url):
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFit()
+                        case .failure:
+                            Image(systemName: "photo")
+                                .font(.system(size: 40))
+                                .foregroundStyle(.white.opacity(0.6))
+                        default:
+                            ProgressView().tint(.white)
+                        }
+                    }
+                }
+            }
+
+            // Owner spec 2026-07-17: edge-to-edge image, close top-LEFT,
+            // download top-RIGHT, both on liquid glass.
+            VStack {
+                HStack {
+                    Button {
+                        fullscreenChatImage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .glassCircleButton(size: 42)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        downloadFullscreenImage(item)
+                    } label: {
+                        Image(systemName: savedToPhotosToast ? "checkmark" : "arrow.down")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .glassCircleButton(size: 42)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                Spacer()
+                if savedToPhotosToast {
+                    Text("Saved to Photos")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 40)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func downloadFullscreenImage(_ item: ChatFullscreenImage) {
+        Task {
+            var data: Data?
+            switch item.content {
+            case .local(let d): data = d
+            case .remote(let url):
+                if url.isFileURL || url.scheme == "data" {
+                    data = try? Data(contentsOf: url)
+                } else {
+                    data = try? await URLSession.shared.data(from: url).0
+                }
+            }
+            guard let data, let image = UIImage(data: data) else { return }
+            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+            withAnimation { savedToPhotosToast = true }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            withAnimation { savedToPhotosToast = false }
+        }
+    }
+
+    private func handleSelectedPhoto(_ item: PhotosPickerItem) async {
+        defer { selectedPhotoItem = nil }
+        guard let rawData = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: rawData) else { return }
+        let resized = Self.resizedForUpload(image, maxDimension: 1024)
+        pendingImageData = resized.jpegData(compressionQuality: 0.82) ?? rawData
+    }
+
+    private static func resizedForUpload(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let longestEdge = max(image.size.width, image.size.height)
+        guard longestEdge > maxDimension else { return image }
+        let scale = maxDimension / longestEdge
+        let newSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        // Same screen-scale trap as avatarReferenceB64: without scale = 1 the
+        // 1024 cap renders at 3072px and the upload blows past the gateway's
+        // 1MB body cap.
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: newSize))
+        }
+    }
+
+    private func stopReply() {
+        replyTask?.cancel()
+        replyTask = nil
+        runtime.isStreaming = false
+        if let last = messages.last, !last.fromUser, last.textContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.removeLast()
+            runtime.saveChatMessages(messages, for: companion)
+        }
+    }
+
+    private func regenerate(from message: FigmaChatMessage) {
+        guard !message.fromUser else { return }
+        let startIndex = messages.firstIndex { $0.id == message.id } ?? messages.endIndex
+        let priorMessages = Array(messages[..<startIndex])
+        guard let lastUserMessage = priorMessages.last(where: { $0.fromUser }),
+              case .text(let userText) = lastUserMessage.kind else { return }
+        messages.removeAll { $0.id == message.id }
+        runtime.saveChatMessages(messages, for: companion)
+        streamAssistantReply(previousMessages: priorMessages.filter { $0.id != message.id }, userText: userText)
+    }
+
+    private func sendMessage() {
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imageData = pendingImageData
+        guard !text.isEmpty || imageData != nil, !runtime.isStreaming else { return }
+
+        VeloraAnalytics.messageSent(companionId: companion.id, characterCount: text.count)
+
+        let previousMessages = messages
+        let userId = FigmaChatMessage.nextId()
+        let assistantId = userId + 1
+        let userKind: FigmaChatMessage.Kind = imageData.map { .userImage(data: $0, caption: text) } ?? .text(text)
+        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: userKind, time: FigmaChatMessage.currentTimeString()))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        runtime.saveChatMessages(messages, for: companion)
+        inputText = ""
+        pendingImageData = nil
+        // Dictation keeps its last transcript and the recogniser keeps
+        // running, so the next transcript update wrote the just-sent sentence
+        // straight back into the cleared field (owner report 2026-07-28).
+        // Sending ends the dictation turn.
+        if speechRecognizer.isListening {
+            speechRecognizer.stopListening()
+            DictationAudioSession.end()
+        }
+        speechRecognizer.transcript = ""
+
+        replyTask = Task {
+            var rawReply = ""
+            _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text, imageData: imageData) { delta in
+                rawReply += delta
+                appendAssistantDelta(delta, to: assistantId)
+            }
+            guard !Task.isCancelled else { return }
+            // Also cover the case where the request reported success but the
+            // reply text came back empty (e.g. provider returned an empty
+            // completion) — without this, the placeholder bubble is left
+            // showing "..." forever since only the failure path replaced it.
+            if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
+                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
+                runtime.saveChatMessages(messages, for: companion)
+            }
+            await deliverRequestedPhoto(from: rawReply, requestedBy: text)
+            replyTask = nil
+        }
+    }
+
+    /// The model asked to attach a photo ([photo: …] tag in the raw
+    /// stream — display surfaces never show it). Generate and append.
+    private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String) async {
+        let intentOK = PhotoRequestIntent.isExplicitRequest(userText)
+        let (_, description) = PhotoTag.extract(from: rawReply)
+        guard intentOK else { return }
+        guard let description else { return }
+
+        // Shimmer placeholder appears instantly (owner 2026-07-17: the
+        // user must SEE that a photo is coming), then becomes the photo.
+        let placeholderId = FigmaChatMessage.nextId()
+        messages.append(FigmaChatMessage(
+            id: placeholderId, fromUser: false,
+            kind: .generatingPhoto(landscape: PhotoTag.isLandscape(description)),
+            time: FigmaChatMessage.currentTimeString()
+        ))
+
+        let url = await runtime.generateChatPhoto(for: companion, description: description)
+        guard let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return }
+        if let url {
+            messages[index] = FigmaChatMessage(
+                id: placeholderId, fromUser: false,
+                kind: .photo(unlocked: true, caption: "", imageUrl: url),
+                time: FigmaChatMessage.currentTimeString(),
+                photoAspect: PhotoTag.isLandscape(description) ? 16.0 / 9.0 : 9.0 / 16.0
+            )
+        } else {
+            // Never vanish silently (owner 2026-07-18: a placeholder that
+            // appears then disappears with no explanation reads as a bug).
+            messages[index] = FigmaChatMessage(
+                id: placeholderId, fromUser: false,
+                kind: .text(String(localized: "ugh, the photo wouldn't send… I'll show you later 😔", comment: "In-character line when photo generation fails")),
+                time: FigmaChatMessage.currentTimeString()
+            )
+        }
+        runtime.saveChatMessages(messages, for: companion)
+    }
+
+    private func streamAssistantReply(previousMessages: [FigmaChatMessage], userText: String) {
+        guard !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !runtime.isStreaming else { return }
+        let assistantId = FigmaChatMessage.nextId()
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        runtime.saveChatMessages(messages, for: companion)
+        replyTask = Task {
+            var rawReply = ""
+            _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: userText) { delta in
+                rawReply += delta
+                appendAssistantDelta(delta, to: assistantId)
+            }
+            guard !Task.isCancelled else { return }
+            await deliverRequestedPhoto(from: rawReply, requestedBy: userText)
+            // Also cover the case where the request reported success but the
+            // reply text came back empty (e.g. provider returned an empty
+            // completion) — without this, the placeholder bubble is left
+            // showing "..." forever since only the failure path replaced it.
+            if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
+                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
+                runtime.saveChatMessages(messages, for: companion)
+            }
+            replyTask = nil
+        }
+    }
+
+    private func appendAssistantDelta(_ delta: String, to id: Int) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        let combined = EmotionTags.strip(messages[index].textContent + delta)
+        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(combined), time: messages[index].time)
+        runtime.saveChatMessages(messages, for: companion)
+    }
+}
+
+struct FigmaChatMessage: Identifiable, Codable {
+    let id: Int
+    let fromUser: Bool
+    let kind: Kind
+    let time: String
+    /// Width/height ratio of a `.photo` bubble, stored at creation time so
+    /// history re-entry can reserve the bubble's final frame before the
+    /// image data loads — the whole thread lays out at its true height on
+    /// the first frame. Optional: legacy messages saved without it decode
+    /// as nil and fall back to the flexible sizing.
+    var photoAspect: Double? = nil
+
+    var textContent: String {
+        switch kind {
+        case .text(let text):
+            return text
+        case .photo(_, let caption, _):
+            return caption
+        case .voice(let duration):
+            return "Voice message \(duration)"
+        case .userImage(_, let caption):
+            return caption.isEmpty ? "User shared an image." : caption
+        case .generatingPhoto:
+            return ""
+        }
+    }
+
+    var chatDTO: ChatMessageDTO? {
+        let text = textContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return ChatMessageDTO(role: fromUser ? .user : .assistant, content: text)
+    }
+
+    enum Kind: Codable {
+        case text(String)
+        case photo(unlocked: Bool, caption: String, imageUrl: String? = nil)
+        /// Transient shimmer bubble while a requested photo generates —
+        /// replaced by .photo on success, dropped on failure/reload.
+        case generatingPhoto(landscape: Bool)
+        case voice(duration: String)
+        case userImage(data: Data, caption: String)
+    }
+
+    static func seed(for companion: CompanionProfile) -> [FigmaChatMessage] {
+        [
+            FigmaChatMessage(id: 1, fromUser: false, kind: .text(companion.chatGreeting), time: currentTimeString())
+        ]
+    }
+
+    var previewText: String {
+        switch kind {
+        case .text(let t): return t
+        case .photo: return "📷 Photo"
+        case .voice: return "🎤 Voice message"
+        case .userImage: return "📷 Photo"
+        case .generatingPhoto: return "📷 Photo"
+        }
+    }
+
+    static func nextId() -> Int {
+        Int(Date().timeIntervalSince1970 * 1000)
+    }
+
+    static func currentTimeString(date: Date = .now) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: date)
+    }
+}
+
+private struct FigmaChatBubbleShape: Shape {
+    let fromUser: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let radii = RectangleCornerRadii(
+            topLeading: 16,
+            bottomLeading: fromUser ? 16 : 6,
+            bottomTrailing: fromUser ? 6 : 16,
+            topTrailing: 16
+        )
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: rect)
+    }
+}
+
+private struct LiveRoomScreen: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+    let onBack: () -> Void
+    @State private var selectedMood: LiveMood?
+    @State private var activePanel: LivePanel = .mood
+    @State private var liveInput = ""
+    @State private var elapsed = 0
+    @State private var sentGift: LiveGift?
+    @State private var floatingMood: LiveMood?
+    @State private var messages: [LiveMessage] = [
+        LiveMessage(fromUser: false, text: "Hey, you made it! I was hoping you'd show up tonight", emoji: "🌙"),
+        LiveMessage(fromUser: true, text: "Wouldn't miss it."),
+        LiveMessage(fromUser: false, text: "Tell me something — what's been on your mind today?")
+    ]
+
+    private let moods: [LiveMood] = [
+        LiveMood(id: "love", label: "Love", emoji: "💞"),
+        LiveMood(id: "smile", label: "Smile", emoji: "😊"),
+        LiveMood(id: "fire", label: "Fire", emoji: "🔥"),
+        LiveMood(id: "soft", label: "Soft", emoji: "😢"),
+        LiveMood(id: "spark", label: "Spark", emoji: "✨"),
+        LiveMood(id: "night", label: "Night", emoji: "🌙")
+    ]
+    private let gifts: [LiveGift] = [
+        LiveGift(icon: "🍫", name: "Choco", cost: 5),
+        LiveGift(icon: "🌹", name: "Rose", cost: 10),
+        LiveGift(icon: "⭐", name: "Star", cost: 25),
+        LiveGift(icon: "🎵", name: "Song", cost: 30),
+        LiveGift(icon: "💎", name: "Diamond", cost: 100),
+        LiveGift(icon: "🏆", name: "Trophy", cost: 200)
+    ]
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                CompanionImage(companion: companion)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+
+                VStack(spacing: 0) {
+                    liveTopBar
+                    Spacer()
+                    liveFeed
+                    bottomPanel
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(VeloraPalette.background)
+        .onAppear {
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                Task { @MainActor in
+                    elapsed += 1
+                }
+            }
+        }
+        .dismissKeyboardOnTap()
+    }
+
+    private var liveTopBar: some View {
+        HStack {
+            HStack(spacing: 10) {
+                CompanionImage(companion: companion)
+                    .frame(width: 36, height: 36)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(VeloraPalette.primary.opacity(0.70), lineWidth: 2))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(companion.callName)
+                        .font(.system(size: 14, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                    HStack(spacing: 4) {
+                        Image(systemName: "eye")
+                            .font(.system(size: 10))
+                        Text("247 watching")
+                            .font(.system(size: 10))
+                    }
+                    .foregroundStyle(VeloraPalette.muted)
+                }
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                Circle().fill(VeloraPalette.primary).frame(width: 6, height: 6).shadow(color: VeloraPalette.primary, radius: 5)
+                Text("LIVE")
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(0.8)
+                Text(formatElapsed)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.60))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(VeloraPalette.primary.opacity(0.22), in: Capsule())
+            .overlay(Capsule().stroke(VeloraPalette.primary.opacity(0.55)))
+            Spacer()
+            Button("Leave", action: onBack)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.75))
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18)))
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var liveFeed: some View {
+        ZStack {
+            VStack(alignment: .leading, spacing: 8) {
+                if let sentGift {
+                    HStack(spacing: 8) {
+                        EmojiText(sentGift.icon, size: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("You sent a \(sentGift.name)!")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                            HStack(spacing: 3) {
+                                Text("\(companion.callName) loves it")
+                                EmojiText("✨", size: 10)
+                            }
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.white.opacity(0.50))
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(VeloraPalette.primary.opacity(0.20), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.primary.opacity(0.45)))
+                }
+
+                VStack(spacing: 6) {
+                    ForEach(messages) { message in
+                        HStack {
+                            if message.fromUser { Spacer() }
+                            HStack(alignment: .lastTextBaseline, spacing: 4) {
+                                Text(message.text)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.white)
+                                    .lineSpacing(2)
+                                if let emoji = message.emoji {
+                                    EmojiText(emoji, size: 13)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: 240, alignment: .leading)
+                            .background(
+                                message.fromUser ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.white.opacity(0.10)),
+                                in: LiveBubbleShape(fromUser: message.fromUser)
+                            )
+                            .contextMenu {
+                                Button {
+                                    UIPasteboard.general.string = message.text
+                                } label: {
+                                    Label("Copy", systemImage: "doc.on.doc")
+                                }
+                                if message.fromUser {
+                                    Button {
+                                        editLiveMessage(message)
+                                    } label: {
+                                        Label("Edit", systemImage: "pencil")
+                                    }
+                                }
+                                Button(role: .destructive) {
+                                    deleteLiveMessage(message)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                            if !message.fromUser { Spacer() }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
+
+            if let floatingMood {
+                EmojiText(floatingMood.emoji, size: 54)
+                    .offset(y: -120)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+    }
+
+    private var bottomPanel: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 4) {
+                ForEach(LivePanel.allCases) { panel in
+                    Button {
+                        activePanel = panel
+                    } label: {
+                        HStack(spacing: 6) {
+                            EmojiText(panel.emoji, size: 14)
+                                .opacity(activePanel == panel ? 1 : 0.50)
+                            Text(panel.label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(activePanel == panel ? .white : Color.white.opacity(0.40))
+                        }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 32)
+                            .background(activePanel == panel ? VeloraPalette.primary : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let selectedMood {
+                    EmojiText(selectedMood.emoji, size: 16)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(VeloraPalette.primary.opacity(0.20), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(VeloraPalette.primary.opacity(0.35)))
+                }
+            }
+            .padding(4)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+
+            if activePanel == .mood {
+                HStack(spacing: 0) {
+                    ForEach(moods) { mood in
+                        Button { handleMood(mood) } label: {
+                            EmojiText(mood.emoji, size: 22)
+                                .frame(width: 44, height: 44)
+                                .background(selectedMood == mood ? VeloraPalette.primary.opacity(0.35) : Color.white.opacity(0.08), in: Circle())
+                                .overlay(Circle().stroke(selectedMood == mood ? VeloraPalette.primary : Color.white.opacity(0.10), lineWidth: 2))
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(gifts) { gift in
+                        Button { handleGift(gift) } label: {
+                            VStack(spacing: 2) {
+                                EmojiText(gift.icon, size: 22)
+                                HStack(spacing: 2) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 8))
+                                        .foregroundStyle(VeloraPalette.cyan)
+                                    Text("\(gift.cost)")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(VeloraPalette.muted)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                IconCircle(systemImage: "sparkles", size: 36)
+                TextField("Message \(companion.callName)...", text: $liveInput)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .tint(VeloraPalette.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.11)))
+                Button(action: sendMessage) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(liveInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(Color.white.opacity(0.07)) : AnyShapeStyle(VeloraPalette.primaryGradient), in: Circle())
+                        .overlay(Circle().stroke(liveInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.white.opacity(0.10) : .clear))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+        .background(VeloraPalette.background.opacity(0.95), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
+        }
+    }
+
+    private var formatElapsed: String {
+        let mins = elapsed / 60
+        let secs = elapsed % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    private func handleMood(_ mood: LiveMood) {
+        selectedMood = selectedMood == mood ? nil : mood
+        if selectedMood != nil {
+            withAnimation(.easeOut(duration: 0.25)) { floatingMood = mood }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                withAnimation(.easeOut(duration: 0.25)) { floatingMood = nil }
+            }
+        }
+    }
+
+    private func handleGift(_ gift: LiveGift) {
+        Task {
+            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else {
+                onNavigate(.paywall)
+                return
+            }
+            sentGift = gift
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                sentGift = nil
+            }
+        }
+    }
+
+    private func editLiveMessage(_ message: LiveMessage) {
+        guard message.fromUser else { return }
+        liveInput = message.text
+        deleteLiveMessage(message)
+    }
+
+    private func deleteLiveMessage(_ message: LiveMessage) {
+        messages.removeAll { $0.id == message.id }
+    }
+
+    private func sendMessage() {
+        let text = liveInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !runtime.isStreaming else { return }
+        let history = messages.map {
+            FigmaChatMessage(
+                id: FigmaChatMessage.nextId(),
+                fromUser: $0.fromUser,
+                kind: .text($0.text),
+                time: FigmaChatMessage.currentTimeString()
+            )
+        }
+        messages.append(LiveMessage(fromUser: true, text: text))
+        liveInput = ""
+        Task {
+            var reply = ""
+            _ = await runtime.streamReply(companion: companion, messages: history, userText: text) { delta in
+                reply += delta
+                if let last = messages.indices.last, !messages[last].fromUser {
+                    messages[last] = LiveMessage(fromUser: false, text: reply, emoji: selectedMood?.emoji ?? "🌙")
+                } else {
+                    messages.append(LiveMessage(fromUser: false, text: reply, emoji: selectedMood?.emoji ?? "🌙"))
+                }
+            }
+            if reply.isEmpty {
+                messages.append(LiveMessage(fromUser: false, text: runtime.statusMessage ?? "I couldn't reply just now.", emoji: "🌙"))
+            }
+        }
+    }
+}
+
+private enum LivePanel: CaseIterable, Identifiable {
+    case mood
+    case gift
+
+    var id: String { label }
+    var label: String {
+        switch self {
+        case .mood: return "Mood"
+        case .gift: return "Gift"
+        }
+    }
+
+    var emoji: String {
+        switch self {
+        case .mood: return "😊"
+        case .gift: return "🎁"
+        }
+    }
+}
+
+private struct LiveMood: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let emoji: String
+}
+
+private struct LiveGift: Identifiable, Equatable {
+    let icon: String
+    let name: String
+    let cost: Int
+    var id: String { name }
+}
+
+private struct EmojiText: View {
+    let value: String
+    let size: CGFloat
+
+    init(_ value: String, size: CGFloat) {
+        self.value = value
+        self.size = size
+    }
+
+    var body: some View {
+        if let imageName {
+            Image(imageName)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size + 4, height: size + 4)
+        } else {
+            Text(value)
+                .font(.system(size: size))
+                .frame(width: size + 4, height: size + 4)
+        }
+    }
+
+    private var imageName: String? {
+        switch value {
+        case "💞": return "velora_emoji_love"
+        case "😊": return "velora_emoji_smile"
+        case "🔥": return "velora_emoji_fire"
+        case "😢": return "velora_emoji_soft"
+        case "✨": return "velora_emoji_spark"
+        case "🌙": return "velora_emoji_night"
+        case "🌹": return "velora_emoji_rose"
+        case "💎": return "velora_emoji_diamond"
+        case "⭐": return "velora_emoji_star"
+        case "🍫": return "velora_emoji_chocolate"
+        case "🎵": return "velora_emoji_song"
+        case "🏆": return "velora_emoji_trophy"
+        case "🎁": return "velora_emoji_gift"
+        case "💫": return "velora_emoji_dizzy"
+        case "😍": return "velora_emoji_heart_eyes"
+        default: return nil
+        }
+    }
+}
+
+private struct LiveMessage: Identifiable {
+    let id = UUID()
+    let fromUser: Bool
+    let text: String
+    var emoji: String?
+}
+
+private struct LiveBubbleShape: Shape {
+    let fromUser: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let radii = RectangleCornerRadii(
+            topLeading: 16,
+            bottomLeading: fromUser ? 16 : 5,
+            bottomTrailing: fromUser ? 5 : 16,
+            topTrailing: 16
+        )
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: rect)
+    }
+}
+
+/// "Live" — a real-time video-call-style conversation: same voice pipeline as
+/// `VoiceCallScreen`, but the companion is a live Live2D character instead of a
+/// static photo, with mouth-sync driven by TTS playback amplitude and expression
+/// driven by the emotion tags the LLM already emits (see `EmotionTags`).
+/// "Live" — everything `VoiceCallScreen` does (auto-connect, auto-greeting, always-on
+/// mic that pauses only for her own voice, barge-in), plus a live Live2D character
+/// with mouth-sync + emotion-driven expression, a text-input fallback, and gifting.
+private struct Live2DRoomScreen: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+    /// Lets the out-of-Energy notice open the store without the router
+    /// yanking the user out of a live call on its own.
+    let onNavigate: (VeloraScreen) -> Void
+
+    @State private var showOutOfEnergy = false
+    @State private var speechRecognizer = SpeechRecognizer()
+    @State private var messages: [FigmaChatMessage] = []
+    @State private var callActive = false
+    @State private var currentMouthOpen: Float = 0
+    @State private var currentExpression = "calm"
+    @State private var amplitudeTask: Task<Void, Never>?
+    @State private var turnTask: Task<Void, Never>?
+    @State private var isTextInputMode = false
+    @State private var inputText = ""
+    // Gift tray is visible by default (owner decision 2026-07-16); the
+    // gift button in the header collapses/expands it.
+    @State private var showGifts = true
+    @State private var sentGift: LiveGift?
+    @FocusState private var inputFocused: Bool
+
+    private let gifts: [LiveGift] = [
+        LiveGift(icon: "🍫", name: "Choco", cost: 5),
+        LiveGift(icon: "🌹", name: "Rose", cost: 10),
+        LiveGift(icon: "⭐", name: "Star", cost: 25),
+        LiveGift(icon: "🎵", name: "Song", cost: 30),
+        LiveGift(icon: "💎", name: "Diamond", cost: 100),
+        LiveGift(icon: "🏆", name: "Trophy", cost: 200)
+    ]
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Live2DCharacterView(
+                modelName: companion.live2DModelName,
+                modelSubdirectory: companion.live2DModelSubdirectory,
+                mouthOpenValue: currentMouthOpen,
+                expression: currentExpression,
+                // No entrance motion: the 14-second login animation left the
+                // first-ever visit sitting on a black screen and the cause was
+                // never pinned down, so the character is shown straight away
+                // instead (owner decision 2026-07-25).
+                initialMotion: "none",
+                onInitialMotionPlayed: {}
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                liveTopBar
+                Spacer()
+                if let sentGift {
+                    giftToast(sentGift)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                }
+                if let last = messages.last {
+                    voiceMessageRow(last)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+                if showOutOfEnergy {
+                    OutOfEnergyNotice { onNavigate(.creditsStore) }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+                if showGifts {
+                    giftTray
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+                composer
+            }
+        }
+        .background(VeloraPalette.background)
+        // Tapping away closes the keyboard here like it does everywhere else
+        // in the app — the Live composer was the one text field that never got
+        // this (owner report 2026-07-28).
+        .dismissKeyboardOnTap()
+        .task(id: companion.id) {
+            messages = runtime.loadChatMessages(for: companion).filter {
+                if case .generatingPhoto = $0.kind { return false }
+                return true
+            }
+            await beginCall()
+        }
+        .onChange(of: runtime.topUpPromptCount) { _, _ in
+            withAnimation(.easeOut(duration: 0.25)) { showOutOfEnergy = true }
+        }
+        .onDisappear {
+            endCall()
+        }
+    }
+
+    private var liveTopBar: some View {
+        HStack(spacing: 12) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            // No photo avatar here on purpose: the Live room is a pure
+            // Live2D/anime experience — mixing a photoreal portrait into it
+            // reads as two different products (owner call, 2026-07-16).
+            VStack(alignment: .leading, spacing: 2) {
+                Text(companion.callName)
+                    .font(.system(size: 15, weight: .bold, design: .serif))
+                    .foregroundStyle(.white)
+                Text(callActive ? "Live" : "Connecting...")
+                    .font(.system(size: 11))
+                    .foregroundStyle(callActive ? VeloraPalette.primary : VeloraPalette.muted)
+            }
+            Spacer()
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { showGifts.toggle() }
+            } label: {
+                Image(systemName: "gift.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(showGifts ? VeloraPalette.primary : Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func voiceMessageRow(_ message: FigmaChatMessage) -> some View {
+        HStack {
+            if message.fromUser { Spacer() }
+            Text(message.textContent)
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    message.fromUser ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.black.opacity(0.45)),
+                    in: FigmaChatBubbleShape(fromUser: message.fromUser)
+                )
+                .frame(maxWidth: 260, alignment: message.fromUser ? .trailing : .leading)
+            if !message.fromUser { Spacer() }
+        }
+    }
+
+    private func giftToast(_ gift: LiveGift) -> some View {
+        HStack(spacing: 8) {
+            EmojiText(gift.icon, size: 20)
+            Text("You sent a \(gift.name)! \(companion.callName) loves it ✨")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(VeloraPalette.primary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.primary.opacity(0.5)))
+    }
+
+    private var giftTray: some View {
+        HStack(spacing: 8) {
+            ForEach(gifts) { gift in
+                Button { sendGift(gift) } label: {
+                    VStack(spacing: 2) {
+                        EmojiText(gift.icon, size: 20)
+                        HStack(spacing: 2) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 8))
+                                .foregroundStyle(VeloraPalette.cyan)
+                            Text("\(gift.cost)")
+                                .font(.system(size: 9))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// Tap the transcript to switch to typing (mic pauses); send or tap the mic
+    /// icon to switch back (mic resumes) — voice and text are never both live.
+    private var composer: some View {
+        HStack(spacing: 8) {
+            if isTextInputMode {
+                TextField("Message \(companion.callName)...", text: $inputText)
+                    .focused($inputFocused)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .tint(VeloraPalette.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                    .onSubmit { sendTyped() }
+            } else {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(callActive ? VeloraPalette.primary : VeloraPalette.muted)
+                        .frame(width: 7, height: 7)
+                    // Nothing recognised while she speaks is shown: the echo
+                    // filter only rules on a finished utterance, so leaked
+                    // fragments of her own line surfaced here first and were
+                    // wiped a second later — it read as "my words got sent and
+                    // then vanished" (owner report 2026-07-27). The Call screen
+                    // already suppressed this; the Live composer did not.
+                    Text(speechRecognizer.isTTSPlaying || speechRecognizer.transcript.isEmpty
+                         ? "Listening..."
+                         : speechRecognizer.transcript)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    isTextInputMode = true
+                    speechRecognizer.pauseListening()
+                    inputFocused = true
+                }
+            }
+
+            if isTextInputMode {
+                Button(action: sendTyped) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(Color.white.opacity(0.10)) : AnyShapeStyle(VeloraPalette.primaryGradient), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Button(action: endAndBack) {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(VeloraPalette.destructive, in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 18)
+        .background(VeloraPalette.background.opacity(0.90))
+    }
+
+    private func sendGift(_ gift: LiveGift) {
+        Task {
+            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else { return }
+            withAnimation { sentGift = gift }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                sentGift = nil
+            }
+            // The paid moment: she must acknowledge the gift immediately, in
+            // character — cut off whatever she was saying and react.
+            turnTask?.cancel()
+            amplitudeTask?.cancel()
+            currentMouthOpen = 0
+            runtime.stopSpeaking()
+            speechRecognizer.stopBargeInMonitor()
+            speechRecognizer.isTTSPlaying = false
+            turnTask = Task { await speakGiftReaction(gift) }
+        }
+    }
+
+    @MainActor
+    private func speakGiftReaction(_ gift: LiveGift) async {
+        speechRecognizer.pauseListening()
+        let assistantId = FigmaChatMessage.nextId()
+        let priorMessages = messages
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+
+        var reply = ""
+        let ok = await runtime.streamGiftReaction(
+            companion: companion,
+            messages: priorMessages,
+            giftName: gift.name,
+            giftCost: gift.cost
+        ) { delta in
+            reply += delta
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+        }
+        guard !Task.isCancelled else { return }
+        if ok, !reply.isEmpty {
+            runtime.saveChatMessages(messages, for: companion)
+            await speakAloud(reply)
+        } else {
+            messages.removeAll { $0.id == assistantId }
+        }
+        if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
+    }
+
+    private func sendTyped() {
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        inputText = ""
+        isTextInputMode = false
+        turnTask = Task { await handleUtterance(text) }
+    }
+
+    private func beginCall() async {
+        let allowed = await speechRecognizer.requestPermissions()
+        guard allowed else { return }
+        // Stale global status (e.g. "Restore failed" from Settings) must
+        // not leak into the call UI (owner bug 2026-07-17).
+        runtime.statusMessage = nil
+        CallAudioSession.begin()
+        speechRecognizer.continuousMode = true
+        speechRecognizer.onUtteranceComplete = { text in
+            turnTask = Task { await handleUtterance(text) }
+        }
+        speechRecognizer.onBargeIn = { handleBargeIn() }
+        speechRecognizer.setListeningEnabled(true)
+        // Start the engine NOW so the one-time voice-processing volume dip
+        // happens at connect, not during her first line.
+        speechRecognizer.startListening()
+        callActive = true
+        turnTask = Task { await speakOpening() }
+    }
+
+    private func endCall() {
+        turnTask?.cancel()
+        amplitudeTask?.cancel()
+        runtime.stopSpeaking()
+        speechRecognizer.continuousMode = false
+        speechRecognizer.setListeningEnabled(false)
+        speechRecognizer.stopListening()
+        speechRecognizer.stopBargeInMonitor()
+        currentMouthOpen = 0
+        callActive = false
+        CallAudioSession.end()
+    }
+
+    private func endAndBack() {
+        endCall()
+        onBack()
+    }
+
+    private func handleBargeIn() {
+        turnTask?.cancel()
+        amplitudeTask?.cancel()
+        currentMouthOpen = 0
+        runtime.stopSpeaking()
+        speechRecognizer.stopBargeInMonitor()
+        speechRecognizer.isTTSPlaying = false
+        withAnimation(.easeInOut(duration: 0.2)) { currentExpression = "surprised" }
+        Task {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
+        }
+    }
+
+    @MainActor
+    private func speakOpening() async {
+        let assistantId = FigmaChatMessage.nextId()
+        let priorMessages = messages
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+
+        var reply = ""
+        let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
+            reply += delta
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+        }
+        guard !Task.isCancelled else { return }
+        if ok, !reply.isEmpty {
+            runtime.saveChatMessages(messages, for: companion)
+            await speakAloud(reply, userInitiated: false)
+        } else {
+            messages.removeAll { $0.id == assistantId }
+        }
+        if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
+    }
+
+    @MainActor
+    private func handleUtterance(_ text: String) async {
+        guard !runtime.isStreaming else { return }
+        // No pauseListening here — the mic stays open through the whole turn
+        // (thinking + speaking); AEC handles the echo.
+
+        let previousMessages = messages
+        let userId = FigmaChatMessage.nextId()
+        let assistantId = userId + 1
+        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: .text(text), time: FigmaChatMessage.currentTimeString()))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        runtime.saveChatMessages(messages, for: companion)
+
+        var reply = ""
+        _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
+            reply += delta
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+        }
+        guard !Task.isCancelled else { return }
+        if reply.isEmpty {
+            reply = runtime.statusMessage ?? "I couldn't reply just now."
+            updateAssistantMessage(id: assistantId, text: reply)
+        }
+        await speakAloud(reply)
+        if callActive, !isTextInputMode {
+            speechRecognizer.resumeListening()
+        }
+    }
+
+    /// Plays `rawReply` (still carrying emotion tags) aloud: switches the Live2D
+    /// expression, mouth-syncs to the live TTS amplitude, and keeps barge-in armed.
+    @MainActor
+    private func speakAloud(_ rawReply: String, userInitiated: Bool = true) async {
+        // Photo request in a call: generate in the background — it lands
+        // in the chat thread, and she can mention it naturally.
+        if let photoDescription = PhotoTag.extract(from: rawReply).description {
+            Task { await runtime.generateChatPhotoDetached(for: companion, description: photoDescription) }
+        }
+        let (spokenText, emotion) = EmotionTags.extractLast(from: rawReply)
+        withAnimation(.easeInOut(duration: 0.3)) {
+            currentExpression = emotion ?? "calm"
+        }
+
+        // Nothing left to say once tags are stripped (e.g. the reply was just a
+        // bare "[happy]") — skip TTS entirely rather than sending empty text.
+        guard !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        // Mic stays OPEN during playback (owner decision 2026-07-17): the
+        // voiceChat session's AEC subtracts her voice from the mic feed, and
+        // the recognizer's echo-text filter drops any leakage. No more
+        // pause → 700ms tail → engine restart, so the user can speak the
+        // moment she finishes (or interrupt mid-sentence).
+        speechRecognizer.currentSpokenText = spokenText
+        speechRecognizer.isTTSPlaying = true
+        amplitudeTask?.cancel()
+        amplitudeTask = Task { @MainActor in
+            var audioStarted = false
+            while !Task.isCancelled {
+                let amplitude = runtime.ttsAmplitude
+                // First non-zero sample = her voice is actually out of the
+                // speaker. Starts the barge-in protection window; isTTSPlaying
+                // is set before synthesis and would open the window seconds
+                // too early to protect anything.
+                if !audioStarted, amplitude > 0 {
+                    audioStarted = true
+                    speechRecognizer.noteTTSAudioStarted()
+                }
+                currentMouthOpen = amplitude
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        await runtime.speak(spokenText, companion: companion, userInitiated: userInitiated)
+        amplitudeTask?.cancel()
+        currentMouthOpen = 0
+        speechRecognizer.isTTSPlaying = false
+        // currentSpokenText is intentionally KEPT: echo often gets
+        // transcribed during playback but silence-fires seconds later —
+        // the recognizer clears it once real user speech is accepted.
+    }
+
+    private func updateAssistantMessage(id: Int, text: String) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
+        runtime.saveChatMessages(messages, for: companion)
+    }
+}
+
+/// "Call" — pure voice, no visual, no text input: opens already connected (no
+/// "Start" button), the companion speaks first, then the mic just stays open the
+/// whole time, only pausing itself while she's talking so it doesn't hear itself.
+/// Same live pipeline as `Live2DRoomScreen` below, minus the Live2D/text/gifts.
+private struct VoiceCallScreen: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+    /// Lets the out-of-Energy notice open the store without the router
+    /// yanking the user out of a live call on its own.
+    let onNavigate: (VeloraScreen) -> Void
+
+    @State private var showOutOfEnergy = false
+    @State private var speechRecognizer = SpeechRecognizer()
+    @State private var messages: [FigmaChatMessage] = []
+    @State private var callActive = false
+    @State private var turnTask: Task<Void, Never>?
+    @State private var isMuted = false
+    /// Launch config is `.defaultToSpeaker`, so calls start on speaker.
+    @State private var isSpeakerOn = true
+    @State private var callStart: Date?
+
+    // Minimal dark call screen (owner-approved 2026-07-16): name + timer up
+    // top, a rounded square portrait under them, waveform + one live caption
+    // line in the middle, and the standard mute / hang-up / speaker bar.
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Text(companion.callName)
+                        .font(.system(size: 28, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                    if let callStart, callActive {
+                        Text(callStart, style: .timer)
+                            .font(.system(size: 14, weight: .medium).monospacedDigit())
+                            .foregroundStyle(VeloraPalette.muted)
+                    } else {
+                        Text("Connecting...")
+                            .font(.system(size: 14))
+                            .foregroundStyle(VeloraPalette.muted)
+                    }
+                }
+                CompanionImage(companion: companion)
+                    .frame(width: 120, height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    )
+            }
+            .padding(.top, 12)
+            Spacer()
+            if showOutOfEnergy {
+                OutOfEnergyNotice { onNavigate(.creditsStore) }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+            }
+            CallWaveform(runtime: runtime)
+                .padding(.bottom, 22)
+            captionLine
+                .padding(.horizontal, 32)
+            if let error = speechRecognizer.errorMessage ?? runtime.statusMessage {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
+            }
+            Spacer()
+            controlBar
+        }
+        .frame(maxWidth: .infinity)
+        .background(VeloraPalette.background.ignoresSafeArea())
+        .task(id: companion.id) {
+            messages = runtime.loadChatMessages(for: companion).filter {
+                if case .generatingPhoto = $0.kind { return false }
+                return true
+            }
+            await beginCall()
+        }
+        .onChange(of: runtime.topUpPromptCount) { _, _ in
+            withAnimation(.easeOut(duration: 0.25)) { showOutOfEnergy = true }
+        }
+        .onDisappear {
+            endCall()
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button(action: endAndBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    /// Single live caption: the user's in-flight transcript while they speak,
+    /// otherwise the tail of the latest message (head-truncated, like the
+    /// reference design's "...so tell me about the dream." line).
+    private var captionLine: some View {
+        Group {
+            if !speechRecognizer.transcript.isEmpty, !speechRecognizer.isTTSPlaying {
+                Text(speechRecognizer.transcript)
+            } else if let last = messages.last {
+                Text("\u{201C}\(last.textContent)\u{201D}")
+            } else {
+                Text(" ")
+            }
+        }
+        .font(.system(size: 15, weight: .regular).italic())
+        .foregroundStyle(.white.opacity(0.70))
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+        .truncationMode(.head)
+        .frame(minHeight: 40, alignment: .top)
+        .animation(.easeInOut(duration: 0.2), value: speechRecognizer.transcript)
+    }
+
+    private var controlBar: some View {
+        HStack(spacing: 36) {
+            Button(action: toggleMute) {
+                Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isMuted ? Color.black : .white)
+                    .frame(width: 56, height: 56)
+                    .background(isMuted ? Color.white : Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            Button(action: endAndBack) {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 72, height: 72)
+                    .background(Color(red: 0.93, green: 0.29, blue: 0.32), in: Circle())
+            }
+            .buttonStyle(.plain)
+            Button(action: toggleSpeaker) {
+                Image(systemName: isSpeakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isSpeakerOn ? Color.black : .white)
+                    .frame(width: 56, height: 56)
+                    .background(isSpeakerOn ? Color.white : Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.bottom, 26)
+    }
+
+    private func toggleMute() {
+        isMuted.toggle()
+        if isMuted {
+            speechRecognizer.setListeningEnabled(false)
+            speechRecognizer.pauseListening()
+        } else {
+            speechRecognizer.setListeningEnabled(true)
+            if !speechRecognizer.isTTSPlaying { speechRecognizer.resumeListening() }
+        }
+    }
+
+    /// Speaker ⇄ earpiece. The launch category carries `.defaultToSpeaker`,
+    /// so routing to the earpiece requires re-setting the category without
+    /// that option — a plain port override alone would snap back to speaker.
+    private func toggleSpeaker() {
+        isSpeakerOn.toggle()
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(
+                .playAndRecord,
+                // Speaker on = speaker-forward videoChat for real loudness;
+                // held to the ear, voiceChat's quieter handset curve is right.
+                mode: isSpeakerOn ? .videoChat : .voiceChat,
+                options: isSpeakerOn ? [.defaultToSpeaker, .allowBluetoothHFP] : [.allowBluetoothHFP]
+            )
+            try session.overrideOutputAudioPort(isSpeakerOn ? .speaker : .none)
+        } catch {
+            print("[VoiceCall] Speaker toggle failed: \(error)")
+        }
+    }
+
+    private func beginCall() async {
+        let allowed = await speechRecognizer.requestPermissions()
+        guard allowed else { return }
+        runtime.statusMessage = nil
+        speechRecognizer.onUtteranceComplete = { text in
+            turnTask = Task { await handleUtterance(text) }
+        }
+        speechRecognizer.onBargeIn = { handleBargeIn() }
+        CallAudioSession.begin()
+        speechRecognizer.continuousMode = true
+        speechRecognizer.setListeningEnabled(true)
+        // Start the engine NOW so the one-time voice-processing volume dip
+        // happens at connect, not during her first line.
+        speechRecognizer.startListening()
+        callActive = true
+        callStart = Date()
+        turnTask = Task { await speakOpening() }
+    }
+
+    private func endCall() {
+        turnTask?.cancel()
+        runtime.stopSpeaking()
+        speechRecognizer.continuousMode = false
+        speechRecognizer.setListeningEnabled(false)
+        speechRecognizer.stopListening()
+        speechRecognizer.stopBargeInMonitor()
+        callActive = false
+        CallAudioSession.end()
+    }
+
+    private func endAndBack() {
+        endCall()
+        onBack()
+    }
+
+    private func handleBargeIn() {
+        turnTask?.cancel()
+        runtime.stopSpeaking()
+        speechRecognizer.stopBargeInMonitor()
+        speechRecognizer.isTTSPlaying = false
+        Task {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            if callActive { speechRecognizer.resumeListening() }
+        }
+    }
+
+    @MainActor
+    private func speakOpening() async {
+        let assistantId = FigmaChatMessage.nextId()
+        let priorMessages = messages
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+
+        var reply = ""
+        let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
+            reply += delta
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+        }
+        guard !Task.isCancelled else { return }
+        if ok, !reply.isEmpty {
+            runtime.saveChatMessages(messages, for: companion)
+            await speakAloud(reply, userInitiated: false)
+        } else {
+            messages.removeAll { $0.id == assistantId }
+            // Say something. This branch used to just drop the placeholder, so
+            // a failed greeting looked identical to a working call that had
+            // gone quiet — no audio, no caption, nothing to act on (owner
+            // report 2026-07-27). The Live screen already surfaced a reason.
+            if runtime.statusMessage == nil {
+                runtime.statusMessage = String(localized: "Couldn't connect just now — try leaving and re-entering.")
+            }
+        }
+        if callActive { speechRecognizer.resumeListening() }
+    }
+
+    @MainActor
+    private func handleUtterance(_ text: String) async {
+        guard callActive, !runtime.isStreaming else { return }
+        // No pauseListening — mic stays open through the whole turn.
+
+        let previousMessages = messages
+        let userId = FigmaChatMessage.nextId()
+        let assistantId = userId + 1
+        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: .text(text), time: FigmaChatMessage.currentTimeString()))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        runtime.saveChatMessages(messages, for: companion)
+
+        var reply = ""
+        _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
+            reply += delta
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+        }
+        guard !Task.isCancelled else { return }
+        if reply.isEmpty {
+            reply = runtime.statusMessage ?? "I couldn't reply just now."
+            updateAssistantMessage(id: assistantId, text: reply)
+        }
+        await speakAloud(reply)
+        if callActive {
+            speechRecognizer.resumeListening()
+        }
+    }
+
+    /// Plays `rawReply` (still carrying emotion tags) aloud, with the barge-in
+    /// monitor armed the whole time so the user can cut in mid-sentence.
+    @MainActor
+    private func speakAloud(_ rawReply: String, userInitiated: Bool = true) async {
+        if let photoDescription = PhotoTag.extract(from: rawReply).description {
+            Task { await runtime.generateChatPhotoDetached(for: companion, description: photoDescription) }
+        }
+        let spokenText = EmotionTags.strip(rawReply)
+        // Nothing left to say once tags are stripped (e.g. the reply was just a
+        // bare "[happy]") — skip TTS entirely rather than sending empty text.
+        guard !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        // Mic stays OPEN during playback (owner decision 2026-07-17): AEC
+        // subtracts her voice from the mic feed and the recognizer's
+        // echo-text filter drops any leakage — no pause/tail/restart gap.
+        speechRecognizer.currentSpokenText = spokenText
+        speechRecognizer.isTTSPlaying = true
+        // Watches for the first non-zero amplitude — the moment her voice
+        // actually leaves the speaker — and opens the barge-in protection
+        // window there. isTTSPlaying is set before synthesis, seconds too
+        // early to protect the opening of the line.
+        let audioStartWatcher = Task { @MainActor in
+            while !Task.isCancelled {
+                if runtime.ttsAmplitude > 0 {
+                    speechRecognizer.noteTTSAudioStarted()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        await runtime.speak(spokenText, companion: companion, userInitiated: userInitiated)
+        audioStartWatcher.cancel()
+        speechRecognizer.isTTSPlaying = false
+        // currentSpokenText intentionally kept — see Live2D speakAloud note.
+    }
+
+    private func updateAssistantMessage(id: Int, text: String) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
+        runtime.saveChatMessages(messages, for: companion)
+    }
+}
+
+/// Shown inside a live call when the monthly voice allowance is spent and the
+/// Energy wallet can't cover the overage. Without it the call simply went
+/// mute — the only clue was an English "Not enough Energy." status line, and
+/// on the Live screen not even that (owner report 2026-07-28).
+private struct OutOfEnergyNotice: View {
+    let onTopUp: () -> Void
+
+    var body: some View {
+        Button(action: onTopUp) {
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.slash.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Voice allowance used up")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Top up Energy to keep talking")
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(VeloraPalette.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(VeloraPalette.orange.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Scopes the quiet "call volume" audio session to actual calls. voiceChat
+/// mode buys system AEC (echo cancellation for barge-in), but iOS caps its
+/// loudness well below media playback — so it must never stay on app-wide.
+/// Recording session for chat dictation. Separate from `CallAudioSession`:
+/// dictation wants plain input plus normal media playback, not the
+/// speaker-forward echo-cancelled call route.
+enum DictationAudioSession {
+    static func begin() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try session.setActive(true)
+        } catch {
+            print("[DictationAudioSession] begin failed: \(error)")
+        }
+    }
+
+    /// Back to plain playback so chat TTS keeps its media-level volume.
+    static func end() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            print("[DictationAudioSession] end failed: \(error)")
+        }
+    }
+}
+
+enum CallAudioSession {
+    static func begin() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // videoChat, not voiceChat. Both give the system echo canceller,
+            // but voiceChat applies the handset call-volume curve — output was
+            // inaudible even at max device volume, which is why the TTS gain
+            // was pushed to +14. That louder source is exactly what floods the
+            // canceller and leaves echo the text filter can't catch. videoChat
+            // is the speaker-forward variant: same cancellation, media-level
+            // loudness, so the gain can come back down (owner report
+            // 2026-07-27).
+            try session.setCategory(
+                .playAndRecord,
+                mode: .videoChat,
+                options: [.defaultToSpeaker, .allowBluetoothHFP]
+            )
+            try session.overrideOutputAudioPort(.speaker)
+            try session.setActive(true)
+        } catch {
+            print("[CallAudioSession] begin failed: \(error)")
+        }
+    }
+
+    /// Back to plain media playback so chat-bubble TTS is loud again.
+    static func end() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            print("[CallAudioSession] end failed: \(error)")
+        }
+    }
+}
+
+/// Seven-bar voice waveform for the call screen: bars ride the live TTS
+/// amplitude while the companion speaks and settle into a gentle idle pulse
+/// the rest of the time.
+private struct CallWaveform: View {
+    let runtime: VeloraRuntimeState
+
+    private static let barScales: [CGFloat] = [0.55, 0.85, 1.0, 0.75, 0.95, 0.65, 0.8]
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let amplitude = CGFloat(min(max(runtime.ttsAmplitude, 0), 1))
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 5) {
+                ForEach(0..<Self.barScales.count, id: \.self) { index in
+                    let idle = 2.5 + 2.5 * CGFloat(sin(t * 2.2 + Double(index) * 0.9))
+                    let height = 6 + idle + 30 * amplitude * Self.barScales[index]
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(index % 2 == 1 ? VeloraPalette.primary : Color.white.opacity(0.9))
+                        .frame(width: 4, height: height)
+                }
+            }
+            .frame(height: 40)
+        }
+    }
+}
+
+private struct VideoStatusPanel: View {
+    @Query(sort: \VideoGenerationRecord.createdAt, order: .reverse)
+    private var records: [VideoGenerationRecord]
+
+    var body: some View {
+        let recent = Array(records.prefix(3))
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Video Status")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                ForEach(recent, id: \.id) { record in
+                    HStack(spacing: 10) {
+                        Image(systemName: icon(for: record.status))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(color(for: record.status))
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.prompt)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("\(record.status.capitalized) · \(record.progressPct)% · \(record.duration)s")
+                                .font(.system(size: 10))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.08)))
+                }
+            }
+        }
+    }
+
+    private func icon(for status: String) -> String {
+        switch status {
+        case "done": return "checkmark"
+        case "failed": return "exclamationmark.triangle"
+        case "processing": return "wand.and.stars"
+        default: return "clock"
+        }
+    }
+
+    private func color(for status: String) -> Color {
+        switch status {
+        case "done": return VeloraPalette.green
+        case "failed": return VeloraPalette.destructive
+        case "processing": return VeloraPalette.cyan
+        default: return VeloraPalette.orange
+        }
+    }
+}
+
+private struct PaywallScreen: View {
+    let runtime: VeloraRuntimeState
+    let onClose: () -> Void
+    let onTopUp: () -> Void
+    // Velora has one paid tier, Pro, billed monthly or yearly.
+    @State private var selected = 0
+
+    private var plans: [PaywallPlan] {
+        PaywallPlan.seed(
+            yearlyPrice: runtime.displayPrice(for: IAPProductCatalog.proYearly) ?? "—",
+            monthlyPrice: runtime.displayPrice(for: IAPProductCatalog.proMonthly) ?? "—"
+        )
+    }
+
+    private let proBenefits: [String] = [
+        "Unlimited messages",
+        "240 voice replies a month",
+        "60 images a month",
+        "600 Energy / month"
+    ]
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                header
+                benefitsView
+                plansView
+                cta
+            }
+        }
+        .background(VeloraPalette.background)
+    }
+
+    private var benefitsView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(proBenefits, id: \.self) { benefit in
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(VeloraPalette.primary)
+                    Text(LocalizedStringKey(benefit))
+                        .font(.system(size: 14))
+                        .foregroundStyle(VeloraPalette.foreground.opacity(0.85))
+                    Spacer()
+                }
+            }
+        }
+        .padding(16)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.09)))
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+    }
+
+    // No colored banner: the old purple gradient block clashed with the
+    // unified gray theme and, combined with ignoring the top safe area, put
+    // the crown behind the Dynamic Island. Content now respects the safe
+    // area on the plain gray background; the small gradient crown badge and
+    // the pink CTA are the only accents.
+    private var header: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 10) {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 56, height: 56)
+                    .background(VeloraPalette.premiumGradient, in: RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: VeloraPalette.primary.opacity(0.35), radius: 24)
+                Text("Unlock the Full Experience")
+                    .font(.system(size: 22, weight: .bold, design: .serif))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                Text("Deepen your connection — no limits")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.white.opacity(0.60))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 28)
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            .padding(.trailing, 16)
+        }
+    }
+
+    private var plansView: some View {
+        HStack(spacing: 12) {
+            ForEach(Array(plans.enumerated()), id: \.element.id) { index, plan in
+                Button {
+                    selected = index
+                } label: {
+                    VStack(spacing: 6) {
+                        if let badge = plan.badge {
+                            Text(LocalizedStringKey(badge))
+                                .font(.system(size: 9, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .frame(height: 18)
+                                .background(VeloraPalette.primary, in: Capsule())
+                        } else {
+                            Color.clear.frame(height: 18)
+                        }
+                        Text(LocalizedStringKey(plan.name))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text(plan.price)
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(selected == index ? VeloraPalette.primary : .white)
+                        Text(LocalizedStringKey(plan.sub))
+                            .font(.system(size: 11))
+                            .foregroundStyle(VeloraPalette.muted)
+                        Text(LocalizedStringKey(plan.billingNote))
+                            .font(.system(size: 10))
+                            .foregroundStyle(VeloraPalette.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(selected == index ? VeloraPalette.primary.opacity(0.12) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(selected == index ? VeloraPalette.primary : Color.white.opacity(0.10), lineWidth: selected == index ? 2 : 1.5))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 20)
+    }
+
+    /// Renewal terms + the two links Apple requires on any screen that sells
+    /// an auto-renewing subscription. StoreKit supplies the real trial length
+    /// from the product's introductory offer, so the copy stays correct even
+    /// if the offer is changed in App Store Connect later.
+    private var subscriptionTerms: some View {
+        VStack(spacing: 6) {
+            Text(renewalTermsText)
+                .font(.system(size: 10))
+                .foregroundStyle(VeloraPalette.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Link("Terms of Use", destination: URL(string: "https://www.velora.black/terms.html")!)
+                Link("Privacy Policy", destination: URL(string: "https://www.velora.black/privacy.html")!)
+                Button("Restore") { Task { await runtime.restorePurchases() } }
+                    .buttonStyle(.plain)
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(VeloraPalette.muted)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var renewalTermsText: String {
+        let plan = plans[selected]
+        guard runtime.isStoreProductAvailable(plan.productId) else {
+            return String(localized: "Loading current price and subscription terms from the App Store.")
+        }
+        // "year"/"month" are translated as standalone words; plan.price is a
+        // StoreKit-formatted currency string and is not itself translatable.
+        let period = plan.productId == IAPProductCatalog.proYearly
+            ? String(localized: "year")
+            : String(localized: "month")
+        let trial = runtime.introductoryTrialDescription(for: plan.productId)
+        let baseTemplate = String(localized: "Payment is charged to your Apple Account at confirmation of purchase. The subscription renews automatically for %@ per %@ unless cancelled at least 24 hours before the end of the current period. Manage or cancel in your Apple Account settings.")
+        let base = String(format: baseTemplate, plan.price, period)
+        return trial.isEmpty ? base : "\(trial) \(base)"
+    }
+
+    private var cta: some View {
+        VStack(spacing: 12) {
+            PrimaryButton(action: {
+                Task {
+                    if await runtime.purchase(productId: plans[selected].productId) {
+                        onClose()
+                    }
+                }
+            }) {
+                Label(runtime.isPurchasing ? "Processing..." : "Start Pro", systemImage: "crown.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(height: 56)
+            }
+            .disabled(runtime.isPurchasing || !runtime.isStoreProductAvailable(plans[selected].productId))
+            .shadow(color: VeloraPalette.primary.opacity(0.35), radius: 32)
+            // App Store Review Guideline 3.1.2 requires the purchase screen
+            // itself to state the renewal terms and link the EULA and privacy
+            // policy. The old line ("Cancel anytime · No commitment") named
+            // none of it and reads as if the plan does not auto-renew, which
+            // is a standard first-submission rejection.
+            subscriptionTerms
+            Button(action: onClose) {
+                Text("Continue with the free plan")
+                    .font(.system(size: 13))
+                    .foregroundStyle(VeloraPalette.muted)
+                    .underline()
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+            GlassPanel {
+                HStack(spacing: 12) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(VeloraPalette.cyan)
+                        .frame(width: 40, height: 40)
+                        .background(VeloraPalette.cyan.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(VeloraPalette.cyan.opacity(0.30)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Top up Energy")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        if let price = runtime.displayPrice(for: IAPProductCatalog.coinPackTiny) {
+                            Text("100 Energy for \(price) — unlock photos & gifts")
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        } else {
+                            Text("Loading current Energy price from the App Store…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                    }
+                    Spacer()
+                    // Opens the Energy store rather than silently charging for
+                    // the smallest pack (the old behavior bought coinPackTiny
+                    // directly with no product choice shown).
+                    Button(action: onTopUp) {
+                        Text("Top up")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(VeloraPalette.background)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(VeloraPalette.cyanGradient, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(16)
+            }
+            if let status = runtime.statusMessage {
+                Text(status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 32)
+    }
+}
+
+private struct PaywallPlan: Identifiable {
+    let id: Int
+    let name: String
+    let price: String
+    let sub: String
+    let badge: String?
+    let productId: String
+    let billingNote: String
+
+    // Yearly first — it's the promoted default.
+    static func seed(
+        yearlyPrice: String,
+        monthlyPrice: String
+    ) -> [PaywallPlan] {
+        [
+        PaywallPlan(
+            id: 0,
+            name: "Yearly",
+            price: yearlyPrice,
+            sub: "/ year",
+            badge: "BEST VALUE",
+            productId: IAPProductCatalog.proYearly,
+            billingNote: "Billed annually"
+        ),
+        PaywallPlan(
+            id: 1,
+            name: "Monthly",
+            price: monthlyPrice,
+            sub: "/ month",
+            badge: nil,
+            productId: IAPProductCatalog.proMonthly,
+            billingNote: "Cancel anytime"
+        )
+        ]
+    }
+}
+
+private struct CreditsStoreScreen: View {
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+
+    private let packs = IAPLocalizedCatalog.packs
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                FigmaBackHeader(
+                    title: "Energy",
+                    subtitle: "\(runtime.coinBalance) available",
+                    systemImage: "bolt.fill",
+                    onBack: onBack
+                )
+
+                GlassPanel {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Use Energy for images, gifts, outfits, story chapters, and extra voice time.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.white.opacity(0.62))
+                            .lineSpacing(3)
+                        HStack(spacing: 8) {
+                            CreditRulePill("Play voice", "\(IAPProductCatalog.extraTTSMessageCost)")
+                            CreditRulePill("HD image", "\(IAPProductCatalog.premiumImageCost)")
+                        }
+                    }
+                    .padding(16)
+                }
+                .padding(.horizontal, 16)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    ForEach(packs, id: \.id) { pack in
+                        let isProductAvailable = runtime.isStoreProductAvailable(pack.id)
+                        Button {
+                            Task { _ = await runtime.purchase(productId: pack.id) }
+                        } label: {
+                            CreditPackCard(
+                                pack: pack,
+                                displayPrice: runtime.displayPrice(for: pack.id) ?? "—",
+                                isPurchasing: runtime.isPurchasing,
+                                isProductAvailable: isProductAvailable
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(runtime.isPurchasing || !isProductAvailable)
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+    }
+}
+
+private struct SavedCompanionsScreen: View {
+    let companions: [CompanionProfile]
+    let onBack: () -> Void
+    let onSelect: (CompanionProfile) -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                FigmaBackHeader(
+                    title: "Saved Companions",
+                    subtitle: "\(companions.count) saved",
+                    systemImage: "heart.fill",
+                    onBack: onBack
+                )
+
+                if companions.isEmpty {
+                    GlassPanel {
+                        VStack(spacing: 10) {
+                            Image(systemName: "heart")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(VeloraPalette.primary)
+                            Text("No saved companions yet")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("Tap the heart on a companion profile to keep them here.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(VeloraPalette.muted)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(24)
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(companions) { companion in
+                            Button {
+                                onSelect(companion)
+                            } label: {
+                                CompanionGridCard(companion: companion)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+    }
+}
+
+/// Dedicated creations page (owner decision 2026-07-17): the Me-page grid
+/// duplicated the "Created" stat tile, so the tile is now the sole entry.
+private struct MyCreationsScreen: View {
+    let companions: [CompanionProfile]
+    let onBack: () -> Void
+    let onSelect: (CompanionProfile) -> Void
+    let onCreate: () -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                FigmaBackHeader(
+                    title: "My Creations",
+                    subtitle: "\(companions.count) created",
+                    systemImage: "sparkles",
+                    onBack: onBack
+                )
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(companions) { companion in
+                        Button {
+                            onSelect(companion)
+                        } label: {
+                            CreationCard(companion: companion)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button(action: onCreate) {
+                        AddCreationCard()
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+    }
+}
+
+private struct OutfitsScreen: View {
+    let runtime: VeloraRuntimeState
+    let companion: CompanionProfile
+    let onBack: () -> Void
+
+    private var outfits: [OutfitCard] {
+        [OutfitCard(product: nil, subtitle: "Default look", owned: true)]
+            + IAPLocalizedCatalog.permanentUnlocks.map {
+                OutfitCard(product: $0, subtitle: $0.id.contains("story") ? "Story content pack" : "Premium role skin", owned: false)
+            }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                FigmaBackHeader(
+                    title: "Purchased Outfits",
+                    subtitle: "\(companion.callName)'s looks",
+                    systemImage: "shippingbox.fill",
+                    onBack: onBack
+                )
+
+                ForEach(outfits) { outfit in
+                    GlassPanel {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(VeloraPalette.premiumGradient)
+                                Image(systemName: outfit.locked ? "lock.fill" : "checkmark")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 54, height: 54)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(outfit.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Text(outfit.subtitle)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(VeloraPalette.muted)
+                            }
+                            Spacer()
+                            if outfit.owned {
+                                Text("Owned")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(VeloraPalette.green)
+                            } else if let product = outfit.product {
+                                Button {
+                                    Task { _ = await runtime.purchase(productId: product.id) }
+                                } label: {
+                                    Text(product.displayPrice)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(VeloraPalette.background)
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 30)
+                                        .background(VeloraPalette.cyanGradient, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+    }
+}
+
+private struct OutfitCard: Identifiable {
+    let product: IAPProductCatalog.DisplayInfo?
+    let subtitle: String
+    let owned: Bool
+
+    var id: String { product?.id ?? "default-midnight-satin" }
+    var title: String { product?.title ?? "Midnight Satin" }
+    var locked: Bool { !owned }
+}
+
+private struct CreditRulePill: View {
+    let title: String
+    let value: String
+
+    init(_ title: String, _ value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(VeloraPalette.cyan)
+            // `title` is a String, not a string literal — Text(String) always
+            // renders verbatim with no localization lookup, regardless of what
+            // exists in the String Catalog. Wrapping it forces the lookup,
+            // same pattern already used elsewhere in this file (e.g. proBenefits).
+            Text(LocalizedStringKey(title))
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(VeloraPalette.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
+    }
+}
+
+private struct CreditPackCard: View {
+    let pack: IAPProductCatalog.DisplayInfo
+    let displayPrice: String
+    let isPurchasing: Bool
+    let isProductAvailable: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(VeloraPalette.background)
+                    .frame(width: 30, height: 30)
+                    .background(VeloraPalette.cyanGradient, in: Circle())
+                Spacer()
+                if let badge = pack.badge {
+                    Text(badge)
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(VeloraPalette.primary, in: Capsule())
+                }
+            }
+            Text(LocalizedStringKey(pack.title))
+                .font(.system(size: 14, weight: .bold, design: .serif))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.78)
+            Text(displayPrice)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(VeloraPalette.cyan)
+            Text(isPurchasing ? "Processing..." : (isProductAvailable ? "Buy" : "Loading App Store…"))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(VeloraPalette.background)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(VeloraPalette.cyanGradient, in: Capsule())
+        }
+        .padding(14)
+        .frame(minHeight: 158, alignment: .top)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10)))
+    }
+}
+
+private struct EditCompanionSheet: View {
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let onSave: (CompanionProfile) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dependencyContainer) private var dependencies
+    @State private var editName: String = ""
+    @State private var editVoiceId: String = ""
+    @State private var editBackstory: String = ""
+    @State private var editAvatar: CompanionAvatarSource = .bundledAsset(name: "avatar_placeholder")
+    // Same three generation rules as the create flow (owner 2026-07-18):
+    // no upload → free, generated image → free, uploaded photo → face-locked.
+    // X peels: generated result → uploaded photo → original avatar.
+    @State private var editPhotoItem: PhotosPickerItem?
+    @State private var editUploadedImage: UIImage?
+    @State private var editUploadedSource: CompanionAvatarSource?
+    @State private var editGeneratedSource: CompanionAvatarSource?
+    @State private var isRegeneratingAvatar = false
+    @State private var isSaving = false
+    @State private var saveError: String?
+
+    /// Renaming is free while nobody else can see the character; once
+    /// published the name is locked (owner decision 2026-07-16) — fans use
+    /// nicknames instead. The owner/admin can always rename.
+    private var canEditName: Bool {
+        AdminAccess.isAdmin || (companion.isUserCreated && !companion.isPubliclyVisible)
+    }
+
+    /// Voice and avatar edits are paid features — free tier has no access.
+    private var canEditPaidFeatures: Bool {
+        runtime.tier != .free
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    avatarSection
+                    nameSection
+                    voiceSection
+                    backstorySection
+                    if let saveError {
+                        Text(saveError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: 0xff6b6b))
+                    }
+                }
+                .padding(20)
+            }
+            .background(VeloraPalette.background)
+            .navigationTitle("Edit \(companion.displayName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(VeloraPalette.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Saving…" : "Save") {
+                        Task { await save() }
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(VeloraPalette.primary)
+                    .disabled(isSaving)
+                }
+            }
+        }
+        .onAppear {
+            editName = companion.displayName
+            editVoiceId = companion.voiceId
+            editAvatar = companion.avatarSource
+            let prompt = companion.systemPromptProfile
+            if let range = prompt.range(of: "Backstory: ") {
+                editBackstory = String(prompt[range.upperBound...])
+                    .components(separatedBy: " Opening greeting:").first ?? ""
+            } else if companion.isOfficial && !companion.isUserCreated {
+                // Officials carry a hand-written prompt with no Backstory
+                // marker — the admin edits the whole prompt as one text.
+                editBackstory = prompt
+            }
+        }
+        .onChange(of: editPhotoItem) { _, item in
+            Task { await loadEditPhoto(from: item) }
+        }
+        .onDisappear {
+            dependencies.ttsService.stop()
+        }
+    }
+
+    /// Companion copy with the in-progress avatar, for live preview.
+    private var previewCompanion: CompanionProfile {
+        CompanionProfile(
+            id: companion.id,
+            displayName: companion.displayName,
+            age: companion.age,
+            subtitle: companion.subtitle,
+            relationshipStyle: companion.relationshipStyle,
+            personalityTags: companion.personalityTags,
+            hobbies: companion.hobbies,
+            systemPromptProfile: companion.systemPromptProfile,
+            imageName: companion.imageName,
+            avatarSource: editAvatar,
+            roomScene: companion.roomScene,
+            voiceId: companion.voiceId,
+            isOfficial: companion.isOfficial,
+            isUserCreated: companion.isUserCreated,
+            isPremium: companion.isPremium,
+            publishState: companion.publishState
+        )
+    }
+
+    private var avatarSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Avatar")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+            HStack(spacing: 16) {
+                CompanionImage(companion: previewCompanion)
+                    .frame(width: 96, height: 128)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.12)))
+                    .overlay(alignment: .topTrailing) {
+                        if canEditPaidFeatures, !isRegeneratingAvatar, hasPeelableAvatarLayer {
+                            Button(action: peelEditAvatarLayer) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.black.opacity(0.55), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(5)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    if canEditPaidFeatures {
+                        Button {
+                            Task { await regenerateAvatar() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isRegeneratingAvatar {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 13, weight: .semibold))
+                                }
+                                Text(isRegeneratingAvatar ? "Generating…" : "Regenerate")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 38)
+                            .background(VeloraPalette.primary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isRegeneratingAvatar)
+                        PhotosPicker(selection: $editPhotoItem, matching: .images) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("Upload Photo")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 38)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        if editUploadedImage != nil {
+                            Text("Regenerate keeps this face.")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(VeloraPalette.cyan)
+                        }
+                        HStack(spacing: 4) {
+                            Text("Uses your monthly image allowance, then")
+                            Image(systemName: "bolt.fill")
+                                .foregroundStyle(VeloraPalette.cyan)
+                            Text("\(IAPProductCatalog.standardImageCost)")
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                    } else {
+                        proLockedBadge(text: "Avatar changes require Pro")
+                    }
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var hasPeelableAvatarLayer: Bool {
+        editGeneratedSource != nil || editUploadedSource != nil
+    }
+
+    /// X on the preview peels one layer: the generated result first (back to
+    /// the uploaded photo if one is set, else the original avatar), then the
+    /// uploaded photo (back to the original avatar).
+    private func peelEditAvatarLayer() {
+        if editGeneratedSource != nil {
+            editGeneratedSource = nil
+            editAvatar = editUploadedSource ?? companion.avatarSource
+        } else if let editUploadedSource {
+            CompanionAvatarStore().deleteAvatar(editUploadedSource)
+            self.editUploadedSource = nil
+            editUploadedImage = nil
+            editPhotoItem = nil
+            editAvatar = companion.avatarSource
+        }
+    }
+
+    @MainActor
+    private func loadEditPhoto(from item: PhotosPickerItem?) async {
+        guard let item else { return }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data) else {
+                saveError = "Could not read this image."
+                return
+            }
+            let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
+            let source = try CompanionAvatarStore().saveAvatarData(jpegData, id: UUID().uuidString)
+            // Picking a second photo without saving in between orphaned the
+            // first one — every save writes a fresh UUID file, so the previous
+            // pick is unreachable the moment this one lands.
+            if let previous = editUploadedSource {
+                CompanionAvatarStore().deleteAvatar(previous)
+            }
+            editUploadedImage = image
+            editUploadedSource = source
+            editGeneratedSource = nil
+            editAvatar = source
+            saveError = nil
+        } catch {
+            saveError = "Photo import failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Locked-state row for free users; tapping routes to the paywall.
+    private func proLockedBadge(text: String) -> some View {
+        Button {
+            runtime.upgradePromptCount += 1
+            dismiss()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(text)
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(VeloraPalette.orange)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(VeloraPalette.orange.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(VeloraPalette.orange.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var nameSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Name")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+            if canEditName {
+                TextField("Character name", text: $editName)
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white)
+                    .padding(14)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
+            } else {
+                HStack(spacing: 8) {
+                    Text(companion.displayName)
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                    Spacer()
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                .padding(14)
+                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
+                Text("Names are locked after publishing — people who follow this character keep the name they know. Use a nickname from the character menu instead.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+        }
+    }
+
+    private var voiceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Voice")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+            if canEditPaidFeatures {
+                let females = VeloraTTSService.presetsForGender(.female)
+                let males = VeloraTTSService.presetsForGender(.male)
+                voiceRow(title: "Female", presets: females)
+                voiceRow(title: "Male", presets: males)
+                if editVoiceId != companion.voiceId {
+                    Text("Switching voices is free — pick the one that feels right.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+            } else {
+                proLockedBadge(text: "Voice changes require Pro")
+            }
+        }
+    }
+
+    private func voiceRow(title: LocalizedStringKey, presets: [VeloraTTSService.VoicePreset]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.50))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(presets) { preset in
+                        Button {
+                            editVoiceId = preset.voiceType
+                            // Bundled sample preview; playSample stops any
+                            // sample already playing, so taps never stack.
+                            dependencies.ttsService.playSample(preset.sampleFile)
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(preset.emoji)
+                                    .font(.system(size: 20))
+                                Text(preset.name)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(editVoiceId == preset.voiceType ? .white : VeloraPalette.muted)
+                            }
+                            .frame(width: 68, height: 62)
+                            .background(
+                                editVoiceId == preset.voiceType
+                                    ? VeloraPalette.primary.opacity(0.25)
+                                    : Color.white.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 12)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12).stroke(
+                                    editVoiceId == preset.voiceType
+                                        ? VeloraPalette.primary
+                                        : Color.white.opacity(0.10)
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var backstorySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Backstory")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+            TextEditor(text: $editBackstory)
+                .font(.system(size: 14))
+                .foregroundStyle(.white)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 100)
+                .padding(12)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
+        }
+    }
+
+    @MainActor
+    private func regenerateAvatar() async {
+        isRegeneratingAvatar = true
+        defer { isRegeneratingAvatar = false }
+        // Uploaded photo present → face-locked to it; otherwise fall back to the
+        // companion's CURRENT avatar so Regenerate keeps the same person.
+        // Without this fallback the reference was nil for every companion whose
+        // avatar the admin hadn't just re-picked (all 29 officials, whose avatars
+        // are bundled assets), so regeneration had nothing identifying to work
+        // from and fell through to a hardcoded prompt — regenerating Ren (male,
+        // anime) returned a photorealistic woman (owner report 2026-08-07).
+        // avatarReferenceB64 resolves bundled/local/remote avatars alike.
+        var reference = editUploadedImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
+        if reference == nil {
+            reference = await runtime.avatarReferenceB64(for: previewCompanion)
+        }
+        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference) {
+            editGeneratedSource = newAvatar
+            editAvatar = newAvatar
+            saveError = nil
+        } else {
+            saveError = runtime.statusMessage ?? "Avatar generation failed. Try again."
+        }
+    }
+
+    @MainActor
+    private func save() async {
+        let trimmedName = editName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = (canEditName && !trimmedName.isEmpty) ? trimmedName : companion.displayName
+
+        // Owner pricing rule 2026-07-16: a voice switch is only committed
+        // once the voice allowance (or Energy) actually covers it.
+        if editVoiceId != companion.voiceId {
+            isSaving = true
+            let paid = await runtime.chargeVoiceSwitch()
+            isSaving = false
+            guard paid else {
+                saveError = runtime.statusMessage ?? "Couldn't charge the voice change."
+                return
+            }
+        }
+
+        let updated = CompanionProfile(
+            id: companion.id,
+            displayName: finalName,
+            age: companion.age,
+            subtitle: companion.subtitle,
+            relationshipStyle: companion.relationshipStyle,
+            personalityTags: companion.personalityTags,
+            hobbies: companion.hobbies,
+            systemPromptProfile: updatedPrompt(name: finalName),
+            imageName: companion.imageName,
+            avatarSource: editAvatar,
+            roomScene: companion.roomScene,
+            voiceId: editVoiceId,
+            isOfficial: companion.isOfficial,
+            isUserCreated: companion.isUserCreated,
+            isPremium: companion.isPremium,
+            publishState: companion.publishState
+        )
+        // Owner rule 2026-08-03: replacing a local avatar shouldn't leave the
+        // old file behind on disk. editGeneratedSource/editUploadedSource are
+        // cleaned up as they're peeled (see peelEditAvatarLayer); this covers
+        // the case where the companion's *original* avatar is what's being
+        // replaced by whatever ended up in editAvatar.
+        // Delete AFTER the save lands: doing it first meant a failed/rejected
+        // save left the profile pointing at a file that was already gone.
+        let replaced = companion.avatarSource
+        onSave(updated)
+        if replaced != editAvatar {
+            CompanionAvatarStore().deleteAvatar(replaced)
+        }
+        dismiss()
+    }
+
+    private func updatedPrompt(name: String) -> String {
+        let backstory = editBackstory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if companion.isOfficial && !companion.isUserCreated {
+            // Admin edits an official's hand-written prompt as one text —
+            // never overwrite it with the user-created template.
+            return backstory.isEmpty ? companion.systemPromptProfile : backstory
+        }
+        var prompt = "\(name) is a private user-created romantic companion. Relationship style: \(companion.relationshipStyle). Personality: \(companion.personalityTags.joined(separator: ", "))."
+        if !backstory.isEmpty {
+            prompt += " Backstory: \(backstory)"
+        }
+        return prompt
+    }
+}
+
+/// Velora-styled memory center (redesigned 2026-07-17 — the old screen
+/// embedded the light-themed ChatX MemoryListView, which clashed with the
+/// gray theme).
+private struct MemoryCenterScreen: View {
+    let companion: CompanionProfile
+    let onBack: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            FigmaBackHeader(
+                title: "Memories",
+                subtitle: "What \(companion.callName) remembers about you",
+                systemImage: "book.fill",
+                onBack: onBack
+            )
+            VeloraMemoryList(companionId: companion.id, namespace: companion.memoryNamespace)
+        }
+        .background(VeloraPalette.background)
+    }
+}
+
+private struct VeloraMemoryList: View {
+    private let companionId: String
+    private let namespace: String
+
+    @Query private var stored: [StoredMemoryItem]
+    @Environment(\.modelContext) private var context
+    @State private var editingItem: StoredMemoryItem?
+    @State private var draftText = ""
+    @State private var showAddAlert = false
+    @State private var showEditAlert = false
+    @State private var showDeleteAllAlert = false
+
+    init(companionId: String, namespace: String) {
+        self.companionId = companionId
+        self.namespace = namespace
+        _stored = Query(
+            filter: #Predicate<StoredMemoryItem> { $0.namespace == namespace },
+            sort: \.updatedAt,
+            order: .reverse
+        )
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 10) {
+                if stored.isEmpty {
+                    emptyState
+                } else {
+                    countHeader
+                    ForEach(stored, id: \.id) { item in
+                        memoryCard(item)
+                    }
+                }
+                addButton
+                Spacer(minLength: 40)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+        }
+        .alert("Add Memory", isPresented: $showAddAlert) {
+            TextField("Something they should remember", text: $draftText)
+            Button("Add") { addMemory() }
+            Button("Cancel", role: .cancel) { draftText = "" }
+        } message: {
+            Text("Written memories are treated as facts about you.")
+        }
+        .alert("Edit Memory", isPresented: $showEditAlert) {
+            TextField("Memory", text: $draftText)
+            Button("Save") { saveEdit() }
+            Button("Cancel", role: .cancel) { editingItem = nil; draftText = "" }
+        }
+    }
+
+    private var countHeader: some View {
+        HStack {
+            Text("\(stored.count) \(stored.count == 1 ? "MEMORY" : "MEMORIES")")
+                .font(.system(size: 10.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(VeloraPalette.muted)
+            Spacer()
+            Button {
+                showDeleteAllAlert = true
+            } label: {
+                Text("Delete All")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.destructive)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 2)
+        .alert("Delete all memories?", isPresented: $showDeleteAllAlert) {
+            Button("Delete All", role: .destructive) { deleteAll() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Everything this companion remembers about you will be erased. This cannot be undone.")
+        }
+    }
+
+    private func deleteAll() {
+        for item in stored {
+            delete(item)
+        }
+    }
+
+    private func memoryCard(_ item: StoredMemoryItem) -> some View {
+        Button {
+            editingItem = item
+            draftText = item.text
+            showEditAlert = true
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(item.text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Text(item.source == "auto" ? "Auto-remembered" : "Added by you")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(item.source == "auto" ? VeloraPalette.cyan : VeloraPalette.green)
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background(
+                            (item.source == "auto" ? VeloraPalette.cyan : VeloraPalette.green).opacity(0.12),
+                            in: Capsule()
+                        )
+                    Text(relativeTime(item.updatedAt))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(VeloraPalette.muted)
+                    Spacer()
+                    Button {
+                        delete(item)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 13))
+                            .foregroundStyle(VeloraPalette.destructive.opacity(0.85))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.05), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var addButton: some View {
+        Button {
+            draftText = ""
+            showAddAlert = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("Add a memory")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(VeloraPalette.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(VeloraPalette.primary.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5]))
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(VeloraPalette.primary)
+                .frame(width: 64, height: 64)
+                .background(VeloraPalette.primary.opacity(0.12), in: Circle())
+            Text("No memories yet")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("Keep chatting — important things about you are remembered automatically. You can also add one yourself.")
+                .font(.system(size: 12))
+                .foregroundStyle(VeloraPalette.muted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 30)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.07)))
+    }
+
+    // MARK: Persistence + server sync (same behavior as the old screen)
+
+    private func addMemory() {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftText = ""
+        guard !trimmed.isEmpty else { return }
+        let item = StoredMemoryItem(text: trimmed, namespace: namespace, source: "user")
+        context.insert(item)
+        try? context.save()
+        sync(item)
+    }
+
+    private func saveEdit() {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftText = ""
+        guard let item = editingItem, !trimmed.isEmpty else { editingItem = nil; return }
+        item.text = trimmed
+        item.updatedAt = .now
+        item.source = "user"
+        try? context.save()
+        sync(item)
+        editingItem = nil
+    }
+
+    private func delete(_ item: StoredMemoryItem) {
+        let memoryId = item.id.uuidString
+        context.delete(item)
+        try? context.save()
+        let cid = companionId
+        Task {
+            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId)
+        }
+    }
+
+    private func sync(_ item: StoredMemoryItem) {
+        let payload: [[String: String]] = [[
+            "id": item.id.uuidString,
+            "text": item.text,
+            "source": item.source,
+            "created_at": ISO8601DateFormatter().string(from: item.createdAt),
+            "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
+        ]]
+        let cid = companionId
+        Task {
+            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload)
+        }
+    }
+
+    private func relativeTime(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: .now)
+    }
+}
+
+private struct AccountSettingsScreen: View {
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+
+    @State private var auth = AppleAuthManager.shared
+    /// nil while the permission status is still loading.
+    @State private var notificationsEnabled: Bool?
+    @State private var notifDenied = false
+    @State private var pushMasterOn: Bool = PushMasterSwitch.isOn
+
+    private var currentLanguageName: String {
+        let code = Locale.preferredLanguages.first ?? "en"
+        return Locale.current.localizedString(forIdentifier: code) ?? code
+    }
+
+    /// Native toggle (owner request 2026-07-17): ON asks permission /
+    /// re-registers; OFF genuinely stops pushes by unregistering the
+    /// device. Only the "user previously denied in iOS" case must still
+    /// route through system settings — Apple offers no API for that.
+    private var notificationToggleRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bell.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(VeloraPalette.orange, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text("Notifications")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+            Toggle("", isOn: notificationsToggleBinding)
+                .labelsHidden()
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private var notificationsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { (notificationsEnabled ?? false) && pushMasterOn },
+            set: { handleNotificationsToggle($0) }
+        )
+    }
+
+    private func handleNotificationsToggle(_ on: Bool) {
+        pushMasterOn = on
+        PushMasterSwitch.isOn = on
+        // Server-side too: muted users are skipped by the proactive
+        // scheduler, so pushes stop at the source, not just at delivery.
+        PushNotificationManager.shared.setPushMuted(!on)
+        if on {
+            Task {
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                switch settings.authorizationStatus {
+                case .notDetermined:
+                    _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+                    await refreshNotificationStatus()
+                    if notificationsEnabled == true {
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
+                default:
+                    UIApplication.shared.registerForRemoteNotifications()
+                    await refreshNotificationStatus()
+                }
+            }
+        } else {
+            UIApplication.shared.unregisterForRemoteNotifications()
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationsEnabled = settings.authorizationStatus == .authorized
+            || settings.authorizationStatus == .provisional
+        notifDenied = settings.authorizationStatus == .denied
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                FigmaBackHeader(
+                    title: "Account Settings",
+                    subtitle: "Manage your Velora account and app preferences.",
+                    systemImage: "gearshape",
+                    onBack: onBack
+                )
+                // Notifications: asks for permission in-app when it was
+                // never requested; once decided, iOS only allows changing it
+                // in system settings, so the row jumps there.
+                // Language: kept per owner (localization is planned) — the
+                // per-app language page appears once localizations ship.
+                // Safety/data rows folded in from the dissolved Privacy page.
+                // Identity/sign-out/delete-account live on the Profile page.
+                accountRow(icon: "globe", tile: VeloraPalette.green, title: "Language",
+                           value: currentLanguageName, action: openSystemSettings)
+                if notifDenied {
+                    // OS permission was denied once — Apple allows no in-app
+                    // re-enable (the prompt fires exactly once per install),
+                    // so this jumps straight to system settings. Same
+                    // behavior as Grok/X once denied.
+                    accountRow(icon: "bell.fill", tile: VeloraPalette.orange, title: "Notifications",
+                               value: String(localized: "Off"), action: openSystemSettings)
+                } else {
+                    notificationToggleRow
+                }
+                accountRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald, title: "Content Safety Filters",
+                           value: "Active", action: nil)
+
+                Button {
+                    Task { await runtime.restorePurchases() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(VeloraPalette.cyan, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(runtime.isPurchasing ? "Restoring..." : "Restore Purchases")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("Sync App Store subscriptions and purchases")
+                                .font(.system(size: 11))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .disabled(runtime.isPurchasing)
+
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+        .task { await refreshNotificationStatus() }
+    }
+
+    private func accountRow(icon: String, tile: Color, title: LocalizedStringKey, value: String, action: (() -> Void)?) -> some View {
+        Button {
+            action?()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(value)
+                    .font(.system(size: 12))
+                    .foregroundStyle(VeloraPalette.muted)
+                if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+    }
+}
+
+/// Dedicated account identity page (owner request 2026-07-17): the Settings
+/// identity card lands here — name, ID, sign-out, and account deletion.
+private struct ProfileScreen: View {
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+
+    @State private var auth = AppleAuthManager.shared
+    @State private var showDeleteAccountAlert = false
+    @State private var isDeletingAccount = false
+    @State private var showNameAlert = false
+    @State private var nameDraft = ""
+    @Environment(\.modelContext) private var modelContext
+
+    private var shortUserId: String {
+        "ID " + String(PushNotificationManager.userId.filter { $0 != "-" }.uppercased().prefix(8))
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                FigmaBackHeader(
+                    title: "Profile",
+                    subtitle: "Your Velora account",
+                    systemImage: "person.fill",
+                    onBack: onBack
+                )
+
+                VStack(spacing: 10) {
+                    ZStack {
+                        Circle().fill(VeloraPalette.premiumGradient)
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 34, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 84, height: 84)
+                    Button {
+                        nameDraft = auth.displayName ?? ""
+                        showNameAlert = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(auth.displayLabel.isEmpty ? shortUserId : auth.displayLabel)
+                                .font(.system(size: 21, weight: .bold, design: .serif))
+                                .foregroundStyle(.white)
+                            Image(systemName: "pencil")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .alert("Your Name", isPresented: $showNameAlert) {
+                        TextField("Display name", text: $nameDraft)
+                        Button("Save") { auth.updateDisplayName(nameDraft) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Shown on your profile and to companions.")
+                    }
+                    if let memberSince = auth.memberSince {
+                        Text("Member since \(memberSince.formatted(.dateTime.month(.wide).year()))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(VeloraPalette.muted)
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
+                infoRow(icon: "number", tile: Color(hex: 0x4a8df8), title: "User ID", value: shortUserId)
+                if let email = auth.email, !email.isEmpty {
+                    infoRow(icon: "envelope.fill", tile: VeloraPalette.green, title: "Email", value: email)
+                }
+                infoRow(icon: "applelogo", tile: Color(hex: 0x8a8a9a), title: "Sign-in Method", value: "Apple")
+
+                actionRow(icon: "rectangle.portrait.and.arrow.right", tile: Color(hex: 0x8a8a9a), title: "Sign Out") {
+                    auth.signOut()
+                    runtime.statusMessage = String(localized: "Signed out.")
+                    onBack()
+                }
+                // App Store Guideline 5.1.1(v): apps with account sign-in
+                // must offer in-app account deletion.
+                actionRow(icon: "person.crop.circle.badge.xmark", tile: VeloraPalette.destructive,
+                          title: isDeletingAccount ? "Deleting…" : "Delete Account") {
+                    showDeleteAccountAlert = true
+                }
+                .disabled(isDeletingAccount)
+
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+        .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
+            Button("Delete Everything", role: .destructive) {
+                Task { await deleteAccount() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently erases your account and all data on our servers — companions, chats, and memories. Active subscriptions must be cancelled separately in your App Store settings. This cannot be undone.")
+        }
+    }
+
+    @MainActor
+    private func deleteAccount() async {
+        isDeletingAccount = true
+        defer { isDeletingAccount = false }
+        do {
+            try await ProactiveService().deleteAccount(userId: PushNotificationManager.userId)
+        } catch {
+            runtime.statusMessage = String(localized: "Account deletion failed: \(error.localizedDescription)")
+            return
+        }
+        // Server data is gone — wipe this device too and sign out.
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("velora.chatHistory.") {
+            defaults.removeObject(forKey: key)
+        }
+        try? modelContext.delete(model: StoredMemoryItem.self)
+        try? modelContext.save()
+        auth.signOut()
+        runtime.statusMessage = String(localized: "Your account and data have been deleted.")
+        onBack()
+    }
+
+    private func infoRow(icon: String, tile: Color, title: LocalizedStringKey, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+            Text(value)
+                .font(.system(size: 12))
+                .foregroundStyle(VeloraPalette.muted)
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private func actionRow(icon: String, tile: Color, title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SettingsScreen: View {
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+    let onBack: () -> Void
+
+    @State private var auth = AppleAuthManager.shared
+    @State private var hiddenCount = 0
+    @State private var showRestoreHiddenAlert = false
+
+    private var rows: [MeRow] {
+        MeRow.seed(tierName: runtime.tierDisplayName, credits: runtime.coinBalance)
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 10) {
+                FigmaBackHeader(
+                    title: "Settings",
+                    subtitle: "Account, subscription, and app preferences.",
+                    systemImage: "line.3.horizontal",
+                    onBack: onBack
+                )
+                signInRow
+                ForEach(rows) { row in
+                    Button {
+                        if let destination = row.destination {
+                            onNavigate(destination)
+                        } else if let urlString = row.url, let url = URL(string: urlString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        settingsRow(row)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if hiddenCount > 0 {
+                    Button { showRestoreHiddenAlert = true } label: {
+                        restoreHiddenRow
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background(VeloraPalette.background)
+        .onAppear {
+            hiddenCount = OfficialOverrideStore.hiddenIds().count
+        }
+        .alert("Restore hidden characters?", isPresented: $showRestoreHiddenAlert) {
+            Button("Restore All") {
+                OfficialOverrideStore.unhideAll()
+                hiddenCount = 0
+                NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(hiddenCount) official character\(hiddenCount == 1 ? "" : "s") you removed will reappear in Discover.")
+        }
+    }
+
+    private var restoreHiddenRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.uturn.backward")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(VeloraPalette.cyan)
+                .frame(width: 32, height: 32)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            Text("Restore Hidden Characters")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+            Text("\(hiddenCount)")
+                .font(.system(size: 12))
+                .foregroundStyle(VeloraPalette.muted)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var signInRow: some View {
+        if auth.isLoggedIn {
+            // Signed-in identity card (owner redesign 2026-07-17): routes to
+            // the dedicated Profile page (name/ID/sign-out/delete-account) —
+            // NOT Account Settings, which has its own menu row.
+            Button { onNavigate(.profile) } label: {
+                HStack(spacing: 13) {
+                    ZStack {
+                        Circle().fill(VeloraPalette.premiumGradient)
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(auth.displayLabel)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                        HStack(spacing: 4) {
+                            Image(systemName: "applelogo")
+                                .font(.system(size: 10))
+                            Text("Signed in with Apple")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundStyle(VeloraPalette.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+                .padding(16)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+                .padding(.horizontal, 16)
+            }
+            .buttonStyle(.plain)
+        } else {
+            SignInWithAppleButton(.signIn,
+                onRequest: { $0.requestedScopes = [.fullName, .email] },
+                onCompletion: { auth.handleAuthorization($0) }
+            )
+            .signInWithAppleButtonStyle(.whiteOutline)
+            .frame(height: 46)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func settingsRow(_ row: MeRow) -> some View {
+        // iOS-Settings-style icon tile: white glyph on a vivid color.
+        // Taller rows since the menu slimmed to 4 items (owner 2026-07-17).
+        HStack(spacing: 14) {
+            Image(systemName: row.systemImage)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(row.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(row.label)
+                .font(.system(size: 15.5, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+            if let value = row.value {
+                Text(value)
+                    .font(.system(size: 13))
+                    .foregroundStyle(row.accent ? VeloraPalette.primary : VeloraPalette.muted)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(VeloraPalette.muted)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 19)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct FigmaBackHeader: View {
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+    let systemImage: String
+    let onBack: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(VeloraPalette.primaryGradient, in: RoundedRectangle(cornerRadius: 13))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 20, weight: .bold, design: .serif))
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .background(VeloraPalette.background.opacity(0.95))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+        }
+    }
+}
+
+private struct MeScreen: View {
+    let runtime: VeloraRuntimeState
+    let companions: [CompanionProfile]
+    let onNavigate: (VeloraScreen) -> Void
+    let onSelectCompanion: (CompanionProfile) -> Void
+
+    @State private var auth = AppleAuthManager.shared
+    @State private var avatarImage: UIImage?
+    @State private var selectedAvatarPhoto: PhotosPickerItem?
+    @State private var showNameAlert = false
+    @State private var nameDraft = ""
+
+    private static let avatarFileName = "me_avatar.jpg"
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    identityBlock
+                    clusters
+                    favoritesSection
+                }
+                .padding(.bottom, 100)
+            }
+            cornerMenuButton
+        }
+        .background(
+            ZStack(alignment: .top) {
+                VeloraPalette.background
+                LinearGradient(colors: [VeloraPalette.primary.opacity(0.20), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 340)
+            }
+            .ignoresSafeArea()
+        )
+        .onAppear(perform: loadSavedAvatar)
+        .onChange(of: selectedAvatarPhoto) { _, newItem in
+            Task { await applySelectedAvatar(newItem) }
+        }
+    }
+
+    private func loadSavedAvatar() {
+        guard avatarImage == nil else { return }
+        let url = CompanionAvatarStore().fileURL(for: Self.avatarFileName)
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
+        avatarImage = image
+    }
+
+    @MainActor
+    private func applySelectedAvatar(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data) else { return }
+        let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
+        _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: "me_avatar")
+        avatarImage = image
+
+        // The picked image only ever reached local storage, so a reinstall
+        // wiped it and the restore had nothing to fetch — the upload call was
+        // simply never wired up, even though both the upload endpoint and
+        // `restoreProfileAvatar` already existed (owner report 2026-07-27).
+        // Two steps: store the file and get its public URL, then record that
+        // URL against the account so restore can find it by device id.
+        Task {
+            let service = ProactiveService()
+            do {
+                let url = try await service.uploadAvatar(imageB64: jpegData.base64EncodedString())
+                try await service.setProfileAvatar(
+                    userId: PushNotificationManager.userId,
+                    avatarURL: url
+                )
+            } catch {
+                print("[Me] profile avatar upload failed: \(error)")
+            }
+        }
+    }
+
+    // MARK: - Derived data
+
+    private var memberSinceText: String {
+        guard let memberSince = auth.memberSince else { return "" }
+        return String(localized: "Member since \(memberSince.formatted(.dateTime.month(.wide).year()))")
+    }
+
+    private var conversationCount: Int {
+        companions.filter { runtime.lastChatMessage(for: $0) != nil }.count
+    }
+
+    private var createdCount: Int {
+        companions.filter { $0.isUserCreated }.count
+    }
+
+    private var savedCount: Int {
+        runtime.savedCompanions(from: companions).count
+    }
+
+    /// Stable per-device handle shown before the user ever signs in — never a bare "Guest".
+    private var anonymousHandle: String {
+        let digits = PushNotificationManager.userId.filter { $0 != "-" }.uppercased()
+        return "ID " + String(digits.prefix(8))
+    }
+
+    // MARK: - Identity (purely visual, centered)
+
+    private var identityBlock: some View {
+        VStack(spacing: 0) {
+            PhotosPicker(selection: $selectedAvatarPhoto, matching: .images) {
+                ZStack(alignment: .bottomTrailing) {
+                    ZStack {
+                        Circle().fill(VeloraPalette.card)
+                        if let avatarImage {
+                            Image(uiImage: avatarImage)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(systemName: "person")
+                                .font(.system(size: 38))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                    }
+                    .frame(width: 100, height: 100)
+                    .clipShape(Circle())
+                    .padding(2.5)
+                    .background(VeloraPalette.premiumGradient, in: Circle())
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(VeloraPalette.primary, in: Circle())
+                        .overlay(Circle().stroke(VeloraPalette.background, lineWidth: 2.5))
+                }
+            }
+            .buttonStyle(.plain)
+            Button {
+                nameDraft = auth.displayName ?? ""
+                showNameAlert = true
+            } label: {
+                HStack(spacing: 7) {
+                    Text(auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
+                        .font(.system(size: 22, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 14)
+            .alert("Your Name", isPresented: $showNameAlert) {
+                TextField("Display name", text: $nameDraft)
+                Button("Save") { auth.updateDisplayName(nameDraft) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Shown on your profile and to companions.")
+            }
+            Text(auth.isLoggedIn ? memberSinceText : "Not signed in")
+                .font(.system(size: 12))
+                .foregroundStyle(VeloraPalette.muted)
+                .padding(.top, 4)
+            HStack(spacing: 8) {
+                Button { onNavigate(.paywall) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10))
+                        Text(runtime.planBadgeText)
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(VeloraPalette.orange)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(VeloraPalette.orange.opacity(0.15), in: Capsule())
+                    .overlay(Capsule().stroke(VeloraPalette.orange.opacity(0.30)))
+                }
+                .buttonStyle(.plain)
+                // Trial users still see the Pro upsell — they haven't bought
+                // anything yet. Paying subscribers get the crown instead.
+                if runtime.tier != .pro || runtime.isTrialPro {
+                    ProEntryButton { onNavigate(.paywall) }
+                } else {
+                    ProCrownBadge()
+                }
+            }
+            .padding(.top, 14)
+        }
+        .padding(.top, 30)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Stat clusters
+
+    private var clusters: some View {
+        VStack(spacing: 14) {
+            clusterGroup(label: "Activity", tiles: [
+                ("\(conversationCount)", "Conversations", { onNavigate(.chatlist) }),
+                ("\(runtime.coinBalance)", "Energy", { onNavigate(.creditsStore) })
+            ])
+            clusterGroup(label: "Creations", tiles: [
+                ("\(createdCount)", "Created", { onNavigate(.myCreations) }),
+                ("\(savedCount)", "Saved", { onNavigate(.savedCompanions) })
+            ])
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+    }
+
+    /// Stat tiles double as shortcuts (owner-approved 2026-07-17):
+    /// Conversations → chat list, Energy → store, Saved → favorites list.
+    private func clusterGroup(label: String, tiles: [(String, String, (() -> Void)?)]) -> some View {
+        VStack(spacing: 8) {
+            Text(LocalizedStringKey(label))
+                .textCase(.uppercase)
+                .font(.system(size: 10.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(VeloraPalette.muted)
+            HStack(spacing: 10) {
+                ForEach(tiles, id: \.1) { tile in
+                    Button {
+                        tile.2?()
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(tile.0)
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(.white)
+                            Text(LocalizedStringKey(tile.1))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(VeloraPalette.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(VeloraPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(VeloraPalette.border))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(tile.2 == nil)
+                }
+            }
+        }
+    }
+
+    // MARK: - My Creations
+
+    /// Saved characters strip — before this the only way to see your
+    /// favorites was a row buried in Settings.
+    @ViewBuilder
+    private var favoritesSection: some View {
+        let saved = runtime.savedCompanions(from: companions)
+        if !saved.isEmpty {
+            VStack(spacing: 14) {
+                Text("MY FAVORITES")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(VeloraPalette.muted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(saved) { companion in
+                            Button {
+                                onSelectCompanion(companion)
+                                onNavigate(.detail)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    CompanionImage(companion: companion)
+                                        .frame(width: 86, height: 110)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(VeloraPalette.border))
+                                    Text(companion.callName)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Color.white.opacity(0.80))
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 86)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+            .padding(.top, 22)
+        }
+    }
+
+    // MARK: - Corner settings entry
+
+    private var cornerMenuButton: some View {
+        Button {
+            onNavigate(.settings)
+        } label: {
+            // Native thin SF hamburger on a REAL iOS 26 Liquid Glass circle
+            // (owner reference 2026-07-17 — the classic ChatX header look).
+            // Uses the system glass BUTTON style: `.glassEffect(.interactive)`
+            // inside a plain Button swallowed taps on iOS 27 beta (owner bug
+            // 2026-07-17 "settings won't open"). Older systems fall back to
+            // the material approximation.
+            hamburgerIcon
+                .glassCircleButton(size: 42)
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+        .padding(.trailing, 16)
+    }
+
+    private var hamburgerIcon: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(.white.opacity(0.92))
+    }
+}
+
+private struct CreationCard: View {
+    let companion: CompanionProfile
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            CompanionImage(companion: companion)
+            HStack {
+                Text(creationCardStateLabel)
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.3)
+                    .foregroundStyle(companion.isPubliclyVisible ? VeloraPalette.cyan : Color.white.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(.ultraThinMaterial, in: Capsule())
+                Spacer()
+            }
+            .padding(8)
+            VStack {
+                Spacer()
+                Text(companion.callName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                    .padding(.top, 26)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .background(VeloraPalette.secondary)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.border))
+    }
+
+    private var creationCardStateLabel: String {
+        switch companion.publishState {
+        case .privateOnly: return String(localized: "PRIVATE")
+        case .pendingReview, .published: return String(localized: "PUBLIC")
+        case .rejected: return String(localized: "REJECTED")
+        }
+    }
+}
+
+private struct AddCreationCard: View {
+    var body: some View {
+        // The dashed shape is the sizing element (same 3:4 footprint as the
+        // character cards) with the plus overlaid dead-center — sizing a
+        // content VStack made the frame collapse into a short strip.
+        RoundedRectangle(cornerRadius: 16)
+            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
+            .foregroundStyle(.white.opacity(0.18))
+            .background(Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                VStack(spacing: 8) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text("New Companion")
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+            )
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+    }
+}
+
+private struct MeRow: Identifiable {
+    let id = UUID()
+    let systemImage: String
+    let label: String
+    let value: String?
+    let color: Color
+    let accent: Bool
+    let destination: VeloraScreen?
+    var url: String? = nil
+
+    /// Menu restructure 2026-07-17 (owner): Privacy page dissolved — legal
+    /// links live here at the bottom, everything else moved into Account
+    /// Settings.
+    static func seed(tierName: String, credits: Int) -> [MeRow] {[
+        MeRow(systemImage: "crown.fill", label: String(localized: "My Subscription"), value: String(localized: "Velora \(tierName)"), color: VeloraPalette.orange, accent: true, destination: .paywall),
+        MeRow(systemImage: "bolt.fill", label: String(localized: "Energy"), value: String(localized: "\(credits) remaining"), color: VeloraPalette.cyan, accent: false, destination: .creditsStore),
+        MeRow(systemImage: "doc.text.fill", label: String(localized: "Terms of Service"), value: nil, color: Color(hex: 0x4a8df8), accent: false, destination: nil, url: "https://www.velora.black/terms.html"),
+        MeRow(systemImage: "hand.raised.fill", label: String(localized: "Privacy Policy"), value: nil, color: Color(hex: 0x6a5cff), accent: false, destination: nil, url: "https://www.velora.black/privacy.html"),
+        MeRow(systemImage: "gearshape.fill", label: String(localized: "Account Settings"), value: nil, color: Color(hex: 0x8a8a9a), accent: false, destination: .accountSettings)
+    ] }
+}
+
+// MARK: - Proactive Settings Store
+
+enum ProactiveSettingsStore {
+    private static let enabledPrefix = "velora.proactive.enabled."
+    private static let stylePrefix = "velora.proactive.style."
+
+    static func isEnabled(for companionId: String) -> Bool {
+        UserDefaults.standard.bool(forKey: enabledPrefix + companionId)
+    }
+
+    static func setEnabled(_ enabled: Bool, for companionId: String) {
+        UserDefaults.standard.set(enabled, forKey: enabledPrefix + companionId)
+    }
+
+    static func style(for companionId: String) -> String {
+        UserDefaults.standard.string(forKey: stylePrefix + companionId) ?? "balanced"
+    }
+
+    static func setStyle(_ style: String, for companionId: String) {
+        UserDefaults.standard.set(style, forKey: stylePrefix + companionId)
+    }
+}
+
+// MARK: - Nickname & official-override stores (owner decisions 2026-07-16)
+
+/// Per-user nicknames (备注名): like a WeChat contact remark — the nickname
+/// lives only on this device and replaces the character's name everywhere in
+/// this user's UI. The character's real `displayName` is never modified, so
+/// creators and other users are unaffected, and server sync / LLM prompts
+/// keep using the real name.
+@MainActor
+@Observable
+private final class CompanionNicknameStore {
+    static let shared = CompanionNicknameStore()
+    private static let key = "velora.companionNicknames"
+    private var nicknames: [String: String]
+
+    private init() {
+        nicknames = (UserDefaults.standard.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
+    }
+
+    func nickname(for companionId: String) -> String? {
+        nicknames[companionId]
+    }
+
+    func setNickname(_ nickname: String?, for companionId: String) {
+        let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            nicknames[companionId] = trimmed
+        } else {
+            nicknames.removeValue(forKey: companionId)
+        }
+        UserDefaults.standard.set(nicknames, forKey: Self.key)
+    }
+}
+
+/// Admin-only local edits to the built-in official roster. Officials are
+/// compiled into the app binary, so owner edits are stored as override
+/// copies applied at roster assembly, and owner deletes as hidden ids.
+/// Device-local only — other users' installs still show the shipped roster.
+@MainActor
+enum OfficialOverrideStore {
+    private static let overridesKey = "velora.officialOverrides"
+    private static let hiddenKey = "velora.officialHiddenIds"
+
+    static func overrides() -> [String: CompanionProfile] {
+        guard let data = UserDefaults.standard.data(forKey: overridesKey),
+              let profiles = try? JSONDecoder().decode([CompanionProfile].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
+    }
+
+    static func saveOverride(_ profile: CompanionProfile) {
+        var current = overrides()
+        current[profile.id] = profile
+        if let data = try? JSONEncoder().encode(Array(current.values)) {
+            UserDefaults.standard.set(data, forKey: overridesKey)
+        }
+    }
+
+    static func removeOverride(_ id: String) {
+        var current = overrides()
+        guard current.removeValue(forKey: id) != nil else { return }
+        if let data = try? JSONEncoder().encode(Array(current.values)) {
+            UserDefaults.standard.set(data, forKey: overridesKey)
+        }
+    }
+
+    static func hiddenIds() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? [])
+    }
+
+    static func hide(_ id: String) {
+        var ids = hiddenIds()
+        ids.insert(id)
+        UserDefaults.standard.set(Array(ids).sorted(), forKey: hiddenKey)
+    }
+
+    static func unhideAll() {
+        UserDefaults.standard.removeObject(forKey: hiddenKey)
+    }
+
+    // A stable timestamp for the "public" default below — using Date() would
+    // make officialRoster() return non-equal profiles every call and churn
+    // SwiftUI. The exact value is irrelevant (nothing reads publishedAt).
+    private static let seedPublishedAt = Date(timeIntervalSince1970: 1_700_000_000)
+
+    /// The shipped official roster with this device's overrides and hides
+    /// applied. Seeds without an override are presented as Public — they are
+    /// system content visible to everyone, so the visibility UI must show
+    /// "Public" and offer the takedown control consistently (owner
+    /// unification 2026-07-19); an explicit override still wins.
+    static func officialRoster() -> [CompanionProfile] {
+        let over = overrides()
+        let hidden = hiddenIds()
+        return CompanionProfile.officialDiscover
+            .filter { !hidden.contains($0.id) }
+            .map { seed in
+                // An override used to REPLACE the seed wholesale, which froze
+                // every field at whatever the character looked like when its
+                // avatar was last changed. Renaming Seraphine → Vesper in code
+                // then had no effect on a device that had ever swapped her
+                // avatar (owner report 2026-07-28). Only the parts the owner
+                // actually edited — avatar and visibility — may win; text
+                // fields always come from the current build.
+                if let overridden = over[seed.id] {
+                    return seed
+                        .withAvatar(overridden.avatarSource, remoteURL: overridden.remoteAvatarURL)
+                        .withPublishState(overridden.publishState)
+                }
+                if case .privateOnly = seed.publishState {
+                    return seed.withPublishState(.published(
+                        creatorDisplayName: "Velora",
+                        publicSlug: seed.id,
+                        publishedAt: seedPublishedAt
+                    ))
+                }
+                return seed
+            }
+    }
+}
+
+private extension CompanionProfile {
+    /// Display name with the user's private nickname applied. Use for
+    /// user-facing name text; keep `displayName` for prompts, sync,
+    /// analytics, and anything another user could ever see.
+    @MainActor
+    var callName: String {
+        CompanionNicknameStore.shared.nickname(for: id) ?? displayName
+    }
+
+    /// Copy with only `publishState` changed — every other field preserved.
+    func withPublishState(_ state: CompanionPublishState) -> CompanionProfile {
+        CompanionProfile(
+            id: id,
+            displayName: displayName,
+            age: age,
+            subtitle: subtitle,
+            relationshipStyle: relationshipStyle,
+            personalityTags: personalityTags,
+            hobbies: hobbies,
+            systemPromptProfile: systemPromptProfile,
+            imageName: imageName,
+            avatarSource: avatarSource,
+            roomScene: roomScene,
+            voiceId: voiceId,
+            isOfficial: isOfficial,
+            isUserCreated: isUserCreated,
+            isPremium: isPremium,
+            publishState: state,
+            remoteAvatarURL: remoteAvatarURL
+        )
+    }
+
+    /// Copy with a new avatar source and cloud URL — other fields preserved.
+    func withAvatar(_ source: CompanionAvatarSource, remoteURL: String?) -> CompanionProfile {
+        CompanionProfile(
+            id: id,
+            displayName: displayName,
+            age: age,
+            subtitle: subtitle,
+            relationshipStyle: relationshipStyle,
+            personalityTags: personalityTags,
+            hobbies: hobbies,
+            systemPromptProfile: systemPromptProfile,
+            imageName: imageName,
+            avatarSource: source,
+            roomScene: roomScene,
+            voiceId: voiceId,
+            isOfficial: isOfficial,
+            isUserCreated: isUserCreated,
+            isPremium: isPremium,
+            publishState: publishState,
+            remoteAvatarURL: remoteURL
+        )
+    }
+}
+
+#Preview {
+    GlobalCompanionPrototypeRootView()
+}
