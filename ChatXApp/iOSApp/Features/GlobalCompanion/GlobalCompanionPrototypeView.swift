@@ -31,6 +31,31 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var runtime = VeloraRuntimeState()
     @State private var localCompanions: [CompanionProfile] =
         OfficialOverrideStore.officialRoster() + ((try? CompanionProfileStore().loadUserCreatedProfiles()) ?? [])
+
+    private var localCompanionsForDisplay: [CompanionProfile] {
+        let publicAvatars = Dictionary(
+            runtime.publicCompanions.map { ($0.id, $0.avatarURL) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return localCompanions.map { profile in
+            guard profile.isUserCreated, case let .published(_, publicID, _) = profile.publishState,
+                  let avatarURL = publicAvatars[publicID], let url = URL(string: avatarURL),
+                  url.scheme == "https", url.host != nil else { return profile }
+            let needsAvatar: Bool
+            switch profile.avatarSource {
+            case .bundledAsset(let name):
+                needsAvatar = CompanionImage.placeholderNames.contains(name)
+            case .localImage(let fileName):
+                let fileURL = CompanionAvatarStore().fileURL(for: fileName)
+                needsAvatar = !FileManager.default.fileExists(atPath: fileURL.path)
+            case .generatedImage(let urlString, _):
+                needsAvatar = urlString.isEmpty
+            }
+            guard needsAvatar else { return profile }
+            return profile.withAvatar(.generatedImage(urlString: avatarURL, prompt: ""), remoteURL: avatarURL)
+        }
+    }
+
     private var companions: [CompanionProfile] {
         // An owned creation already has a local card. Match its published ID;
         // unrelated public profiles may legitimately have the same name.
@@ -41,7 +66,7 @@ struct GlobalCompanionPrototypeRootView: View {
         let community = runtime.publicCompanions
             .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) }
             .map(\.asProfile)
-        return localCompanions + community
+        return localCompanionsForDisplay + community
     }
 
     private var serverDiscoverCards: [DiscoverCardEntry]? {
@@ -50,7 +75,7 @@ struct GlobalCompanionPrototypeRootView: View {
             localCompanions.filter { $0.isOfficial && !$0.isUserCreated }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let owned = Dictionary(localCompanions.compactMap { profile -> (String, CompanionProfile)? in
+        let owned = Dictionary(localCompanionsForDisplay.compactMap { profile -> (String, CompanionProfile)? in
             guard profile.isUserCreated, case let .published(_, publicID, _) = profile.publishState else { return nil }
             return (publicID, profile)
         }, uniquingKeysWith: { first, _ in first })
@@ -993,17 +1018,18 @@ private final class VeloraRuntimeState {
         guard !reported.contains(companion.id) else { return }
         reported.insert(companion.id)
         UserDefaults.standard.set(Array(reported).sorted(), forKey: key)
-        let current = companionStats[companion.id]
-        companionStats[companion.id] = CompanionStat(
-            companion_id: companion.id,
-            likes: current?.likes ?? 0,
-            users: (current?.users ?? 0) + 1
-        )
         Task {
-            try? await proactiveService.reportCompanionUsed(
-                userId: PushNotificationManager.userId,
-                companionId: companion.id
-            )
+            do {
+                try await proactiveService.reportCompanionUsed(
+                    userId: PushNotificationManager.userId,
+                    companionId: companion.id
+                )
+                await loadCompanionStats()
+            } catch {
+                var saved = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+                saved.remove(companion.id)
+                UserDefaults.standard.set(Array(saved).sorted(), forKey: key)
+            }
         }
     }
 
@@ -3001,7 +3027,7 @@ private struct CompanionImage: View {
     /// leaked onto every avatarless character (and being landscape it blew up
     /// layouts); the name is still intercepted so old saved data renders the
     /// neutral placeholder instead of a missing-asset blank.
-    private static let placeholderNames: Set<String> = ["sample_portrait", "avatar_placeholder"]
+    static let placeholderNames: Set<String> = ["sample_portrait", "avatar_placeholder"]
 
     var body: some View {
         switch companion.avatarSource {
@@ -3017,7 +3043,7 @@ private struct CompanionImage: View {
             if urlString.hasPrefix("mock://velora/avatar/") {
                 MockAvatarPreview(urlString: urlString)
             } else if let url = URL(string: urlString) {
-                if cachePublicThumbnail, companion.id.hasPrefix("pub-"), url.scheme == "https" {
+                if cachePublicThumbnail, companion.isPubliclyVisible, url.scheme == "https" {
                     CachedPublicAvatar(url: url)
                 } else {
                     AsyncImage(url: url) { phase in
@@ -3624,7 +3650,7 @@ private struct DiscoverScreen: View {
 
     private func usageCount(for companion: CompanionProfile) -> Int? {
         if !companion.isOfficial, case let .published(_, publicID, _) = companion.publishState {
-            return publicUsageCounts[publicID] ?? companionStats["pub-\(publicID)"]?.users
+            return max(publicUsageCounts[publicID] ?? 0, companionStats["pub-\(publicID)"]?.users ?? 0)
         }
         return companionStats[companion.id]?.users
     }
