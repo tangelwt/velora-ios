@@ -128,8 +128,10 @@ struct GlobalCompanionPrototypeRootView: View {
                 UserDefaults.standard.removeObject(forKey: "AppleLanguages")
                 UserDefaults.standard.removeObject(forKey: "velora.appLanguage")
             }
-            await runtime.bind(container: dependencies, modelContext: modelContext)
+            runtime.bind(container: dependencies, modelContext: modelContext)
             async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+            await runtime.refresh()
+            Task { await runtime.loadCompanionStats() }
             VideoJobManager.shared.bootstrap()
             retireLocalDuplicatesOfNewOfficials()
             retireStaleAvatarOverridesForRebakedOfficials()
@@ -711,15 +713,13 @@ private final class VeloraRuntimeState {
     /// Live mouth-sync amplitude from whatever the TTS service is playing right now.
     var ttsAmplitude: Float { container?.ttsService.currentAmplitude ?? 0 }
 
-    func bind(container: DependencyContainer, modelContext: ModelContext) async {
+    func bind(container: DependencyContainer, modelContext: ModelContext) {
         self.modelContext = modelContext
         if self.container == nil {
             self.container = container
             appEntitlements.bind(to: container.iapService, billing: container.billingService)
         }
         savedCompanionIDs = loadSavedCompanionIDs()
-        await refresh()
-        Task { await loadCompanionStats() }
     }
 
     func loadCompanionStats() async {
