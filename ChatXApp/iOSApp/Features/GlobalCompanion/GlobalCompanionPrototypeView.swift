@@ -172,7 +172,8 @@ struct GlobalCompanionPrototypeRootView: View {
             runtime.reloadSavedCompanionIDs()
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
+            // Replacing the feed while covered would discard the pages the user was browsing.
+            guard phase == .active, !isDetailFromDiscover else { return }
             Task { await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService) }
         }
         // Any upgrade-gated action a free user hits presents the paywall
@@ -196,9 +197,13 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private var isDiscoverVisible: Bool { screen == .discover }
 
+    private var isDetailFromDiscover: Bool {
+        screen == .detail && detailReturnTo == .discover && activeTab == .discover
+    }
+
     private var keepsDiscoverMounted: Bool {
         // Keep the same ScrollView and search/filter state while its detail is open.
-        isDiscoverVisible || (screen == .detail && detailReturnTo == .discover && activeTab == .discover)
+        isDiscoverVisible || isDetailFromDiscover
     }
 
     private var discoverScreen: some View {
