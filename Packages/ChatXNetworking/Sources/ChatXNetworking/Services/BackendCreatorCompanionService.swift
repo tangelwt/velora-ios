@@ -2,13 +2,26 @@ import Foundation
 
 public final class BackendCreatorCompanionService: CreatorCompanionService, @unchecked Sendable {
     private let baseURL: URL
-    private let session: URLSession
+    private let authorizationHeader: @Sendable () -> String?
+    private let performRequest: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    public init(baseURL: URL = GatewayBaseURL.current) {
-        self.baseURL = baseURL
+    public convenience init(baseURL: URL = GatewayBaseURL.current) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: config)
+        let session = URLSession(configuration: config)
+        self.init(baseURL: baseURL, authorizationHeader: { BackendAuth.authorizationHeader }) { request in
+            try await session.data(for: request)
+        }
+    }
+
+    init(
+        baseURL: URL,
+        authorizationHeader: @escaping @Sendable () -> String?,
+        performRequest: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    ) {
+        self.baseURL = baseURL
+        self.authorizationHeader = authorizationHeader
+        self.performRequest = performRequest
     }
 
     public func publicCompanions(limit: Int = 50) async throws -> [PublicCompanionDTO] {
@@ -23,8 +36,41 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
         var options = [URLQueryItem(name: "paged", value: "1")]
         if let cursor { options.append(URLQueryItem(name: "cursor", value: cursor)) }
         let page = try await getCompanionList(path: "v1/companions/ranking", limit: limit, options: options)
-        guard page.hasPagination else { throw CreatorCompanionError.invalidResponse }
+        guard page.hasPagination || cursor == nil else { throw CreatorCompanionError.invalidResponse }
         return PublicCompanionPage(companions: page.companions, nextCursor: page.nextCursor)
+    }
+
+    public func discoverFeedPage(limit: Int, cursor: String?) async throws -> DiscoverFeedPage {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v2/companions/feed"), resolvingAgainstBaseURL: false
+        )
+        var query = [URLQueryItem(name: "limit", value: "\(limit)")]
+        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        components?.queryItems = query
+        guard let url = components?.url else { throw CreatorCompanionError.invalidResponse }
+        guard let header = authorizationHeader() else { throw CreatorCompanionError.httpError(401) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "GET"
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await performRequest(request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard statusCode == 200 else { throw CreatorCompanionError.httpError(statusCode) }
+        let envelope = try JSONDecoder().decode(DiscoverFeedEnvelope.self, from: data)
+        guard envelope.code == 0 else { throw CreatorCompanionError.backend("code=\(envelope.code)") }
+        return envelope.data
+    }
+
+    public func recordDiscoverEvents(feedID: String, events: [DiscoverFeedEvent]) async throws {
+        guard !events.isEmpty else { return }
+        guard let header = authorizationHeader() else { throw CreatorCompanionError.httpError(401) }
+        let envelope: ReportEnvelope = try await post(
+            path: "v2/companions/events",
+            body: DiscoverEventsRequest(feedID: feedID, events: events),
+            acceptedStatusCodes: [200],
+            authorization: header
+        )
+        guard envelope.code == 0 else { throw CreatorCompanionError.backend("code=\(envelope.code)") }
     }
 
     public func submit(_ request: CompanionSubmitRequest) async throws -> PublicCompanionDTO {
@@ -96,9 +142,9 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
         var request = URLRequest(url: url)
         if !options.isEmpty { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.httpMethod = "GET"
-        BackendAuth.attach(to: &request)
+        request.setValue(authorizationHeader(), forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performRequest(request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard statusCode == 200 else { throw CreatorCompanionError.httpError(statusCode) }
         let envelope = try JSONDecoder().decode(CompanionListEnvelope.self, from: data)
@@ -109,14 +155,15 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
     private func post<Body: Encodable, Response: Decodable>(
         path: String,
         body: Body,
-        acceptedStatusCodes: Set<Int>
+        acceptedStatusCodes: Set<Int>,
+        authorization: String? = nil
     ) async throws -> Response {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
-        BackendAuth.attach(to: &request)
-        let (data, response) = try await session.data(for: request)
+        request.setValue(authorization ?? authorizationHeader(), forHTTPHeaderField: "Authorization")
+        let (data, response) = try await performRequest(request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard acceptedStatusCodes.contains(statusCode) else {
             if let backend = try? JSONDecoder().decode(BackendErrorEnvelope.self, from: data) {
@@ -125,6 +172,21 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
             throw CreatorCompanionError.httpError(statusCode)
         }
         return try JSONDecoder().decode(Response.self, from: data)
+    }
+}
+
+private struct DiscoverFeedEnvelope: Decodable {
+    let code: Int
+    let data: DiscoverFeedPage
+}
+
+private struct DiscoverEventsRequest: Encodable {
+    let feedID: String
+    let events: [DiscoverFeedEvent]
+
+    enum CodingKeys: String, CodingKey {
+        case feedID = "feed_id"
+        case events
     }
 }
 

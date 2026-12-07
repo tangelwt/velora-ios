@@ -4,6 +4,8 @@ public protocol CreatorCompanionService: Sendable {
     func publicCompanions(limit: Int) async throws -> [PublicCompanionDTO]
     func ranking(limit: Int) async throws -> [PublicCompanionDTO]
     func rankingPage(limit: Int, cursor: String?) async throws -> PublicCompanionPage
+    func discoverFeedPage(limit: Int, cursor: String?) async throws -> DiscoverFeedPage
+    func recordDiscoverEvents(feedID: String, events: [DiscoverFeedEvent]) async throws
     func submit(_ request: CompanionSubmitRequest) async throws -> PublicCompanionDTO
     /// Creator-side delist: the character leaves the public pool but the
     /// server record survives (owner policy — public characters can be
@@ -31,6 +33,20 @@ public struct PublicCompanionPage: Sendable {
 }
 
 public extension CreatorCompanionService {
+    func initialDiscoverPage(limit: Int) async throws -> DiscoverInitialPage {
+        do {
+            return .server(try await discoverFeedPage(limit: limit, cursor: nil))
+        } catch CreatorCompanionError.httpError(404) {
+            return .legacy(try await rankingPage(limit: limit, cursor: nil))
+        }
+    }
+
+    func discoverFeedPage(limit: Int, cursor: String?) async throws -> DiscoverFeedPage {
+        throw CreatorCompanionError.httpError(404)
+    }
+
+    func recordDiscoverEvents(feedID: String, events: [DiscoverFeedEvent]) async throws {}
+
     // Test/demo services can supply their full catalog through ranking.
     func rankingPage(limit: Int, cursor: String?) async throws -> PublicCompanionPage {
         let offset = cursor.flatMap { Int($0) } ?? 0
