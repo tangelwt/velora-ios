@@ -3235,7 +3235,8 @@ private struct DiscoverScreen: View {
     @State private var showDeleteAlert = false
 
     private var gridCompanions: [CompanionProfile] {
-        visibleCompanions
+        let visible = visibleCompanions
+        return submittedQuery.isEmpty ? CompanionProfile.discoverGridOrder(visible) : visible
     }
 
     private var grid: some View {

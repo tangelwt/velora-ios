@@ -3,6 +3,54 @@ import XCTest
 
 final class CompanionProfileTests: XCTestCase {
 
+    func test_discover_grid_mixes_official_and_user_roles_in_their_existing_order() {
+        let official = Array(CompanionProfile.officialDiscover.prefix(3))
+        let userCreated = (1...5).map(discoverUserProfile)
+
+        XCTAssertEqual(
+            CompanionProfile.discoverGridOrder(official + userCreated).map(\.id),
+            [official[0].id, userCreated[0].id, userCreated[1].id, official[1].id,
+             userCreated[2].id, userCreated[3].id, official[2].id, userCreated[4].id]
+        )
+    }
+
+    func test_discover_grid_keeps_the_first_page_prefix_when_more_user_roles_load() {
+        let official = Array(CompanionProfile.officialDiscover.prefix(2))
+        let userCreated = (1...7).map(discoverUserProfile)
+        let firstPage = CompanionProfile.discoverGridOrder(official + Array(userCreated.prefix(4)))
+        let nextPage = CompanionProfile.discoverGridOrder(official + userCreated)
+
+        XCTAssertEqual(Array(nextPage.prefix(firstPage.count)).map(\.id), firstPage.map(\.id))
+        XCTAssertEqual(nextPage.suffix(3).map(\.id), userCreated.suffix(3).map(\.id))
+    }
+
+    func test_discover_grid_shows_every_role_when_one_source_runs_out() {
+        let official = Array(CompanionProfile.officialDiscover.prefix(3))
+        let userCreated = discoverUserProfile(1)
+
+        XCTAssertEqual(CompanionProfile.discoverGridOrder([]), [])
+        XCTAssertEqual(CompanionProfile.discoverGridOrder(official), official)
+        XCTAssertEqual(CompanionProfile.discoverGridOrder([userCreated]), [userCreated])
+        XCTAssertEqual(
+            CompanionProfile.discoverGridOrder(official + [userCreated]).map(\.id),
+            [official[0].id, userCreated.id, official[1].id, official[2].id]
+        )
+    }
+
+    private func discoverUserProfile(_ index: Int) -> CompanionProfile {
+        CompanionProfile.privateCreated(
+            from: CompanionProfileDraft(
+                displayName: "Creator role \(index)",
+                age: 25,
+                relationshipStyle: "Friend",
+                personalityTags: [],
+                visualDirection: "",
+                voicePreference: "Leda"
+            ),
+            id: "user-\(index)"
+        )
+    }
+
     func test_private_created_profile_is_user_created_and_not_official() {
         let draft = CompanionProfileDraft(
             displayName: "Mira",

@@ -199,6 +199,10 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
 }
 
 public extension CompanionProfile {
+    static func discoverGridOrder(_ profiles: [CompanionProfile]) -> [CompanionProfile] {
+        profiles
+    }
+
     static func privateCreated(from draft: CompanionProfileDraft, id: String = UUID().uuidString) -> CompanionProfile {
         CompanionProfile(
             id: id,

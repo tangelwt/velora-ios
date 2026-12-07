@@ -3,6 +3,10 @@ name: Velora iOS
 on:
   workflow_dispatch:
     inputs:
+      tests_only:
+        description: Run Discover ordering tests only
+        type: boolean
+        default: false
       upload_testflight:
         description: Upload to internal TestFlight
         type: boolean
@@ -37,8 +41,11 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Test Discover ordering
+        run: swift test --package-path Packages/ChatXCore --filter 'CompanionProfileTests/test_discover_grid'
+
       - name: Verify unsigned device build
-        if: ${{ !inputs.upload_testflight }}
+        if: ${{ !inputs.tests_only && !inputs.upload_testflight }}
         run: |
           xcodebuild build \
             -project Velora.xcodeproj \
@@ -49,11 +56,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Install Xcode project tooling
-        if: ${{ inputs.upload_testflight && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/main' }}
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
       - name: Archive and upload to internal TestFlight
-        if: ${{ inputs.upload_testflight }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
