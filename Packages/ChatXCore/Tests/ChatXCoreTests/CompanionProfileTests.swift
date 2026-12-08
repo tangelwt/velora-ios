@@ -3,6 +3,19 @@ import XCTest
 
 final class CompanionProfileTests: XCTestCase {
 
+    func test_official_rowan_keeps_the_original_public_chat_identity() throws {
+        let publicID = "ugc-dd98fef1-703c-4c07-9417-de92ef3fda94"
+        let profile = try XCTUnwrap(CompanionProfile.officialDiscover.first { $0.displayName == "Rowan" })
+        XCTAssertEqual(profile.id, "pub-\(publicID)")
+        XCTAssertTrue(profile.isOfficial)
+        XCTAssertFalse(profile.isUserCreated)
+        XCTAssertEqual(profile.avatarSource, .bundledAsset(name: "velora_rowan"))
+        guard case let .published(_, slug, _) = profile.publishState else {
+            return XCTFail("Rowan must keep the public slug so V1 and V2 produce a single card")
+        }
+        XCTAssertEqual(slug, publicID)
+    }
+
     func test_private_created_profile_is_user_created_and_not_official() {
         let draft = CompanionProfileDraft(
             displayName: "Mira",

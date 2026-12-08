@@ -915,6 +915,30 @@ public extension CompanionProfile {
             isUserCreated: false,
             isPremium: false,
             remoteAvatarURL: "https://www.velora.black/avatars/25b527b1-11ee-445c-aab6-587d4d171d29.jpg"
+        ),
+        CompanionProfile(
+            // Preserve the ID already used by Rowan's chats, saves and nicknames.
+            id: "pub-ugc-dd98fef1-703c-4c07-9417-de92ef3fda94",
+            displayName: "Rowan",
+            age: 29,
+            subtitle: "Photography & Stargazing",
+            relationshipStyle: "Friend",
+            personalityTags: ["Friendly", "Photography", "Stargazing"],
+            hobbies: ["Photography", "Stargazing"],
+            systemPromptProfile: "Rowan is a fictional 29-year-old stargazer who enjoys photography and friendly conversation.",
+            imageName: "velora_rowan",
+            avatarSource: .bundledAsset(name: "velora_rowan"),
+            roomScene: "dim_city_loft",
+            voiceId: "Leda",
+            isOfficial: true,
+            isUserCreated: false,
+            isPremium: false,
+            publishState: .published(
+                creatorDisplayName: "Velora",
+                publicSlug: "ugc-dd98fef1-703c-4c07-9417-de92ef3fda94",
+                publishedAt: Date(timeIntervalSince1970: 1_796_664_407)
+            ),
+            remoteAvatarURL: "https://www.velora.black/avatars/0338ac1f206233c3-811ee6ef-f9df-41f8-976e-74085aa5249c.png"
         )
     ]
 

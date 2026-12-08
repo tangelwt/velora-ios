@@ -33,11 +33,12 @@ struct GlobalCompanionPrototypeRootView: View {
         OfficialOverrideStore.officialRoster() + ((try? CompanionProfileStore().loadUserCreatedProfiles()) ?? [])
 
     private var localCompanionsForDisplay: [CompanionProfile] {
+        let officialIDs = Set(CompanionProfile.officialDiscover.map(\.id))
         let publicAvatars = Dictionary(
             runtime.publicCompanions.map { ($0.id, $0.avatarURL) },
             uniquingKeysWith: { first, _ in first }
         )
-        return localCompanions.map { profile in
+        return localCompanions.filter { !$0.isUserCreated || !officialIDs.contains($0.id) }.map { profile in
             guard profile.isUserCreated, case let .published(_, publicID, _) = profile.publishState,
                   let avatarURL = publicAvatars[publicID], let url = URL(string: avatarURL),
                   url.scheme == "https", url.host != nil else { return profile }
@@ -59,7 +60,7 @@ struct GlobalCompanionPrototypeRootView: View {
     private var companions: [CompanionProfile] {
         // An owned creation already has a local card. Match its published ID;
         // unrelated public profiles may legitimately have the same name.
-        let localPublicIDs = Set(localCompanions.compactMap { companion -> String? in
+        let localPublicIDs = Set((localCompanions + CompanionProfile.officialDiscover).compactMap { companion -> String? in
             guard case let .published(_, publicID, _) = companion.publishState else { return nil }
             return publicID
         })
@@ -1327,10 +1328,8 @@ private final class VeloraRuntimeState {
     /// using the app's normal session.
     @discardableResult
     func takeDownPublicCompanion(_ companion: CompanionProfile) async -> Bool {
-        // A shipped official seed lives in every app binary, so there is no
-        // server pool record to moderate — the only real "take down" is to
-        // hide it on this device (same as delete). Do that and return.
-        if companion.isOfficial && !companion.isUserCreated && !companion.id.hasPrefix("pub-") {
+        // Official profiles are bundled with the app. Hide the card on this device.
+        if companion.isOfficial && !companion.isUserCreated {
             OfficialOverrideStore.hide(companion.id)
             statusMessage = String(localized: "Removed from your app.")
             NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
@@ -3408,7 +3407,7 @@ private struct DiscoverScreen: View {
             }
             let fromCatalog = companions.filter { profile in
                 guard !feedCardIDs.contains(profile.id) else { return false }
-                if serverCards != nil && profile.id.hasPrefix("pub-") { return false }
+                if serverCards != nil && !profile.isOfficial && profile.id.hasPrefix("pub-") { return false }
                 return matchesSearch(profile)
             }
             return fromFeed + fromCatalog.map { DiscoverCardEntry(profile: $0) }
@@ -3716,11 +3715,11 @@ private struct DiscoverScreen: View {
         case "All":
             return true
         case "New":
+            let isCommunity = !companion.isOfficial && (companion.id.hasPrefix("pub-") || companion.isUserCreated)
             if serverCards != nil {
-                return card.reason == .newlyPublished
-                    || companion.id.hasPrefix("pub-") || companion.isUserCreated
+                return card.reason == .newlyPublished || isCommunity
             }
-            return companion.id.hasPrefix("pub-") || companion.isUserCreated || companion.companionBadges.contains(.hot)
+            return isCommunity || companion.companionBadges.contains(.hot)
         case "Realistic":
             // Realistic = anything not anime/cartoon-styled (the seed roster is
             // photoreal by default and carries no explicit style tag).

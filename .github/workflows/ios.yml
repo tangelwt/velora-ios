@@ -43,7 +43,9 @@ jobs:
 
       - name: Run Discover tests
         if: ${{ inputs.tests_only }}
-        run: swift test --package-path Packages/ChatXNetworking
+        run: |
+          swift test --package-path Packages/ChatXNetworking
+          swift test --package-path Packages/ChatXCore --filter CompanionProfileTests
 
       - name: Compile the iOS app for the simulator
         if: ${{ inputs.tests_only }}

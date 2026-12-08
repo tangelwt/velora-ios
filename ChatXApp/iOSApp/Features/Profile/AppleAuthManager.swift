@@ -242,19 +242,8 @@ final class AppleAuthManager {
 
     // Includes retired seeds (nyx, celeste) and the Live host (ivy) so stale
     // server data can never restore any official id as a user-created profile.
-    private static let officialIds: Set<String> = [
-        "aria", "nina", "seraphine", "nyx", "celeste", "dorian", "ivy", "ruby", "chloe",
-        "sua", "haru", "minjun", "elise", "valentina",
-        "yuki", "mei", "ren", "lyra", "dante",
-        "vivienne", "carmen", "felix", "kael", "morgana",
-        // Folded into the official roster 2026-07-24 (owner decision) — see
-        // the matching CompanionProfile.officialDiscover entries for why the
-        // UUID ids are kept as-is.
-        "28442626-EBFA-4D7F-859C-C8B8DE015775", "296D521D-ECDE-458A-8555-2374F6E6AFE6",
-        "6CBCBADA-B528-46A2-8ADF-ADA7EB3B239C", "7071025B-0710-40E8-BB2E-3325118349C6",
-        "989E22BD-F0C0-4F3B-8CEC-FD6833A7B787", "C9AB1AAC-97B3-4230-80E5-A4375732DB88",
-        "FDCFBA96-7561-437D-8B1A-3F1FC45CFEBA"
-    ]
+    private static let officialIds = Set(CompanionProfile.officialDiscover.map(\.id))
+        .union(["nyx", "celeste", CompanionProfile.liveHost.id])
 
     private func restoreCompanions(_ companions: [RestoredCompanion]) -> Int {
         let userCreated = companions.filter { !Self.officialIds.contains($0.id) }
