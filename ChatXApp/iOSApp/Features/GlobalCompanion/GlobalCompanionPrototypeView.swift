@@ -4197,9 +4197,12 @@ private struct CharacterDetailScreen: View {
         .ignoresSafeArea(edges: .top)
         .onAppear {
             liked = runtime.isSaved(companion)
+            VeloraAnalytics.companionViewed(id: companion.id, name: companion.name, isOfficial: companion.isOfficial)
+        }
+        .onChange(of: proactive.isLegacy, initial: true) { _, isLegacy in
+            guard isLegacy else { return }
             proactiveEnabled = ProactiveSettingsStore.isEnabled(for: companion.id)
             proactiveStyle = ProactiveSettingsStore.style(for: companion.id)
-            VeloraAnalytics.companionViewed(id: companion.id, name: companion.name, isOfficial: companion.isOfficial)
         }
         .task { await proactive.refresh() }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
@@ -4623,22 +4626,9 @@ private struct CharacterDetailScreen: View {
                             .foregroundStyle(VeloraPalette.muted)
                     }
                     Spacer()
-                    Toggle("", isOn: $proactiveEnabled)
+                    Toggle("", isOn: legacyProactiveBinding)
                         .labelsHidden()
                         .tint(VeloraPalette.primary)
-                        .onChange(of: proactiveEnabled) { _, newValue in
-                            ProactiveSettingsStore.setEnabled(newValue, for: companion.id)
-                            if newValue {
-                                VeloraAnalytics.proactiveEnabled(companionId: companion.id, style: proactiveStyle)
-                            } else {
-                                VeloraAnalytics.proactiveDisabled(companionId: companion.id)
-                            }
-                            Task {
-                                await PushNotificationManager.shared.setProactiveEnabled(
-                                    newValue, companionId: companion.id, style: proactiveStyle
-                                )
-                            }
-                        }
                 }
 
                 if proactiveEnabled {
@@ -4662,6 +4652,21 @@ private struct CharacterDetailScreen: View {
             .padding(16)
             .animation(.easeInOut(duration: 0.25), value: proactiveEnabled)
         }
+    }
+
+    private var legacyProactiveBinding: Binding<Bool> {
+        Binding(get: { proactiveEnabled }, set: { enabled in
+            proactiveEnabled = enabled
+            ProactiveSettingsStore.setEnabled(enabled, for: companion.id)
+            if enabled {
+                VeloraAnalytics.proactiveEnabled(companionId: companion.id, style: proactiveStyle)
+            } else {
+                VeloraAnalytics.proactiveDisabled(companionId: companion.id)
+            }
+            Task {
+                await PushNotificationManager.shared.setProactiveEnabled(enabled, companionId: companion.id, style: proactiveStyle)
+            }
+        })
     }
 
     private func proactiveStyleButton(_ title: LocalizedStringKey, style: String, icon: String, color: Color) -> some View {
