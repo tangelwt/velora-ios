@@ -29,6 +29,11 @@ struct GlobalCompanionPrototypeRootView: View {
     /// (owner request 2026-07-28: avatar in chat opens the card).
     @State private var detailReturnTo: VeloraScreen = .discover
     @State private var runtime = VeloraRuntimeState()
+    @State private var proactive = ProactivePreferencesStore.shared
+    @State private var proactiveInbox = ProactiveInbox.shared
+    @State private var proactiveConsent: ProactiveConsentOffer?
+    @State private var showProactiveConsent = false
+    @State private var proactiveResultCompanionID: String?
     @State private var localCompanions: [CompanionProfile] =
         OfficialOverrideStore.officialRoster() + ((try? CompanionProfileStore().loadUserCreatedProfiles()) ?? [])
 
@@ -197,6 +202,26 @@ struct GlobalCompanionPrototypeRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreFavorites)) { _ in
             runtime.reloadSavedCompanionIDs()
         }
+        .onChange(of: proactiveInbox.pendingRoute, initial: true) { _, _ in openProactiveConversation() }
+        .onChange(of: companions.map(\.id)) { _, _ in openProactiveConversation() }
+        .onChange(of: proactive.account) { _, _ in
+            proactiveConsent = nil
+            showProactiveConsent = false
+            proactiveResultCompanionID = nil
+            openProactiveConversation()
+        }
+        .onChange(of: screen) { _, screen in
+            if screen != .chatconvo { proactiveResultCompanionID = nil }
+        }
+        .onChange(of: showWelcomeGift) { _, isShown in
+            if !isShown { openProactiveConversation() }
+        }
+        .alert("Allow proactive messages?", isPresented: $showProactiveConsent, presenting: proactiveConsent) { offer in
+            Button("Allow") { completeProactiveConsent(offer, enabled: true) }
+            Button("No thanks", role: .cancel) { completeProactiveConsent(offer, enabled: false) }
+        } message: { offer in
+            Text("\(offer.companion.callName) can send you a text in Velora at most once every 48 hours. You can change this anytime in Account Settings.")
+        }
         .onChange(of: scenePhase) { _, phase in
             // Replacing the feed while covered would discard the pages the user was browsing.
             guard phase == .active, !isDetailFromDiscover else { return }
@@ -358,7 +383,7 @@ struct GlobalCompanionPrototypeRootView: View {
             )
         case .chatlist:
             ChatListScreen(
-                companions: companions,
+                companions: chatCompanions,
                 runtime: runtime,
                 onNavigate: goTo,
                 onSelectCompanion: { selectedCompanion = $0 }
@@ -367,12 +392,16 @@ struct GlobalCompanionPrototypeRootView: View {
             ChatConvoScreen(
                 companion: selectedCompanion,
                 runtime: runtime,
+                showProactiveResult: proactiveResultCompanionID == selectedCompanion.id &&
+                    (proactive.hasError || proactive.isSaving || proactive.preferences?.status == .enabled),
                 onNavigate: goTo,
                 onBack: goBack,
-                onSuccessfulUserMessage: { [attribution = discoverAttribution, profileID = selectedCompanion.id] in
-                    runtime.recordDiscoverChatStart(profileID: profileID, attribution: attribution)
+                onSuccessfulUserMessage: { [attribution = discoverAttribution, companion = selectedCompanion] account in
+                    runtime.recordDiscoverChatStart(profileID: companion.id, attribution: attribution)
+                    considerProactiveConsent(for: companion, account: account)
                 }
             )
+            .id([proactive.account ?? "", selectedCompanion.id])
         case .live:
             // Live always hosts Ivy — the single dedicated live girl (owner
             // decision 2026-07-16), regardless of which companion was selected.
@@ -407,7 +436,7 @@ struct GlobalCompanionPrototypeRootView: View {
         case .memory:
             MemoryCenterScreen(companion: selectedCompanion, onBack: goBack)
         case .accountSettings:
-            AccountSettingsScreen(runtime: runtime, onBack: goBack)
+            AccountSettingsScreen(runtime: runtime, companions: chatCompanions, onBack: goBack)
         case .profile:
             ProfileScreen(runtime: runtime, onBack: goBack)
         case .me:
@@ -419,6 +448,58 @@ struct GlobalCompanionPrototypeRootView: View {
             )
         case .settings:
             SettingsScreen(runtime: runtime, onNavigate: goTo, onBack: goBack)
+        }
+    }
+
+    private var chatCompanions: [CompanionProfile] {
+        let known = companions
+        let ids = Set(known.map(\.id))
+        return known + proactive.chattedCompanions.filter { !ids.contains($0.id) }
+    }
+
+    private func openProactiveConversation() {
+        guard !showWelcomeGift, let route = proactiveInbox.pendingRoute,
+              route.account == BackendAuth.sessionUserID else { return }
+        discoverAttribution = nil
+        activeTab = .chatlist
+        if let companion = chatCompanions.first(where: { $0.id == route.companionID }) {
+            proactiveInbox.consumeRoute()
+            selectedCompanion = companion
+            goTo(.chatconvo)
+        } else {
+            goTo(.chatlist)
+        }
+    }
+
+    private func considerProactiveConsent(for companion: CompanionProfile, account: String?) {
+        guard let account, account == BackendAuth.sessionUserID else { return }
+        proactive.recordChat(with: companion)
+        Task {
+            await proactive.refresh()
+            guard account == BackendAuth.sessionUserID, screen == .chatconvo,
+                  selectedCompanion.id == companion.id, proactive.canOfferConsent(),
+                  proactive.preferences?.disabledCompanionIDs.contains(companion.id) == false,
+                  !ProactiveSettingsStore.wasDisabled(for: companion.id),
+                  !showProactiveConsent else { return }
+            proactive.markConsentOffered()
+            proactiveConsent = ProactiveConsentOffer(companion: companion, account: account)
+            showProactiveConsent = true
+        }
+    }
+
+    private func completeProactiveConsent(_ offer: ProactiveConsentOffer, enabled: Bool) {
+        proactiveConsent = nil
+        guard offer.account == BackendAuth.sessionUserID else { return }
+        proactiveResultCompanionID = offer.companion.id
+        Task {
+            guard offer.account == BackendAuth.sessionUserID else { return }
+            if enabled {
+                if await proactive.save(.enable(offer.companion.proactiveProfile), expectedAccount: offer.account) {
+                    await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                }
+            } else {
+                await proactive.declineConsent()
+            }
         }
     }
 
@@ -476,6 +557,11 @@ struct GlobalCompanionPrototypeRootView: View {
             activeTab = .discover
         }
     }
+}
+
+private struct ProactiveConsentOffer {
+    let companion: CompanionProfile
+    let account: String
 }
 
 private struct DiscoverAttribution: Codable, Hashable {
@@ -1730,16 +1816,12 @@ private final class VeloraRuntimeState {
     }
 
     func loadChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
-        guard let data = UserDefaults.standard.data(forKey: chatHistoryKey(for: companion)),
-              let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data),
-              !decoded.isEmpty else {
-            return FigmaChatMessage.seed(for: companion)
-        }
-        return decoded
+        let cached = cachedChatMessages(for: companion)
+        return ProactiveInbox.shared.merge(cached.isEmpty ? FigmaChatMessage.seed(for: companion) : cached, for: companion.id)
     }
 
     func saveChatMessages(_ messages: [FigmaChatMessage], for companion: CompanionProfile) {
-        let trimmed = Array(messages.suffix(80))
+        let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         UserDefaults.standard.set(data, forKey: chatHistoryKey(for: companion))
     }
@@ -1748,15 +1830,33 @@ private final class VeloraRuntimeState {
     /// delete in Chats). The companion itself and its memories are kept.
     func deleteConversation(for companion: CompanionProfile) {
         UserDefaults.standard.removeObject(forKey: chatHistoryKey(for: companion))
+        ProactiveInbox.shared.deleteMessages(for: companion.id)
     }
 
     /// 真实聊天记录的最后一条；从未聊过时返回 nil。
     func lastChatMessage(for companion: CompanionProfile) -> FigmaChatMessage? {
+        ProactiveInbox.shared.merge(cachedChatMessages(for: companion), for: companion.id).last
+    }
+
+    private func cachedChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
         guard let data = UserDefaults.standard.data(forKey: chatHistoryKey(for: companion)),
               let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data) else {
-            return nil
+            return []
         }
-        return decoded.last
+        return decoded
+    }
+
+    func hasTextChatHistory(for companion: CompanionProfile) -> Bool {
+        if ProactivePreferencesStore.shared.chattedCompanions.contains(where: { $0.id == companion.id }) { return true }
+        guard ProactiveSettingsStore.ownsLegacyPreferences else { return false }
+        return cachedChatMessages(for: companion).contains { message in
+            guard message.fromUser else { return false }
+            switch message.kind {
+            case .text(let text): return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .userImage: return true
+            default: return false
+            }
+        }
     }
 
     func generateCompanionImage(for companion: CompanionProfile, quality: ImageGenerateRequest.Quality = .standard) async {
@@ -4055,6 +4155,7 @@ private struct CharacterDetailScreen: View {
     var onUpdateCompanion: ((CompanionProfile) -> Void)?
     var onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var liked = false
+    @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveEnabled = false
     @State private var proactiveStyle = "balanced"
     @State private var showEditSheet = false
@@ -4100,6 +4201,7 @@ private struct CharacterDetailScreen: View {
             proactiveStyle = ProactiveSettingsStore.style(for: companion.id)
             VeloraAnalytics.companionViewed(id: companion.id, name: companion.name, isOfficial: companion.isOfficial)
         }
+        .task { await proactive.refresh() }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
             Button("Delete", role: .destructive) {
                 onDeleteCompanion?(companion)
@@ -4459,6 +4561,51 @@ private struct CharacterDetailScreen: View {
     }
 
     private var proactivePanel: some View {
+        Group {
+            if proactive.isLegacy {
+                legacyProactivePanel
+            } else if let preferences = proactive.preferences {
+                currentProactivePanel(preferences)
+            } else if proactive.hasError {
+                Button("Retry proactive settings") { Task { await proactive.refresh() } }
+            }
+        }
+    }
+
+    private func currentProactivePanel(_ preferences: ProactivePreferences) -> some View {
+        let isSelected = preferences.companionID == companion.id
+        let enabled = isSelected && preferences.status == .enabled
+        let hasChatted = isSelected || runtime.hasTextChatHistory(for: companion)
+        return GlassPanel {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Proactive Messages", isOn: Binding(get: { enabled }, set: { on in
+                    guard let account = proactive.account else { return }
+                    Task {
+                        let action: ProactivePreferenceAction = on ? .enable(companion.proactiveProfile) : .disableRole(companion.id)
+                        if await proactive.save(action, expectedAccount: account), on {
+                            await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                        }
+                    }
+                }))
+                .font(.system(size: 14, weight: .semibold))
+                .tint(VeloraPalette.primary)
+                .disabled(proactive.isSaving || (!enabled && (!preferences.eligible || !hasChatted)))
+                if !preferences.eligible {
+                    Text("Proactive messages are available with Pro, including the trial.")
+                } else if !hasChatted {
+                    Text("Chat with this companion first to let them reach out.")
+                }
+                if enabled || proactive.hasError {
+                    ProactiveDeliveryStatus(showSuccess: false)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.white)
+            .padding(16)
+        }
+    }
+
+    private var legacyProactivePanel: some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -6256,6 +6403,8 @@ private struct ChatListScreen: View {
     @State private var refreshToken = UUID()
     @State private var searchText = ""
     @State private var showSearch = false
+    @State private var proactive = ProactivePreferencesStore.shared
+    @State private var proactiveInbox = ProactiveInbox.shared
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -6273,6 +6422,15 @@ private struct ChatListScreen: View {
             }
         }
         .background(VeloraPalette.background)
+        .task(id: [proactive.account ?? "", proactive.preferences?.companionID ?? "", proactive.isLegacy ? "legacy" : ""]) {
+            if let selected = proactive.preferences?.companionID {
+                await proactiveInbox.fetch(for: selected)
+            } else if proactive.isLegacy {
+                for companion in companions where ProactiveSettingsStore.isEnabled(for: companion.id) {
+                    await proactiveInbox.fetch(for: companion.id)
+                }
+            }
+        }
         .alert("Delete this conversation?", isPresented: $showDeleteAlert) {
             Button("Delete", role: .destructive) {
                 if let companion = pendingDelete {
@@ -6371,7 +6529,9 @@ private struct ChatListScreen: View {
     /// 2026-07-16): Chats is a message inbox, not a roster mirror — every
     /// companion used to appear here with a fake preview line.
     private var activeConversations: [CompanionProfile] {
-        let active = companions.filter { runtime.lastChatMessage(for: $0) != nil }
+        let active = companions.compactMap { companion in
+            runtime.lastChatMessage(for: companion).map { (companion, $0.id) }
+        }.sorted { $0.1 > $1.1 }.map { $0.0 }
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         guard !query.isEmpty else { return active }
         return active.filter {
@@ -6519,9 +6679,11 @@ private struct ChatFullscreenImage: Identifiable {
 private struct ChatConvoScreen: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
+    let showProactiveResult: Bool
     let onNavigate: (VeloraScreen) -> Void
     let onBack: () -> Void
-    let onSuccessfulUserMessage: () -> Void
+    let onSuccessfulUserMessage: (String?) -> Void
+    @Environment(\.scenePhase) private var scenePhase
     @State private var inputText = ""
     @State private var playingVoice = false
     @State private var speechRecognizer = SpeechRecognizer()
@@ -6551,12 +6713,14 @@ private struct ChatConvoScreen: View {
     init(
         companion: CompanionProfile,
         runtime: VeloraRuntimeState,
+        showProactiveResult: Bool,
         onNavigate: @escaping (VeloraScreen) -> Void,
         onBack: @escaping () -> Void,
-        onSuccessfulUserMessage: @escaping () -> Void
+        onSuccessfulUserMessage: @escaping (String?) -> Void
     ) {
         self.companion = companion
         self.runtime = runtime
+        self.showProactiveResult = showProactiveResult
         self.onNavigate = onNavigate
         self.onBack = onBack
         self.onSuccessfulUserMessage = onSuccessfulUserMessage
@@ -6604,6 +6768,13 @@ private struct ChatConvoScreen: View {
         // stays put) before this was re-applied.
         VStack(spacing: 0) {
             header
+            if showProactiveResult {
+                ProactiveDeliveryStatus(showSuccess: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(VeloraPalette.background.opacity(0.90))
+            }
             messageList
             inputBar
         }
@@ -6627,8 +6798,13 @@ private struct ChatConvoScreen: View {
             }
             VeloraAnalytics.companionChatStarted(id: companion.id, name: companion.name)
             VeloraAnalytics.screenViewed("chat_convo")
+            await ProactiveInbox.shared.fetch(for: companion.id)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await ProactiveInbox.shared.fetch(for: companion.id) } }
         }
         .onDisappear {
+            replyTask?.cancel()
             // Leaving mid-dictation would otherwise strand the session in
             // record mode, which quietly halves playback volume everywhere
             // else in the app.
@@ -6669,25 +6845,8 @@ private struct ChatConvoScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .didReceiveProactiveMessage)) { notification in
             guard let companionId = notification.userInfo?["companion_id"] as? String,
-                  companionId == companion.id,
-                  let message = notification.userInfo?["message"] as? String else { return }
-            let proactiveMsg = FigmaChatMessage(
-                id: FigmaChatMessage.nextId(),
-                fromUser: false,
-                kind: .text("💭 \(message)"),
-                time: FigmaChatMessage.currentTimeString()
-            )
-            messages.append(proactiveMsg)
-            if let imgUrl = notification.userInfo?["image_url"] as? String {
-                let photoMsg = FigmaChatMessage(
-                    id: FigmaChatMessage.nextId() + 1,
-                    fromUser: false,
-                    kind: .photo(unlocked: true, caption: "📸 Selfie", imageUrl: imgUrl),
-                    time: FigmaChatMessage.currentTimeString()
-                )
-                messages.append(photoMsg)
-            }
-            runtime.saveChatMessages(messages, for: companion)
+                  companionId == companion.id else { return }
+            messages = ProactiveInbox.shared.merge(messages, for: companion.id)
         }
         .dismissKeyboardOnTap()
     }
@@ -7483,6 +7642,7 @@ private struct ChatConvoScreen: View {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let imageData = pendingImageData
         guard !text.isEmpty || imageData != nil, !runtime.isStreaming else { return }
+        let account = BackendAuth.sessionUserID
 
         VeloraAnalytics.messageSent(companionId: companion.id, characterCount: text.count)
 
@@ -7513,7 +7673,7 @@ private struct ChatConvoScreen: View {
             }
             guard !Task.isCancelled else { return }
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if sent && !replyText.isEmpty { onSuccessfulUserMessage() }
+            if sent && !replyText.isEmpty { onSuccessfulUserMessage(account) }
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
             // completion) — without this, the placeholder bubble is left
@@ -7523,7 +7683,7 @@ private struct ChatConvoScreen: View {
                 runtime.saveChatMessages(messages, for: companion)
             }
             let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text)
-            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled { onSuccessfulUserMessage() }
+            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled { onSuccessfulUserMessage(account) }
             replyTask = nil
         }
     }
@@ -7610,6 +7770,7 @@ struct FigmaChatMessage: Identifiable, Codable {
     /// the first frame. Optional: legacy messages saved without it decode
     /// as nil and fall back to the flexible sizing.
     var photoAspect: Double? = nil
+    var isProactiveInboxMessage: Bool? = nil
 
     var textContent: String {
         switch kind {
@@ -10473,13 +10634,17 @@ private struct VeloraMemoryList: View {
 
 private struct AccountSettingsScreen: View {
     let runtime: VeloraRuntimeState
+    let companions: [CompanionProfile]
     let onBack: () -> Void
 
     @State private var auth = AppleAuthManager.shared
+    @State private var proactive = ProactivePreferencesStore.shared
     /// nil while the permission status is still loading.
     @State private var notificationsEnabled: Bool?
     @State private var notifDenied = false
     @State private var pushMasterOn: Bool = PushMasterSwitch.isOn
+    @State private var isUpdatingNotifications = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var currentLanguageName: String {
         let code = Locale.preferredLanguages.first ?? "en"
@@ -10503,6 +10668,7 @@ private struct AccountSettingsScreen: View {
             Spacer()
             Toggle("", isOn: notificationsToggleBinding)
                 .labelsHidden()
+                .disabled(isUpdatingNotifications)
         }
         .padding(14)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
@@ -10512,35 +10678,23 @@ private struct AccountSettingsScreen: View {
 
     private var notificationsToggleBinding: Binding<Bool> {
         Binding(
-            get: { (notificationsEnabled ?? false) && pushMasterOn },
+            get: { (notificationsEnabled ?? false) && pushMasterOn && proactive.preferences?.notificationsMuted != true },
             set: { handleNotificationsToggle($0) }
         )
     }
 
     private func handleNotificationsToggle(_ on: Bool) {
+        let account = BackendAuth.sessionUserID
+        guard !isUpdatingNotifications else { return }
+        isUpdatingNotifications = true
         pushMasterOn = on
         PushMasterSwitch.isOn = on
-        // Server-side too: muted users are skipped by the proactive
-        // scheduler, so pushes stop at the source, not just at delivery.
-        PushNotificationManager.shared.setPushMuted(!on)
-        if on {
-            Task {
-                let center = UNUserNotificationCenter.current()
-                let settings = await center.notificationSettings()
-                switch settings.authorizationStatus {
-                case .notDetermined:
-                    _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-                    await refreshNotificationStatus()
-                    if notificationsEnabled == true {
-                        UIApplication.shared.registerForRemoteNotifications()
-                    }
-                default:
-                    UIApplication.shared.registerForRemoteNotifications()
-                    await refreshNotificationStatus()
-                }
-            }
-        } else {
-            UIApplication.shared.unregisterForRemoteNotifications()
+        if !on { UIApplication.shared.unregisterForRemoteNotifications() }
+        Task {
+            defer { isUpdatingNotifications = false }
+            await PushNotificationManager.shared.setPushMuted(!on, expectedAccount: account)
+            if on { await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true) }
+            await refreshNotificationStatus()
         }
     }
 
@@ -10552,8 +10706,81 @@ private struct AccountSettingsScreen: View {
     private func refreshNotificationStatus() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         notificationsEnabled = settings.authorizationStatus == .authorized
-            || settings.authorizationStatus == .provisional
+            || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral
         notifDenied = settings.authorizationStatus == .denied
+        proactive.updatePermission(settings.authorizationStatus)
+    }
+
+    @ViewBuilder
+    private var proactiveSettings: some View {
+        if let preferences = proactive.preferences {
+            proactiveSettingsCard(preferences)
+        } else if proactive.hasError {
+            Button("Retry proactive settings") { Task { await proactive.refresh() } }
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private func proactiveSettingsCard(_ preferences: ProactivePreferences) -> some View {
+        let enabled = preferences.status == .enabled
+        let chosen = companions.first { $0.id == preferences.companionID }
+        let name = chosen?.callName ?? preferences.companionName
+        let choices = companions.filter { runtime.hasTextChatHistory(for: $0) && (!enabled || $0.id != preferences.companionID) }
+        let defaultCompanion = chosen ?? proactive.chattedCompanions.first ?? choices.first
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle("Proactive Messages", isOn: Binding(get: { enabled }, set: { on in
+                if on, let defaultCompanion {
+                    changeProactiveSettings(.enable(defaultCompanion.proactiveProfile))
+                } else if !on {
+                    changeProactiveSettings(.disable)
+                }
+            }))
+            .font(.system(size: 14, weight: .semibold))
+            .tint(VeloraPalette.primary)
+            .disabled(proactive.isSaving || (!enabled && (!preferences.eligible || defaultCompanion == nil)))
+
+            if let name {
+                Text("Selected companion · \(name)")
+            } else if choices.isEmpty {
+                Text("Chat with a companion to choose who can reach out.")
+            }
+            if !preferences.eligible {
+                Text("Proactive messages are available with Pro, including the trial.")
+            } else if !choices.isEmpty {
+                Menu {
+                    ForEach(choices) { companion in
+                        Button(companion.callName) { changeProactiveSettings(.enable(companion.proactiveProfile)) }
+                    }
+                } label: {
+                    Text(enabled ? LocalizedStringKey("Switch companion") : LocalizedStringKey("Choose a companion to enable"))
+                }
+                .disabled(proactive.isSaving)
+            }
+            if enabled, let id = preferences.companionID, let name {
+                Button("Turn off for \(name)") { changeProactiveSettings(.disableRole(id)) }
+                    .disabled(proactive.isSaving)
+            } else if preferences.status == .unconfigured {
+                Button("Keep proactive messages off") { changeProactiveSettings(.disable) }
+                    .disabled(proactive.isSaving)
+            }
+            ProactiveDeliveryStatus(showSuccess: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.system(size: 13))
+        .foregroundStyle(.white)
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private func changeProactiveSettings(_ action: ProactivePreferenceAction) {
+        guard let account = proactive.account else { return }
+        Task {
+            if await proactive.save(action, expectedAccount: account), case .enable = action {
+                await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+            }
+        }
     }
 
     var body: some View {
@@ -10584,6 +10811,7 @@ private struct AccountSettingsScreen: View {
                 } else {
                     notificationToggleRow
                 }
+                proactiveSettings
                 accountRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald, title: "Content Safety Filters",
                            value: "Active", action: nil)
 
@@ -10625,7 +10853,13 @@ private struct AccountSettingsScreen: View {
             .padding(.bottom, 32)
         }
         .background(VeloraPalette.background)
-        .task { await refreshNotificationStatus() }
+        .task {
+            await refreshNotificationStatus()
+            await proactive.refresh()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refreshNotificationStatus() } }
+        }
     }
 
     private func accountRow(icon: String, tile: Color, title: LocalizedStringKey, value: String, action: (() -> Void)?) -> some View {
@@ -10658,6 +10892,48 @@ private struct AccountSettingsScreen: View {
         }
         .buttonStyle(.plain)
         .disabled(action == nil)
+    }
+}
+
+private struct ProactiveDeliveryStatus: View {
+    let showSuccess: Bool
+    @State private var proactive = ProactivePreferencesStore.shared
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if proactive.hasError {
+                Text("Couldn't update proactive messages. Try again in Account Settings.")
+            } else if proactive.isSaving {
+                ProgressView()
+            } else if let preferences = proactive.preferences, preferences.status == .enabled {
+                if !PushMasterSwitch.isOn || preferences.notificationsMuted {
+                    Text("Saved. Notifications are off in Velora.")
+                } else if proactive.authorizationStatus == .denied {
+                    Text("Saved. Allow notifications in iOS Settings to get alerts.")
+                    Button("Open iOS Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                } else if proactive.authorizationStatus == .notDetermined {
+                    Text("Saved. Notification permission is needed to get alerts.")
+                    Button("Allow Notifications") {
+                        Task { await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true) }
+                    }
+                } else if !proactive.deviceRegistered || !preferences.deviceRegistered {
+                    Text("Saved. This device is still waiting for notification registration.")
+                    Button("Retry registration") {
+                        Task {
+                            await proactive.refresh()
+                            await PushNotificationManager.shared.prepareRemoteNotifications()
+                        }
+                    }
+                } else if showSuccess {
+                    Text("Proactive messages and notifications are on.")
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(VeloraPalette.muted)
     }
 }
 
@@ -10770,6 +11046,7 @@ private struct ProfileScreen: View {
     private func deleteAccount() async {
         isDeletingAccount = true
         defer { isDeletingAccount = false }
+        let account = BackendAuth.sessionUserID
         do {
             try await ProactiveService().deleteAccount(userId: PushNotificationManager.userId)
         } catch {
@@ -10781,6 +11058,7 @@ private struct ProfileScreen: View {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("velora.chatHistory.") {
             defaults.removeObject(forKey: key)
         }
+        if let account { ProactivePreferencesStore.shared.purge(account: account) }
         try? modelContext.delete(model: StoredMemoryItem.self)
         try? modelContext.save()
         auth.signOut()
@@ -11442,21 +11720,71 @@ private struct MeRow: Identifiable {
 enum ProactiveSettingsStore {
     private static let enabledPrefix = "velora.proactive.enabled."
     private static let stylePrefix = "velora.proactive.style."
+    private static let legacyOwnerKey = "velora.proactive.legacyOwner"
+
+    static var ownsLegacyPreferences: Bool {
+        guard let account = BackendAuth.sessionUserID else { return false }
+        return UserDefaults.standard.string(forKey: legacyOwnerKey) == account
+    }
 
     static func isEnabled(for companionId: String) -> Bool {
-        UserDefaults.standard.bool(forKey: enabledPrefix + companionId)
+        enabledValue(for: companionId) == true
+    }
+
+    static func wasDisabled(for companionId: String) -> Bool {
+        enabledValue(for: companionId) == false
+    }
+
+    private static func enabledValue(for companionId: String) -> Bool? {
+        read(prefix: enabledPrefix, companionId: companionId) as? Bool
     }
 
     static func setEnabled(_ enabled: Bool, for companionId: String) {
-        UserDefaults.standard.set(enabled, forKey: enabledPrefix + companionId)
+        write(enabled, prefix: enabledPrefix, companionId: companionId)
     }
 
     static func style(for companionId: String) -> String {
-        UserDefaults.standard.string(forKey: stylePrefix + companionId) ?? "balanced"
+        read(prefix: stylePrefix, companionId: companionId) as? String ?? "balanced"
     }
 
     static func setStyle(_ style: String, for companionId: String) {
-        UserDefaults.standard.set(style, forKey: stylePrefix + companionId)
+        write(style, prefix: stylePrefix, companionId: companionId)
+    }
+
+    static func claimLegacyPreferences(for account: String) {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: legacyOwnerKey) == nil { defaults.set(account, forKey: legacyOwnerKey) }
+    }
+
+    static func purge(account: String) {
+        let defaults = UserDefaults.standard
+        for prefix in [enabledPrefix, stylePrefix] {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix + account + ".") {
+                defaults.removeObject(forKey: key)
+            }
+            if defaults.string(forKey: legacyOwnerKey) == account {
+                for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+                    // Account-scoped keys have a UUID followed by a full stop.
+                    let suffix = key.dropFirst(prefix.count)
+                    let owner = suffix.split(separator: ".", maxSplits: 1).first.flatMap { UUID(uuidString: String($0)) }
+                    if owner == nil || !suffix.contains(".") { defaults.removeObject(forKey: key) }
+                }
+            }
+        }
+        if defaults.string(forKey: legacyOwnerKey) == account { defaults.removeObject(forKey: legacyOwnerKey) }
+    }
+
+    private static func read(prefix: String, companionId: String) -> Any? {
+        guard let account = BackendAuth.sessionUserID else { return nil }
+        let defaults = UserDefaults.standard
+        if let value = defaults.object(forKey: prefix + account + "." + companionId) { return value }
+        guard defaults.string(forKey: legacyOwnerKey) == account else { return nil }
+        return defaults.object(forKey: prefix + companionId)
+    }
+
+    private static func write(_ value: Any, prefix: String, companionId: String) {
+        guard let account = BackendAuth.sessionUserID else { return }
+        UserDefaults.standard.set(value, forKey: prefix + account + "." + companionId)
     }
 }
 
@@ -11579,6 +11907,15 @@ enum OfficialOverrideStore {
 }
 
 private extension CompanionProfile {
+    var proactiveProfile: ProactiveCompanion {
+        let avatar = publicAvatarReference
+        return ProactiveCompanion(
+            id: id, name: displayName, personality: systemPromptProfile, voiceID: voiceId,
+            avatarURL: URL(string: avatar)?.scheme == "https" ? avatar : nil,
+            visibility: isPubliclyVisible ? "public" : "private"
+        )
+    }
+
     /// Display name with the user's private nickname applied. Use for
     /// user-facing name text; keep `displayName` for prompts, sync,
     /// analytics, and anything another user could ever see.

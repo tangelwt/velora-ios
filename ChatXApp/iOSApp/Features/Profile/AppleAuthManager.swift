@@ -74,6 +74,8 @@ final class AppleAuthManager {
 
             Task {
                 await linkToServer(identityToken: identityToken, displayName: name ?? self.displayName, email: mail ?? self.email)
+                await ProactivePreferencesStore.shared.refresh()
+                await PushNotificationManager.shared.prepareRemoteNotifications()
                 await performRestore()
             }
 
@@ -99,6 +101,7 @@ final class AppleAuthManager {
 
     func signOut() {
         BackendSession.shared.clearCredentials()
+        ProactivePreferencesStore.shared.updateAccount()
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: userIdKey)
         defaults.removeObject(forKey: displayNameKey)
@@ -231,13 +234,6 @@ final class AppleAuthManager {
         }
         NotificationCenter.default.post(name: .didRestoreFavorites, object: nil)
 
-        for companion in (data.companions ?? []) where companion.proactive_enabled == true {
-            await PushNotificationManager.shared.setProactiveEnabled(
-                true,
-                companionId: companion.id,
-                style: companion.proactive_style ?? "balanced"
-            )
-        }
     }
 
     // Includes retired seeds (nyx, celeste) and the Live host (ivy) so stale

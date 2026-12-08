@@ -75,7 +75,6 @@ struct ChatXAppMain: App {
                     await refreshGatewaySession()
                     try? await container.compliance.refresh()
                     VideoJobManager.shared.bootstrap()
-                    await PushNotificationManager.shared.retryServerRegistrationIfNeeded()
                     AppEntitlements.shared.bind(
                         to: container.iapService,
                         billing: container.billingService
@@ -97,6 +96,14 @@ struct ChatXAppMain: App {
               let installationID = UUID(uuidString: PushNotificationManager.userId) else { return }
         do {
             _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            Task {
+                let proactive = ProactivePreferencesStore.shared
+                await proactive.refresh()
+                await PushNotificationManager.shared.prepareRemoteNotifications()
+                if let id = proactive.preferences?.companionID {
+                    await ProactiveInbox.shared.fetch(for: id)
+                }
+            }
         } catch {
             print("[Session] Bootstrap failed: \(error)")
         }

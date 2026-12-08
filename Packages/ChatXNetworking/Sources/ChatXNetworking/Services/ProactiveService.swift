@@ -2,12 +2,50 @@ import Foundation
 
 public final class ProactiveService: Sendable {
     private let baseURL: URL
+    private let authorizationHeader: @Sendable () -> String?
+    private let performRequest: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     public init(baseURL: URL = GatewayBaseURL.current) {
         self.baseURL = baseURL
+        self.authorizationHeader = { BackendAuth.authorizationHeader }
+        self.performRequest = { try await URLSession.shared.data(for: $0) }
     }
 
-    public func registerDevice(userId: String, apnsToken: String, timezone: String, tier: String, energyBalance: Int? = nil) async throws {
+    init(
+        baseURL: URL,
+        authorizationHeader: @escaping @Sendable () -> String?,
+        performRequest: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    ) {
+        self.baseURL = baseURL
+        self.authorizationHeader = authorizationHeader
+        self.performRequest = performRequest
+    }
+
+    /// A nil response identifies a deployed gateway without the V2 route.
+    public func preferences(expectedAccount: String? = nil) async throws -> ProactivePreferences? {
+        do {
+            return try await readPreferences(expectedAccount: expectedAccount)
+        } catch ProactiveError.serverError(404) {
+            return nil
+        }
+    }
+
+    public func updatePreferences(_ action: ProactivePreferenceAction, expectedAccount: String? = nil) async throws -> ProactivePreferences {
+        try await readPreferences(body: action.body, expectedAccount: expectedAccount)
+    }
+
+    private func readPreferences(body: [String: Any]? = nil, expectedAccount: String? = nil) async throws -> ProactivePreferences {
+        let data = try await requestData(
+            path: "v2/proactive/preferences", body: body, requiresAuthorization: true, expectedAccount: expectedAccount
+        )
+        let response = try JSONDecoder().decode(ProactivePreferencesResponse.self, from: data)
+        guard response.code == 0, let preferences = response.data else {
+            throw ProactiveError.serverError(response.code)
+        }
+        return preferences
+    }
+
+    public func registerDevice(userId: String, apnsToken: String, timezone: String, tier: String, energyBalance: Int? = nil, expectedAccount: String? = nil) async throws {
         var body: [String: Any] = [
             "user_id": userId,
             "apns_token": apnsToken,
@@ -16,7 +54,7 @@ public final class ProactiveService: Sendable {
             "apns_env": isProduction ? "production" : "sandbox"
         ]
         if let energyBalance { body["energy_balance"] = energyBalance }
-        try await post(path: "v1/device/register", body: body)
+        _ = try await requestData(path: "v1/device/register", body: body, expectedAccount: expectedAccount)
     }
 
     public func syncCompanions(userId: String, companions: [[String: String]]) async throws {
@@ -58,14 +96,14 @@ public final class ProactiveService: Sendable {
         try await post(path: "v1/proactive/config", body: body)
     }
 
-    public func fetchProactiveMessages(userId: String, companionId: String, since: String? = nil) async throws -> [ProactiveMessage] {
+    public func fetchProactiveMessages(userId: String, companionId: String, since: String? = nil, expectedAccount: String? = nil) async throws -> [ProactiveMessage] {
         var body: [String: String] = [
             "user_id": userId,
             "companion_id": companionId
         ]
         if let since { body["since"] = since }
 
-        let data = try await postData(path: "v1/proactive/messages", body: body)
+        let data = try await requestData(path: "v1/proactive/messages", body: body, expectedAccount: expectedAccount)
         let response = try JSONDecoder().decode(ProactiveMessagesResponse.self, from: data)
         return response.data?.messages ?? []
     }
@@ -205,8 +243,8 @@ public final class ProactiveService: Sendable {
 
     /// App-level notifications master switch — muted users are skipped by
     /// the server's proactive scheduler.
-    public func setPushMuted(userId: String, muted: Bool) async throws {
-        try await post(path: "v1/push/mute", body: ["user_id": userId, "muted": muted])
+    public func setPushMuted(userId: String, muted: Bool, expectedAccount: String? = nil) async throws {
+        _ = try await requestData(path: "v1/push/mute", body: ["user_id": userId, "muted": muted], expectedAccount: expectedAccount)
     }
 
     @discardableResult
@@ -215,21 +253,105 @@ public final class ProactiveService: Sendable {
     }
 
     private func postData(path: String, body: [String: Any]) async throws -> Data {
-        let url = baseURL.appendingPathComponent(path)
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BackendAuth.attach(to: &request)
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        try await requestData(path: path, body: body)
+    }
+
+    private func requestData(
+        path: String, body: [String: Any]?, requiresAuthorization: Bool = false, expectedAccount: String? = nil
+    ) async throws -> Data {
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        let header = authorizationHeader()
+        if (requiresAuthorization || expectedAccount != nil) && header == nil { throw ProactiveError.serverError(401) }
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        request.setValue(expectedAccount, forHTTPHeaderField: "X-Velora-Expected-Account")
+        request.httpMethod = body == nil ? "GET" : "POST"
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
         request.timeoutInterval = 15
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await performRequest(request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let http = response as? HTTPURLResponse
             throw ProactiveError.serverError(http?.statusCode ?? 0)
         }
         return data
     }
+}
+
+public struct ProactivePreferences: Decodable, Sendable, Equatable {
+    public enum Status: String, Decodable, Sendable {
+        case unconfigured, enabled, disabled
+    }
+
+    public let status: Status
+    public let companionID: String?
+    public let companionName: String?
+    public let disabledCompanionIDs: [String]
+    public let eligible: Bool
+    public let deviceRegistered: Bool
+    public let notificationsMuted: Bool
+
+    public var canOfferConsent: Bool { status == .unconfigured && eligible }
+
+    enum CodingKeys: String, CodingKey {
+        case status, eligible
+        case companionID = "companion_id"
+        case companionName = "companion_name"
+        case disabledCompanionIDs = "disabled_companion_ids"
+        case deviceRegistered = "device_registered"
+        case notificationsMuted = "notifications_muted"
+    }
+}
+
+public struct ProactiveCompanion: Sendable {
+    public let id: String
+    public let name: String
+    public let personality: String
+    public let voiceID: String
+    public let avatarURL: String?
+    public let visibility: String?
+
+    public init(id: String, name: String, personality: String, voiceID: String, avatarURL: String? = nil, visibility: String? = nil) {
+        self.id = id
+        self.name = name
+        self.personality = personality
+        self.voiceID = voiceID
+        self.avatarURL = avatarURL
+        self.visibility = visibility
+    }
+
+    fileprivate var body: [String: String] {
+        var fields = ["id": id, "name": name, "personality": personality, "voice_id": voiceID]
+        fields["avatar_url"] = avatarURL
+        fields["visibility"] = visibility
+        return fields
+    }
+}
+
+public enum ProactivePreferenceAction: Sendable {
+    case enable(ProactiveCompanion, style: String? = nil)
+    case disable
+    case disableRole(String)
+
+    fileprivate var body: [String: Any] {
+        switch self {
+        case let .enable(companion, style):
+            var fields: [String: Any] = ["action": "enable", "companion": companion.body]
+            fields["style"] = style
+            return fields
+        case .disable:
+            return ["action": "disable"]
+        case .disableRole(let id):
+            return ["action": "disable_role", "companion_id": id]
+        }
+    }
+}
+
+private struct ProactivePreferencesResponse: Decodable {
+    let code: Int
+    let data: ProactivePreferences?
 }
 
 public enum ProactiveError: Error, LocalizedError {
@@ -246,9 +368,50 @@ public struct ProactiveMessage: Codable, Sendable {
     public let id: String
     public let content: String
     public let media_type: String?
+    public let image_url: String?
     public let sent_at: String
     public let delivered: Bool?
     public let read_at: String?
+
+    public var canonicalID: String { id.lowercased() }
+}
+
+public struct ProactivePushPayload: Sendable {
+    public let companionID: String
+    public let messageID: String?
+    public let content: String?
+    public let imageURL: String?
+    public let recipientID: String?
+
+    public init?(_ userInfo: [AnyHashable: Any]) {
+        guard let payload = userInfo["velora"] as? [String: Any],
+              let companionID = payload["companion_id"] as? String, !companionID.isEmpty else { return nil }
+        let content = (payload["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let messageID = (payload["message_id"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        guard messageID != nil || content != nil else { return nil }
+        self.companionID = companionID
+        self.content = content
+        self.messageID = messageID
+        self.imageURL = payload["image_url"] as? String
+        self.recipientID = payload["user_id"] as? String
+    }
+}
+
+public struct ProactiveMessageIdentity: Codable, Equatable, Sendable {
+    public let id: String?
+    public let content: String
+    public let date: Date
+
+    public init(id: String?, content: String, date: Date) {
+        self.id = id
+        self.content = content
+        self.date = date
+    }
+
+    public func matches(_ other: Self) -> Bool {
+        if let id, let otherID = other.id { return id == otherID }
+        return content == other.content && abs(date.timeIntervalSince(other.date)) < 12 * 3_600
+    }
 }
 
 private struct ProactiveMessagesResponse: Codable {
