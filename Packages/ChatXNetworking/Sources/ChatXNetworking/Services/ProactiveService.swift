@@ -292,8 +292,29 @@ public struct ProactivePreferences: Decodable, Sendable, Equatable {
     public let eligible: Bool
     public let deviceRegistered: Bool
     public let notificationsMuted: Bool
+    private let enabledCompanionRecords: [ProactiveCompanionSummary]?
+    private let inboxCompanionRecords: [ProactiveCompanionSummary]?
+    private let mobileAlertsPreference: Bool?
 
-    public var canOfferConsent: Bool { status == .unconfigured && eligible }
+    public var supportsMultipleCompanions: Bool { enabledCompanionRecords != nil }
+    public var masterIsOn: Bool { supportsMultipleCompanions ? status != .disabled : status == .enabled }
+    public var mobileAlertsEnabled: Bool { mobileAlertsPreference ?? false }
+
+    public var enabledCompanions: [ProactiveCompanionSummary] {
+        if let enabledCompanionRecords { return enabledCompanionRecords }
+        return status == .enabled ? fallbackCompanion : []
+    }
+
+    public var inboxCompanions: [ProactiveCompanionSummary] { inboxCompanionRecords ?? fallbackCompanion }
+
+    public func isEnabled(for companionID: String) -> Bool {
+        !disabledCompanionIDs.contains(companionID) && enabledCompanions.contains { $0.id == companionID }
+    }
+
+    private var fallbackCompanion: [ProactiveCompanionSummary] {
+        guard let companionID else { return [] }
+        return [ProactiveCompanionSummary(id: companionID, name: companionName, lastMessageAt: nil)]
+    }
 
     enum CodingKeys: String, CodingKey {
         case status, eligible
@@ -302,10 +323,24 @@ public struct ProactivePreferences: Decodable, Sendable, Equatable {
         case disabledCompanionIDs = "disabled_companion_ids"
         case deviceRegistered = "device_registered"
         case notificationsMuted = "notifications_muted"
+        case enabledCompanionRecords = "enabled_companions"
+        case inboxCompanionRecords = "inbox_companions"
+        case mobileAlertsPreference = "mobile_alerts_enabled"
     }
 }
 
-public struct ProactiveCompanion: Sendable {
+public struct ProactiveCompanionSummary: Decodable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String?
+    public let lastMessageAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case lastMessageAt = "last_message_at"
+    }
+}
+
+public struct ProactiveCompanion: Codable, Sendable {
     public let id: String
     public let name: String
     public let personality: String
@@ -330,10 +365,64 @@ public struct ProactiveCompanion: Sendable {
     }
 }
 
+public struct ProactiveCompletedTurn: Codable, Sendable {
+    public let id: UUID
+    public let replyToMessageID: String?
+    private let userText: String?
+    private let assistantText: String?
+    private let receiptOnly: Bool?
+    private let completedAt: Date?
+
+    public init(id: UUID, userText: String?, assistantText: String?, replyToMessageID: String? = nil, receiptOnly: Bool? = nil, completedAt: Date? = nil) {
+        self.id = id
+        self.replyToMessageID = replyToMessageID.flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
+        self.receiptOnly = receiptOnly
+        self.completedAt = completedAt
+        self.userText = receiptOnly == true ? nil : Self.excerpt(userText)
+        self.assistantText = receiptOnly == true ? nil : Self.excerpt(assistantText)
+    }
+
+    public func withoutExcerpts(receiptOnly: Bool? = nil) -> Self {
+        Self(id: id, userText: nil, assistantText: nil, replyToMessageID: replyToMessageID,
+             receiptOnly: self.receiptOnly == true || receiptOnly == true ? true : nil, completedAt: completedAt)
+    }
+
+    public func withCompletedAt(_ date: Date) -> Self {
+        Self(id: id, userText: userText, assistantText: assistantText, replyToMessageID: replyToMessageID,
+             receiptOnly: receiptOnly, completedAt: date)
+    }
+
+    fileprivate var body: [String: Any] {
+        var fields: [String: Any] = ["id": id.uuidString.lowercased()]
+        fields["user_text"] = userText
+        fields["assistant_text"] = assistantText
+        fields["reply_to_message_id"] = replyToMessageID
+        fields["receipt_only"] = receiptOnly
+        fields["completed_at"] = completedAt?.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        return fields
+    }
+
+    private static func excerpt(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let prose = text.replacingOccurrences(
+            of: #"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.|data:|mailto:)\S+"#, with: " ", options: .regularExpression
+        ).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var byteCount = 0
+        let bounded = prose.prefix { character in
+            byteCount += String(character).utf8.count
+            return byteCount <= 240
+        }
+        return bounded.isEmpty ? nil : String(bounded)
+    }
+}
+
 public enum ProactivePreferenceAction: Sendable {
     case enable(ProactiveCompanion, style: String? = nil)
+    case chat(ProactiveCompanion, timezone: String, turn: ProactiveCompletedTurn)
     case disable
     case disableRole(String)
+    case resume
+    case setMobileAlerts(Bool)
 
     fileprivate var body: [String: Any] {
         switch self {
@@ -341,10 +430,16 @@ public enum ProactivePreferenceAction: Sendable {
             var fields: [String: Any] = ["action": "enable", "companion": companion.body]
             fields["style"] = style
             return fields
+        case let .chat(companion, timezone, turn):
+            return ["action": "chat", "companion": companion.body, "timezone": timezone, "turn": turn.body]
         case .disable:
             return ["action": "disable"]
         case .disableRole(let id):
             return ["action": "disable_role", "companion_id": id]
+        case .resume:
+            return ["action": "resume"]
+        case .setMobileAlerts(let enabled):
+            return ["action": "set_mobile_alerts", "enabled": enabled]
         }
     }
 }

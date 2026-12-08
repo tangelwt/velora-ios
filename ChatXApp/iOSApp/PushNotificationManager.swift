@@ -291,6 +291,7 @@ final class ProactiveInbox {
         var entries: [Entry] = []
         var deletedAt: Date?
         var since: String?
+        var readThrough: Date?
     }
 
     private struct PendingPush {
@@ -336,6 +337,19 @@ final class ProactiveInbox {
         await fetch(for: companionID, expectedAccount: BackendAuth.sessionUserID, push: nil)
     }
 
+    func sync(_ companions: [ProactiveCompanionSummary], expectedAccount: String?) async {
+        guard let account = expectedAccount else { return }
+        for companion in companions {
+            guard account == BackendAuth.sessionUserID, !Task.isCancelled else { return }
+            let thread = load(threadKey(account: account, companionID: companion.id))
+            if let latest = companion.lastMessageAt.flatMap(Self.serverDate),
+               latest <= max(thread.since.flatMap(Self.serverDate) ?? .distantPast, thread.deletedAt ?? .distantPast) {
+                continue
+            }
+            await fetch(for: companion.id, expectedAccount: account, push: nil)
+        }
+    }
+
     private func fetch(for companionID: String, expectedAccount: String?, push: PendingPush?) async {
         guard let account = expectedAccount, account == BackendAuth.sessionUserID else { return }
         let key = threadKey(account: account, companionID: companionID)
@@ -351,9 +365,6 @@ final class ProactiveInbox {
         }
         if let push { attachLegacyImage(from: push, account: account, companionID: companionID) }
         do {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let plainFormatter = ISO8601DateFormatter()
             var since = load(key).since
             while account == BackendAuth.sessionUserID {
                 let messages = try await service.fetchProactiveMessages(
@@ -361,7 +372,7 @@ final class ProactiveInbox {
                 )
                 guard account == BackendAuth.sessionUserID, let newest = messages.last?.sent_at, newest != since else { return }
                 let entries: [Entry] = messages.compactMap { message in
-                    guard let date = formatter.date(from: message.sent_at) ?? plainFormatter.date(from: message.sent_at) else { return nil }
+                    guard let date = Self.serverDate(message.sent_at) else { return nil }
                     let identity = ProactiveMessageIdentity(id: message.canonicalID, content: message.content, date: date)
                     return Entry(identity: identity, imageURL: message.image_url)
                 }
@@ -373,6 +384,35 @@ final class ProactiveInbox {
         } catch {
             // Push and previously fetched messages remain available on the device.
         }
+    }
+
+    private static func serverDate(_ value: String) -> Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+            ?? (try? Date.ISO8601FormatStyle().parse(value))
+    }
+
+    func hasUnreadMessages(for companionID: String) -> Bool {
+        _ = revision
+        guard let account = BackendAuth.sessionUserID else { return false }
+        let thread = load(threadKey(account: account, companionID: companionID))
+        guard let latest = thread.entries.last?.identity.date else { return false }
+        return latest > (thread.readThrough ?? .distantPast)
+    }
+
+    func markOpened(_ companionID: String) {
+        guard let account = BackendAuth.sessionUserID else { return }
+        let key = threadKey(account: account, companionID: companionID)
+        var thread = load(key)
+        guard let latest = thread.entries.last?.identity.date, latest > (thread.readThrough ?? .distantPast) else { return }
+        thread.readThrough = latest
+        persist(thread, key: key)
+    }
+
+    func recentReplyTarget(_ messageID: String, for companionID: String, now: Date = .now) -> String? {
+        guard let account = BackendAuth.sessionUserID,
+              let latest = load(threadKey(account: account, companionID: companionID)).entries.last?.identity,
+              latest.id == messageID, latest.date <= now, now.timeIntervalSince(latest.date) <= 72 * 3_600 else { return nil }
+        return latest.id
     }
 
     func merge(_ messages: [FigmaChatMessage], for companionID: String) -> [FigmaChatMessage] {
@@ -403,7 +443,10 @@ final class ProactiveInbox {
             }
             while merged.contains(where: { $0.id == id }) { id += 1 }
             let time = FigmaChatMessage.currentTimeString(date: identity.date)
-            merged.append(FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: time, isProactiveInboxMessage: true))
+            merged.append(FigmaChatMessage(
+                id: id, fromUser: false, kind: .text(text), time: time,
+                isProactiveInboxMessage: true, proactiveMessageID: identity.id
+            ))
             if let url = entry.imageURL {
                 var photoID = id + 1
                 while merged.contains(where: { $0.id == photoID }) { photoID += 1 }
@@ -493,10 +536,22 @@ final class ProactiveInbox {
 final class ProactivePreferencesStore {
     static let shared = ProactivePreferencesStore()
 
+    private struct PendingChat: Codable {
+        let companion: ProactiveCompanion
+        let timezone: String
+        var turn: ProactiveCompletedTurn
+        let completedAt: Date
+        var receiptOnly: Bool?
+    }
+
     private let service = ProactiveService()
     private(set) var account: String?
+    private var accountVersion = UUID()
     private var generation = UUID()
     private var refreshTask: Task<Void, Never>?
+    private var pendingChats: [PendingChat] = []
+    private var isSendingChats = false
+    private var shouldRefreshAfterSaving = false
     private(set) var preferences: ProactivePreferences?
     private(set) var isLegacy = false
     private(set) var isSaving = false
@@ -505,10 +560,11 @@ final class ProactivePreferencesStore {
     private(set) var deviceRegistered = false
     private(set) var chattedCompanions: [CompanionProfile] = []
 
-    private var consentKey: String? { account.map { "velora.proactive.consentOffered." + $0 } }
+    private var explanationKey: String? { account.map { "velora.proactive.defaultExplained." + $0 } }
     private var declineKey: String? { account.map { "velora.proactive.pendingDecline." + $0 } }
 
     private func chatKey(_ account: String) -> String { "velora.proactive.chattedCompanions." + account }
+    private func queueKey(_ account: String) -> String { "velora.proactive.completedTurns." + account }
 
     func updatePermission(_ status: UNAuthorizationStatus) {
         authorizationStatus = status
@@ -531,7 +587,7 @@ final class ProactivePreferencesStore {
             if preferences.status == .disabled {
                 UserDefaults.standard.removeObject(forKey: declineKey)
             } else {
-                _ = await save(.disable)
+                _ = await save(.disable, trackOptOut: false)
             }
         }
     }
@@ -543,6 +599,7 @@ final class ProactivePreferencesStore {
             guard generation == self.generation, account == BackendAuth.sessionUserID else { return }
             preferences = result
             isLegacy = result == nil
+            reconcilePendingChats(using: result, account: account)
             deviceRegistered = PushNotificationManager.shared.registeredForCurrentAccount
             hasError = false
         } catch {
@@ -555,10 +612,19 @@ final class ProactivePreferencesStore {
         let newAccount = BackendAuth.sessionUserID
         guard account != newAccount else { return }
         account = newAccount
+        accountVersion = UUID()
         if let newAccount { ProactiveSettingsStore.claimLegacyPreferences(for: newAccount) }
         generation = UUID()
         refreshTask?.cancel()
         refreshTask = nil
+        pendingChats.removeAll()
+        if let newAccount, let data = UserDefaults.standard.data(forKey: queueKey(newAccount)),
+           let queue = try? JSONDecoder().decode([PendingChat].self, from: data) {
+            pendingChats = Array(queue.suffix(20))
+            discardExpiredChats(account: newAccount)
+        }
+        isSendingChats = false
+        shouldRefreshAfterSaving = false
         preferences = nil
         isLegacy = false
         isSaving = false
@@ -576,58 +642,179 @@ final class ProactivePreferencesStore {
     func purge(account: String) {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: chatKey(account))
+        defaults.removeObject(forKey: queueKey(account))
         defaults.removeObject(forKey: "velora.proactive.consentOffered." + account)
         defaults.removeObject(forKey: "velora.proactive.pendingDecline." + account)
+        defaults.removeObject(forKey: "velora.proactive.defaultExplained." + account)
         ProactiveSettingsStore.purge(account: account)
         ProactiveInbox.shared.purge(account: account)
         updateAccount()
     }
 
-    func recordChat(with companion: CompanionProfile) {
+    func recordCompletedChat(with companion: CompanionProfile, turn: ProactiveCompletedTurn, expectedAccount: String) async {
         updateAccount()
-        guard let account else { return }
+        guard account == expectedAccount else { return }
         var updated = chattedCompanions.filter { $0.id != companion.id }
         updated.insert(companion, at: 0)
         chattedCompanions = Array(updated.prefix(64))
         if let data = try? JSONEncoder().encode(chattedCompanions) {
-            UserDefaults.standard.set(data, forKey: chatKey(account))
+            UserDefaults.standard.set(data, forKey: chatKey(expectedAccount))
+        }
+        let legacyOff = ProactiveSettingsStore.wasDisabled(for: companion.id)
+        let isOff = legacyOff || preferences.map { !allowsChatExcerpts($0, for: companion.id) } == true
+        guard !isOff || turn.replyToMessageID != nil || legacyOff else { return }
+        pendingChats.append(PendingChat(
+            companion: companion.proactiveProfile, timezone: TimeZone.current.identifier,
+            turn: preferences != nil && !isOff ? turn : turn.withoutExcerpts(receiptOnly: isOff ? true : nil),
+            completedAt: .now, receiptOnly: isOff ? true : nil
+        ))
+        if pendingChats.count > 20 { pendingChats.removeFirst() }
+        persistPendingChats(account: expectedAccount)
+        await retryCompletedChats()
+    }
+
+    func retryCompletedChats() async {
+        guard !pendingChats.isEmpty, !isSendingChats, let account, account == BackendAuth.sessionUserID else { return }
+        let accountVersion = self.accountVersion
+        isSendingChats = true
+        defer { if accountVersion == self.accountVersion { isSendingChats = false } }
+        discardExpiredChats(account: account)
+        if preferences?.eligible != true, !isLegacy { await refresh() }
+        guard accountVersion == self.accountVersion, account == BackendAuth.sessionUserID else { return }
+        if isLegacy || preferences?.supportsMultipleCompanions == false {
+            pendingChats.removeAll()
+            persistPendingChats(account: account)
+            return
+        }
+        guard preferences != nil else { return }
+
+        while let chat = pendingChats.first, let preferences,
+              accountVersion == self.accountVersion, account == BackendAuth.sessionUserID {
+            if preferences.eligible, ProactiveSettingsStore.wasDisabled(for: chat.companion.id),
+               !preferences.disabledCompanionIDs.contains(chat.companion.id) {
+                let saved = await save(.disableRole(chat.companion.id), expectedAccount: account, trackOptOut: false)
+                guard saved, self.preferences?.disabledCompanionIDs.contains(chat.companion.id) == true else { return }
+                continue
+            }
+            let receiptOnly = chat.receiptOnly == true || !allowsChatExcerpts(preferences, for: chat.companion.id)
+            if receiptOnly, chat.turn.replyToMessageID == nil {
+                pendingChats.removeFirst()
+                persistPendingChats(account: account)
+                continue
+            }
+            let generation = self.generation
+            let turn = receiptOnly ? chat.turn.withoutExcerpts(receiptOnly: true) : chat.turn
+            let action = ProactivePreferenceAction.chat(chat.companion, timezone: chat.timezone, turn: turn.withCompletedAt(chat.completedAt))
+            do {
+                let result = try await service.updatePreferences(action, expectedAccount: account)
+                guard accountVersion == self.accountVersion, account == BackendAuth.sessionUserID else { return }
+                pendingChats.removeAll { $0.turn.id == chat.turn.id }
+                persistPendingChats(account: account)
+                if !isSaving, generation == self.generation {
+                    self.generation = UUID()
+                    refreshTask?.cancel()
+                    refreshTask = nil
+                    self.preferences = result
+                    reconcilePendingChats(using: result, account: account)
+                } else if isSaving {
+                    shouldRefreshAfterSaving = true
+                } else {
+                    await refresh()
+                }
+            } catch ProactiveError.serverError(let status) where status == 400 || status == 403 || status == 404 || status == 422 {
+                guard accountVersion == self.accountVersion, account == BackendAuth.sessionUserID else { return }
+                pendingChats.removeAll { $0.turn.id == chat.turn.id }
+                persistPendingChats(account: account)
+            } catch {
+                return
+            }
         }
     }
 
-    func canOfferConsent() -> Bool {
-        guard let consentKey, account == BackendAuth.sessionUserID, !hasError else { return false }
-        return preferences?.canOfferConsent == true && !UserDefaults.standard.bool(forKey: consentKey)
+    private func allowsChatExcerpts(_ preferences: ProactivePreferences, for companionID: String) -> Bool {
+        preferences.supportsMultipleCompanions && preferences.eligible && preferences.masterIsOn
+            && !preferences.disabledCompanionIDs.contains(companionID)
+            && !ProactiveSettingsStore.wasDisabled(for: companionID)
     }
 
-    func markConsentOffered() {
-        if let consentKey { UserDefaults.standard.set(true, forKey: consentKey) }
+    private func reconcilePendingChats(using preferences: ProactivePreferences?, account: String) {
+        if let preferences, preferences.supportsMultipleCompanions {
+            for index in pendingChats.indices where !allowsChatExcerpts(preferences, for: pendingChats[index].companion.id) {
+                pendingChats[index].receiptOnly = true
+                pendingChats[index].turn = pendingChats[index].turn.withoutExcerpts(receiptOnly: true)
+            }
+            pendingChats.removeAll {
+                guard $0.receiptOnly == true, $0.turn.replyToMessageID == nil else { return false }
+                let id = $0.companion.id
+                return !preferences.eligible || preferences.disabledCompanionIDs.contains(id) || !ProactiveSettingsStore.wasDisabled(for: id)
+            }
+        } else {
+            pendingChats.removeAll()
+        }
+        discardExpiredChats(account: account)
     }
 
-    func declineConsent() async {
-        guard account == BackendAuth.sessionUserID, let declineKey else { return }
-        UserDefaults.standard.set(true, forKey: declineKey)
-        _ = await save(.disable)
+    private func discardExpiredChats(account: String) {
+        let cutoff = Date.now.addingTimeInterval(-72 * 3_600)
+        pendingChats.removeAll { $0.completedAt < cutoff }
+        persistPendingChats(account: account)
     }
 
-    func save(_ action: ProactivePreferenceAction, expectedAccount: String? = nil) async -> Bool {
+    private func persistPendingChats(account: String) {
+        if pendingChats.isEmpty {
+            UserDefaults.standard.removeObject(forKey: queueKey(account))
+        } else if let data = try? JSONEncoder().encode(pendingChats) {
+            UserDefaults.standard.set(data, forKey: queueKey(account))
+        }
+    }
+
+    func markDefaultsExplained(for companionID: String) -> Bool {
+        guard let explanationKey, account == BackendAuth.sessionUserID,
+              let preferences, preferences.supportsMultipleCompanions, preferences.eligible,
+              preferences.masterIsOn, preferences.isEnabled(for: companionID),
+              !UserDefaults.standard.bool(forKey: explanationKey) else { return false }
+        UserDefaults.standard.set(true, forKey: explanationKey)
+        return true
+    }
+
+    func save(_ action: ProactivePreferenceAction, expectedAccount: String? = nil, trackOptOut: Bool = true) async -> Bool {
         updateAccount()
         guard let account, expectedAccount == nil || account == expectedAccount,
-              preferences != nil, !isSaving else { return false }
+              let previous = preferences, !isSaving else { return false }
         generation = UUID()
         let generation = generation
         refreshTask?.cancel()
         refreshTask = nil
         isSaving = true
         defer {
-            if generation == self.generation { isSaving = false }
+            if generation == self.generation {
+                isSaving = false
+                if shouldRefreshAfterSaving {
+                    shouldRefreshAfterSaving = false
+                    Task { await refresh() }
+                }
+                if !pendingChats.isEmpty, !isSendingChats { Task { await retryCompletedChats() } }
+            }
         }
         do {
             let result = try await service.updatePreferences(action, expectedAccount: account)
             guard generation == self.generation, account == BackendAuth.sessionUserID else { return false }
             preferences = result
+            if case .enable(let companion, _) = action, result.isEnabled(for: companion.id) {
+                ProactiveSettingsStore.setEnabled(true, for: companion.id)
+            }
+            reconcilePendingChats(using: result, account: account)
             deviceRegistered = PushNotificationManager.shared.registeredForCurrentAccount
             hasError = false
             if let declineKey { UserDefaults.standard.removeObject(forKey: declineKey) }
+            switch action {
+            case .disable where trackOptOut && previous.masterIsOn && !result.masterIsOn:
+                VeloraAnalytics.proactiveMessagesTurnedOff(scope: "all")
+            case .disableRole(let id) where trackOptOut && previous.isEnabled(for: id) && !result.isEnabled(for: id):
+                VeloraAnalytics.proactiveMessagesTurnedOff(scope: "role")
+            default:
+                break
+            }
             return true
         } catch {
             guard generation == self.generation, account == BackendAuth.sessionUserID else { return false }

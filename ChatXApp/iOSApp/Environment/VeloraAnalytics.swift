@@ -48,7 +48,15 @@ enum VeloraAnalytics {
     }
 
     static func proactiveDisabled(companionId: String) {
-        log("proactive_disabled")
+        proactiveMessagesTurnedOff(scope: "role")
+    }
+
+    static func proactiveMessagesTurnedOff(scope: String) {
+        log("proactive_disabled", ["scope": scope])
+    }
+
+    static func proactiveFollowUpChat() {
+        log("proactive_follow_up_chat")
     }
 
     static func proactivePushOpened(companionId: String) {

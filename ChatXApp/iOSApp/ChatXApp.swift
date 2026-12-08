@@ -99,9 +99,10 @@ struct ChatXAppMain: App {
             Task {
                 let proactive = ProactivePreferencesStore.shared
                 await proactive.refresh()
+                await proactive.retryCompletedChats()
                 await PushNotificationManager.shared.prepareRemoteNotifications()
-                if let id = proactive.preferences?.companionID {
-                    await ProactiveInbox.shared.fetch(for: id)
+                if let preferences = proactive.preferences {
+                    await ProactiveInbox.shared.sync(preferences.inboxCompanions, expectedAccount: proactive.account)
                 }
             }
         } catch {

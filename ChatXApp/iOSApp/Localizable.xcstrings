@@ -23335,6 +23335,176 @@
           }
         }
       }
+    },
+    "Unread proactive messages" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes proactivos sin leer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未読のメッセージ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "읽지 않은 먼저 보낸 메시지"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensagens proativas não lidas"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未讀的主動訊息"
+          }
+        }
+      }
+    },
+    "Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los personajes con quienes chateas pueden escribirte primero. Puedes desactivarlo en Ajustes de cuenta o en el perfil de cada personaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットした相手から先にメッセージが届くことがあります。アカウント設定や相手のプロフィールでオフにできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대화한 캐릭터가 먼저 메시지를 보낼 수 있어요. 계정 설정이나 캐릭터 프로필에서 끌 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personagens com quem você conversa podem enviar mensagens primeiro. Desative nas configurações da conta ou no perfil do personagem."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "和你聊過的角色可以主動傳訊息。你可以在帳號設定或角色個人頁面關閉。"
+          }
+        }
+      }
+    },
+    "Proactive messages are paused in Account Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los mensajes proactivos están pausados en Ajustes de cuenta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウント設定で相手からのメッセージを一時停止しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정 설정에서 먼저 보내는 메시지가 일시 중지되어 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As mensagens proativas estão pausadas nas configurações da conta."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主動訊息已在帳號設定中暫停。"
+          }
+        }
+      }
+    },
+    "Phone notifications for proactive messages" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notificaciones móviles de mensajes proactivos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相手からのメッセージのプッシュ通知"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 보낸 메시지의 휴대폰 알림"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notificações no celular para mensagens proativas"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主動訊息的手機通知"
+          }
+        }
+      }
+    },
+    "Only chat history is available for this companion." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo está disponible el historial de chat de este personaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この相手のチャット履歴のみ表示できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 캐릭터의 대화 기록만 볼 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só o histórico de conversa deste personagem está disponível."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此角色僅提供聊天記錄。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

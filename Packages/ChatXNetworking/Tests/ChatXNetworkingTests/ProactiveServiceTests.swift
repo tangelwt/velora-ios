@@ -3,6 +3,97 @@ import XCTest
 @testable import ChatXNetworking
 
 final class ProactiveServiceTests: XCTestCase {
+    func testMultiRolePreferencesKeepPausedRolesAndInboxHistoryDistinct() async throws {
+        let service = service { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), "account-id")
+            return try Self.response(request, json: #"{"code":0,"data":{"status":"disabled","disabled_companion_ids":["ivy"],"eligible":true,"device_registered":true,"notifications_muted":false,"mobile_alerts_enabled":false,"enabled_companions":[{"id":"ren","name":"Ren"},{"id":"yuki","name":"Yuki"}],"inbox_companions":[{"id":"ivy","name":"Ivy","last_message_at":"2026-12-08T10:00:00.000Z"}]}}"#)
+        }
+        let loaded = try await service.preferences(expectedAccount: "account-id")
+        let preferences = try XCTUnwrap(loaded)
+
+        XCTAssertTrue(preferences.supportsMultipleCompanions)
+        XCTAssertEqual(preferences.status, .disabled)
+        XCTAssertTrue(preferences.isEnabled(for: "ren"))
+        XCTAssertTrue(preferences.isEnabled(for: "yuki"))
+        XCTAssertFalse(preferences.isEnabled(for: "ivy"))
+        XCTAssertEqual(preferences.inboxCompanions.first?.id, "ivy")
+        XCTAssertEqual(preferences.inboxCompanions.first?.lastMessageAt, "2026-12-08T10:00:00.000Z")
+        XCTAssertFalse(preferences.mobileAlertsEnabled)
+    }
+
+    func testChatSendsOnlyBoundedTextAndStableTurnAndReplyIDs() async throws {
+        let turnID = UUID(uuidString: "ce8b3ce7-6cb0-496d-bcea-4c1cd8f1214b")!
+        let messageID = "43c24188-a6a8-4041-998b-9d459c794b1e"
+        let service = service { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), "account-id")
+            let body = try XCTUnwrap(request.httpBody)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(Set(object.keys), ["action", "companion", "timezone", "turn"])
+            XCTAssertEqual(object["action"] as? String, "chat")
+            XCTAssertEqual(object["timezone"] as? String, "Asia/Shanghai")
+            let turn = try XCTUnwrap(object["turn"] as? [String: String])
+            XCTAssertEqual(turn["id"], turnID.uuidString.lowercased())
+            XCTAssertEqual(turn["reply_to_message_id"], messageID)
+            XCTAssertEqual(turn["user_text"], "Let's discuss music")
+            let excerpt = try XCTUnwrap(turn["assistant_text"])
+            XCTAssertLessThanOrEqual(excerpt.utf8.count, 240)
+            XCTAssertFalse(excerpt.contains("example.test"))
+            return try Self.response(request, json: Self.legacyDisabled)
+        }
+
+        let turn = ProactiveCompletedTurn(id: turnID, userText: "Let's discuss https://example.test/image music",
+                                          assistantText: "www.example.test " + String(repeating: "音", count: 800),
+                                          replyToMessageID: messageID)
+        let profile = ProactiveCompanion(id: "ren", name: "Ren", personality: "Warm", voiceID: "voice")
+        _ = try await service.updatePreferences(.chat(profile, timezone: "Asia/Shanghai", turn: turn), expectedAccount: "account-id")
+    }
+
+    func testPhotoTurnCanOmitTextAndSettingsActionsStayIndependent() async throws {
+        let profile = ProactiveCompanion(id: "ren", name: "Ren", personality: "Warm", voiceID: "voice")
+        let turn = ProactiveCompletedTurn(id: UUID(), userText: nil, assistantText: "data:image/png;base64,ABCD")
+        let actions: [(ProactivePreferenceAction, String)] = [
+            (.chat(profile, timezone: "UTC", turn: turn), "chat"), (.resume, "resume"),
+            (.setMobileAlerts(false), "set_mobile_alerts")
+        ]
+        for (action, actionName) in actions {
+            let service = service { request in
+                let body = try XCTUnwrap(request.httpBody)
+                let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                XCTAssertEqual(object["action"] as? String, actionName)
+                switch actionName {
+                case "chat": XCTAssertEqual((object["turn"] as? [String: String])?.keys.sorted(), ["id"])
+                case "resume": XCTAssertEqual(Set(object.keys), ["action"])
+                default: XCTAssertEqual(object["enabled"] as? Bool, false)
+                }
+                return try Self.response(request, json: Self.legacyDisabled)
+            }
+            _ = try await service.updatePreferences(action)
+        }
+    }
+
+    func testOptOutKeepsOnlyReceiptIdentifiers() async throws {
+        let id = UUID()
+        let replyID = UUID().uuidString.lowercased()
+        let completedAt = Date(timeIntervalSince1970: 1_797_000_000)
+        let turn = ProactiveCompletedTurn(id: id, userText: "private", assistantText: "also private", replyToMessageID: replyID)
+        let service = service { request in
+            let body = try XCTUnwrap(request.httpBody)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let receipt = try XCTUnwrap(object["turn"] as? [String: Any])
+            XCTAssertEqual(Set(receipt.keys), ["id", "reply_to_message_id", "receipt_only", "completed_at"])
+            XCTAssertEqual(receipt["id"] as? String, id.uuidString.lowercased())
+            XCTAssertEqual(receipt["reply_to_message_id"] as? String, replyID)
+            XCTAssertEqual(receipt["receipt_only"] as? Bool, true)
+            let timestamp = try XCTUnwrap(receipt["completed_at"] as? String)
+            XCTAssertEqual(try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp), completedAt)
+            return try Self.response(request, json: Self.legacyDisabled)
+        }
+        let profile = ProactiveCompanion(id: "ren", name: "Ren", personality: "Warm", voiceID: "voice")
+        _ = try await service.updatePreferences(.chat(profile, timezone: "UTC", turn: turn.withoutExcerpts(receiptOnly: true).withCompletedAt(completedAt)))
+    }
+
+    private static let legacyDisabled = #"{"code":0,"data":{"status":"disabled","companion_id":null,"companion_name":null,"disabled_companion_ids":["ren"],"eligible":true,"device_registered":false,"notifications_muted":false}}"#
+
     func testAuthenticatedPreferencesPreserveAccountOptOutRegardlessOfEligibility() async throws {
         let service = service { request in
             XCTAssertEqual(request.httpMethod, "GET")
@@ -14,7 +105,7 @@ final class ProactiveServiceTests: XCTestCase {
         let result = try await service.preferences()
 
         XCTAssertEqual(result?.status, .disabled)
-        XCTAssertEqual(result?.canOfferConsent, false)
+        XCTAssertEqual(result?.supportsMultipleCompanions, false)
         XCTAssertEqual(result?.disabledCompanionIDs, ["ren"])
         XCTAssertEqual(result?.deviceRegistered, false)
         XCTAssertEqual(result?.notificationsMuted, true)
@@ -55,7 +146,7 @@ final class ProactiveServiceTests: XCTestCase {
 
         XCTAssertEqual(result.companionID, "ren")
         XCTAssertEqual(result.companionName, "Ren")
-        XCTAssertFalse(result.canOfferConsent)
+        XCTAssertTrue(result.isEnabled(for: "ren"))
     }
 
     func testDisableActionsUseDistinctPayloads() async throws {
