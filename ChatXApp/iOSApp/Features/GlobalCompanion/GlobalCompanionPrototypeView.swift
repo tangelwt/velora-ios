@@ -7425,9 +7425,9 @@ private struct CreateOptionTile: View {
                 )
             )
             .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.25), radius: isSelected ? 14 : 10, x: 0, y: 4)
-            .offset(y: isSelected ? -3 : 0)
         }
         .buttonStyle(VeloraPressButtonStyle())
+        .offset(y: isSelected ? -3 : 0)
         .overlay(alignment: .topTrailing) {
             if isSelected {
                 VeloraCheckBadge()
@@ -12584,14 +12584,16 @@ private struct SettingsScreen: View {
                         .buttonStyle(VeloraPressButtonStyle())
                         if index < rows.count - 1 {
                             Divider()
-                                .overlay(Color.white.opacity(0.08))
-                                .padding(.leading, 68)
+                                .overlay(VeloraRedesign.border)
+                                .padding(.leading, 60)
                                 .padding(.trailing, 16)
                         }
                     }
                 }
-                .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VeloraRedesign.topGloss))
+                .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
                 .padding(.horizontal, 16)
                 if hiddenCount > 0 {
                     Button { showRestoreHiddenAlert = true } label: {
@@ -12702,31 +12704,42 @@ private struct SettingsScreen: View {
     }
 
     private func settingsRow(_ row: MeRow) -> some View {
-        // iOS-Settings-style icon tile: white glyph on a vivid color.
-        // Taller rows since the menu slimmed to 4 items (owner 2026-07-17).
-        // The row itself is content-only now: the five rows share one
-        // glass card with dividers (see body).
-        HStack(spacing: 14) {
+        // Draft menu row (checklist §6.4): 32pt glass icon tile with a
+        // soft metallic glyph, 15pt/600 label, 14pt value, 12pt faint
+        // chevron. The saturated solid-colour tiles are gone.
+        HStack(spacing: 12) {
             Image(systemName: row.systemImage)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .background(row.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(row.color)
+                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                .frame(width: 32, height: 32)
+                .background(
+                    LinearGradient(
+                        colors: [.white.opacity(0.14), .white.opacity(0.03)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(VeloraRedesign.topGloss))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 12, x: 0, y: 5)
             Text(row.label)
-                .font(.system(size: 15.5, weight: .medium))
+                .font(VeloraRedesign.sans(15, .semibold))
+                .tracking(-0.15)
                 .foregroundStyle(VeloraRedesign.text)
             Spacer()
             if let value = row.value {
                 Text(value)
-                    .font(.system(size: 13))
+                    .font(VeloraRedesign.sans(14, row.accent ? .bold : .medium))
                     .foregroundStyle(row.accent ? VeloraRedesign.rose : VeloraRedesign.textSecondary)
+                    .monospacedDigit()
             }
             Image(systemName: "chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.rose.opacity(0.8))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(VeloraRedesign.textMuted.opacity(0.75))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 19)
+        .padding(.vertical, 12)
     }
 }
 
@@ -12774,6 +12787,146 @@ private struct FigmaBackHeader: View {
     }
 }
 
+/// Big gold Pro card on Me (checklist §6.2): gold gradient, top gloss,
+/// bottom inner shade, diagonal sheen, champagne price options with the
+/// yearly plan selected by default. Prices come from StoreKit via
+/// `runtime.displayPrice` — the same source as the paywall — nothing is
+/// hardcoded and no purchase happens here: the CTA opens the paywall,
+/// where StoreKit owns the transaction. Shown only to non-paying users
+/// (same condition as the Upgrade button in the identity block).
+private struct MeProCard: View {
+    let runtime: VeloraRuntimeState
+    let onNavigate: (VeloraScreen) -> Void
+
+    @State private var selectedYearly = true
+
+    /// Draft gold (150deg): #FFF3D6, #F2CF92 34%, #DFA94F 62%,
+    /// #C98D33 85%, #EEC27E.
+    private static let goldGradient = LinearGradient(
+        stops: [
+            .init(color: Color(hex: 0xFFF3D6), location: 0.0),
+            .init(color: Color(hex: 0xF2CF92), location: 0.34),
+            .init(color: Color(hex: 0xDFA94F), location: 0.62),
+            .init(color: Color(hex: 0xC98D33), location: 0.85),
+            .init(color: Color(hex: 0xEEC27E), location: 1.0)
+        ],
+        startPoint: UnitPoint(x: 0.2, y: 0.0), endPoint: UnitPoint(x: 0.8, y: 1.0)
+    )
+
+    /// Diagonal sheen (115deg): transparent 30%, white .55 at 46%,
+    /// transparent 60%.
+    private static let sheenGradient = LinearGradient(
+        stops: [
+            .init(color: .clear, location: 0.30),
+            .init(color: .white.opacity(0.55), location: 0.46),
+            .init(color: .clear, location: 0.60)
+        ],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
+    /// Top gloss (inset 0 2px 0 white .95, softened into a short fade)
+    /// and bottom inner shade (inset 0 -4px 10px dark gold .45).
+    private static let cardTopGloss = LinearGradient(
+        stops: [
+            .init(color: .white.opacity(0.55), location: 0.0),
+            .init(color: .clear, location: 0.35)
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
+    private static let cardBottomShade = LinearGradient(
+        stops: [
+            .init(color: .clear, location: 0.65),
+            .init(color: Color(hex: 0x82550F).opacity(0.45), location: 1.0)
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
+
+    private var monthlyPrice: String {
+        runtime.displayPrice(for: IAPProductCatalog.proMonthly) ?? "—"
+    }
+
+    private var yearlyPrice: String {
+        runtime.displayPrice(for: IAPProductCatalog.proYearly) ?? "—"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("VELORA PRO")
+                .font(VeloraRedesign.display(34, .semibold))
+                .tracking(4.76)
+                .foregroundStyle(Color(hex: 0x3D2708))
+            Text("Unlimited companions, her voice, her photos, and she messages first. Seven days free — cancel anytime.")
+                .font(VeloraRedesign.sans(13.5, .semibold))
+                .foregroundStyle(Color(hex: 0x5C3D10))
+                .lineSpacing(13.5 * 0.65)
+                .padding(.top, 9)
+            HStack(spacing: 10) {
+                priceOption(price: monthlyPrice, note: "per month", isYearly: false)
+                priceOption(price: yearlyPrice, note: "per year · save 33%", isYearly: true)
+            }
+            .padding(.top, 18)
+            // The draft has no CTA on this card; the app needs a way into
+            // the paywall, so the card carries one rose-gold button that
+            // opens it. The price selection above is visual only.
+            Button { onNavigate(.paywall) } label: {
+                Text("Get Velora Pro")
+                    .font(VeloraRedesign.sans(15.5, .bold))
+                    .foregroundStyle(VeloraRedesign.ctaText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                    .background(Capsule().fill(VeloraRedesign.topGloss))
+                    .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
+            }
+            .buttonStyle(VeloraPressButtonStyle())
+            .padding(.top, 14)
+        }
+        .padding(EdgeInsets(top: 23, leading: 21, bottom: 20, trailing: 21))
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Self.goldGradient)
+                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Self.cardTopGloss)
+                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Self.cardBottomShade)
+                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Self.sheenGradient)
+            }
+        }
+        .shadow(color: Color(hex: 0xC98D33).opacity(0.42), radius: 54, x: 0, y: 30)
+    }
+
+    private func priceOption(price: String, note: String, isYearly: Bool) -> some View {
+        let isSelected = selectedYearly == isYearly
+        return Button { selectedYearly = isYearly } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(price)
+                    .font(VeloraRedesign.sans(19, .bold))
+                    .foregroundStyle(Color(hex: 0x3D2708))
+                Text(note)
+                    .font(VeloraRedesign.sans(11.5, .bold))
+                    .foregroundStyle(Color(hex: 0x6D4A14))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(EdgeInsets(top: 14, leading: 15, bottom: 14, trailing: 15))
+            .background(
+                LinearGradient(
+                    colors: [.white.opacity(0.62), .white.opacity(0.28)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 19, style: .continuous)
+            )
+            .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(
+                RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(
+                    isSelected ? AnyShapeStyle(Color(hex: 0x7A5210)) : AnyShapeStyle(Color.white.opacity(0.75)),
+                    lineWidth: isSelected ? 2.5 : 1
+                )
+            )
+            .shadow(color: Color(hex: 0x82550F).opacity(0.3), radius: 24, x: 0, y: 12)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct MeScreen: View {
     let runtime: VeloraRuntimeState
     let companions: [CompanionProfile]
@@ -12793,6 +12946,14 @@ private struct MeScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
                     identityBlock
+                    // Big gold Pro card (checklist §6.2). Paying Pro
+                    // subscribers don't get an upsell — same condition as
+                    // the Upgrade button in the identity block.
+                    if runtime.tier != .pro || runtime.isTrialPro {
+                        MeProCard(runtime: runtime, onNavigate: onNavigate)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 20)
+                    }
                     clusters
                     favoritesSection
                 }
@@ -12854,11 +13015,6 @@ private struct MeScreen: View {
 
     // MARK: - Derived data
 
-    private var memberSinceText: String {
-        guard let memberSince = auth.memberSince else { return "" }
-        return String(localized: "Member since \(memberSince.formatted(.dateTime.month(.wide).year()))")
-    }
-
     private var conversationCount: Int {
         companions.filter { runtime.lastChatMessage(for: $0) != nil }.count
     }
@@ -12886,26 +13042,39 @@ private struct MeScreen: View {
                     ZStack {
                         // Rounded-square avatar (Midnight Rose reskin
                         // 2026-12-10): Chats / Live / Me avatars are
-                        // rounded-square, not circular.
-                        RoundedRectangle(cornerRadius: 28, style: .continuous).fill(VeloraRedesign.card)
+                        // rounded-square, not circular. Me is 68pt with
+                        // the conic gold→rose→violet ring (checklist
+                        // §6.1, same ring as §3.1).
+                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VeloraRedesign.card)
                         if let avatarImage {
                             Image(uiImage: avatarImage)
                                 .resizable()
                                 .scaledToFill()
                         } else {
                             Image(systemName: "person")
-                                .font(.system(size: 38))
+                                .font(.system(size: 26))
                                 .foregroundStyle(VeloraRedesign.textMuted)
                         }
                     }
-                    .frame(width: 100, height: 100)
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .padding(2.5)
-                    .background(VeloraPalette.premiumGradient, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                    .frame(width: 68, height: 68)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(2)
+                    .background(
+                        AngularGradient(
+                            gradient: Gradient(colors: [
+                                Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD),
+                                Color(hex: 0xC792E8), Color(hex: 0xF6D9A8)
+                            ]),
+                            center: .center,
+                            startAngle: .degrees(210), endAngle: .degrees(570)
+                        ),
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    )
+                    .shadow(color: .black.opacity(0.4), radius: 20, x: 0, y: 10)
                     Image(systemName: "camera.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 24, height: 24)
                         .background(VeloraPalette.primary, in: Circle())
                         .overlay(Circle().stroke(VeloraRedesign.background, lineWidth: 2.5))
                 }
@@ -12917,7 +13086,7 @@ private struct MeScreen: View {
             } label: {
                 HStack(spacing: 7) {
                     Text(auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
-                        .font(.system(size: 22, weight: .bold, design: .serif))
+                        .font(VeloraRedesign.display(30, .semibold))
                         .foregroundStyle(VeloraRedesign.text)
                     Image(systemName: "pencil")
                         .font(.system(size: 13))
@@ -12933,10 +13102,15 @@ private struct MeScreen: View {
             } message: {
                 Text("Shown on your profile and to companions.")
             }
-            Text(auth.isLoggedIn ? memberSinceText : "Not signed in")
-                .font(.system(size: 12))
-                .foregroundStyle(VeloraRedesign.textMuted)
-                .padding(.top, 4)
+            // Plan line (checklist §6.1), same source as the smart pill —
+            // subscription state only. Member-since still lives on the
+            // Profile page.
+            Text(runtime.tier == .pro
+                ? String(localized: "Pro plan · she messages first")
+                : String(localized: "Free plan · 10–15 min a day"))
+                .font(VeloraRedesign.sans(13, .semibold))
+                .foregroundStyle(VeloraRedesign.textSecondary)
+                .padding(.top, 3)
             HStack(spacing: 8) {
                 Button { onNavigate(.paywall) } label: {
                     HStack(spacing: 4) {
@@ -12998,17 +13172,24 @@ private struct MeScreen: View {
                     Button {
                         tile.2?()
                     } label: {
-                        VStack(spacing: 2) {
+                        // Detail stat tile (checklist §1.6/§6.3): Cormorant
+                        // number, small-caps label, card bg + border.
+                        VStack(spacing: 4) {
                             Text(tile.0)
-                                .font(.system(size: 20, weight: .bold))
+                                .font(VeloraRedesign.display(23, .semibold))
                                 .foregroundStyle(VeloraRedesign.text)
                             Text(LocalizedStringKey(tile.1))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(VeloraRedesign.textSecondary)
+                                .font(VeloraRedesign.sans(11, .bold))
+                                .tracking(1.1)
+                                .textCase(.uppercase)
+                                .foregroundStyle(VeloraRedesign.textMuted)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .veloraGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.vertical, 14)
+                        .padding(.horizontal, 8)
+                        .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(VeloraRedesign.topGloss))
+                        .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
                         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
                     }
                     .buttonStyle(VeloraPressButtonStyle())
@@ -13041,11 +13222,11 @@ private struct MeScreen: View {
                                 VStack(spacing: 6) {
                                     CompanionImage(companion: companion)
                                         .frame(width: 86, height: 110)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(VeloraRedesign.border))
+                                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(VeloraRedesign.border))
                                         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 10, x: 0, y: 4)
                                     Text(companion.callName)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(VeloraRedesign.sans(11.5, .semibold))
                                         .foregroundStyle(VeloraRedesign.textSecondary)
                                         .lineLimit(1)
                                 }
@@ -13167,13 +13348,15 @@ private struct MeRow: Identifiable {
 
     /// Menu restructure 2026-07-17 (owner): Privacy page dissolved — legal
     /// links live here at the bottom, everything else moved into Account
-    /// Settings.
+    /// Settings. Icon tints are the draft's soft metallics (checklist
+    /// §6.4): gold / champagne / violet / rose — never saturated rainbow
+    /// tiles; `settingsRow` uses the colour as the glyph tint.
     static func seed(tierName: String, credits: Int) -> [MeRow] {[
-        MeRow(systemImage: "crown.fill", label: String(localized: "My Subscription"), value: String(localized: "Velora \(tierName)"), color: VeloraPalette.orange, accent: true, destination: .paywall),
-        MeRow(systemImage: "bolt.fill", label: String(localized: "Energy"), value: String(localized: "\(credits) remaining"), color: VeloraPalette.cyan, accent: false, destination: .creditsStore),
-        MeRow(systemImage: "doc.text.fill", label: String(localized: "Terms of Service"), value: nil, color: Color(hex: 0x4a8df8), accent: false, destination: nil, url: "https://www.velora.black/terms.html"),
-        MeRow(systemImage: "hand.raised.fill", label: String(localized: "Privacy Policy"), value: nil, color: Color(hex: 0x6a5cff), accent: false, destination: nil, url: "https://www.velora.black/privacy.html"),
-        MeRow(systemImage: "gearshape.fill", label: String(localized: "Account Settings"), value: nil, color: Color(hex: 0x8a8a9a), accent: false, destination: .accountSettings)
+        MeRow(systemImage: "crown.fill", label: String(localized: "My Subscription"), value: String(localized: "Velora \(tierName)"), color: Color(hex: 0xF0C98D), accent: true, destination: .paywall),
+        MeRow(systemImage: "bolt.fill", label: String(localized: "Energy"), value: String(localized: "\(credits) remaining"), color: Color(hex: 0xE9D3AE), accent: false, destination: .creditsStore),
+        MeRow(systemImage: "doc.text.fill", label: String(localized: "Terms of Service"), value: nil, color: Color(hex: 0xC9A6F2), accent: false, destination: nil, url: "https://www.velora.black/terms.html"),
+        MeRow(systemImage: "hand.raised.fill", label: String(localized: "Privacy Policy"), value: nil, color: Color(hex: 0xF2A7C3), accent: false, destination: nil, url: "https://www.velora.black/privacy.html"),
+        MeRow(systemImage: "gearshape.fill", label: String(localized: "Account Settings"), value: nil, color: Color(hex: 0xE9D3AE), accent: false, destination: .accountSettings)
     ] }
 }
 
