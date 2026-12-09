@@ -8,6 +8,7 @@ final class CompanionProfileTests: XCTestCase {
         XCTAssertTrue(boyfriend.matches(discoverProfile("Golden Retriever Boyfriend", gender: "Male")))
         XCTAssertFalse(boyfriend.matches(discoverProfile("Golden Retriever Boyfriend", gender: "Female")))
         XCTAssertFalse(boyfriend.matches(discoverProfile("Rebel", gender: "Male", name: "The Prince")))
+        XCTAssertFalse(boyfriend.matches(discoverProfile("Bad Boy", gender: "Male")))
         XCTAssertTrue(boyfriend.matches(discoverProfile("Custom", gender: "Male", relationship: "Boyfriend Experience")))
         XCTAssertFalse(boyfriend.matches(discoverProfile("Boyfriend", gender: "Unknown")))
 
@@ -29,6 +30,9 @@ final class CompanionProfileTests: XCTestCase {
         XCTAssertFalse(filter.matches(discoverProfile("Femme Fatale", gender: "Female", age: 28)))
         XCTAssertFalse(CompanionDiscoverFilter(category: .girlNextDoor, ageRange: .ages22To27).matches(matureNeighbor))
         XCTAssertTrue(CompanionDiscoverFilter(category: .girlNextDoor, ageRange: .ages36To44).matches(matureNeighbor))
+        let age45 = discoverProfile("Girl Next Door", gender: "Female", age: 45)
+        XCTAssertFalse(CompanionDiscoverFilter(ageRange: .ages36To44).matches(age45))
+        XCTAssertTrue(CompanionDiscoverFilter(ageRange: .ages45Plus).matches(age45))
         XCTAssertFalse(CompanionDiscoverFilter(visualStyle: .photoreal).matches(
             discoverProfile("Custom", gender: "Female", style: "Unspecified")
         ))
@@ -39,7 +43,7 @@ final class CompanionProfileTests: XCTestCase {
         let chloe = try XCTUnwrap(profiles.first { $0.id == "chloe" })
         let felix = try XCTUnwrap(profiles.first { $0.id == "felix" })
         let yuki = try XCTUnwrap(profiles.first { $0.id == "yuki" })
-        let hadria = try XCTUnwrap(profiles.first { $0.id == "hadria" })
+        let hadria = try XCTUnwrap(profiles.first { $0.displayName == "Hadria" })
         XCTAssertTrue(CompanionDiscoverFilter(category: .girlNextDoor, visualStyle: .photoreal).matches(chloe))
         XCTAssertTrue(CompanionDiscoverFilter(category: .boyfriend).matches(felix))
         XCTAssertTrue(CompanionDiscoverFilter(visualStyle: .anime).matches(yuki))

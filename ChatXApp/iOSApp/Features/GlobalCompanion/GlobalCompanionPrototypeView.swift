@@ -273,6 +273,7 @@ struct GlobalCompanionPrototypeRootView: View {
             onToggleSaved: { runtime.toggleSaved($0) },
             isVisible: isDiscoverVisible,
             trackVisibility: isDiscoverVisible && scenePhase == .active && !showWelcomeGift,
+            isRefreshingPublicFeed: runtime.isLoadingPublicCompanions,
             nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
             publicPagingFailed: runtime.publicPagingFailed,
             refreshPublicFeed: {
@@ -3582,6 +3583,7 @@ private struct DiscoverScreen: View {
     let onToggleSaved: (CompanionProfile) -> Void
     let isVisible: Bool
     let trackVisibility: Bool
+    let isRefreshingPublicFeed: Bool
     let nextPublicCursor: String?
     let publicPagingFailed: Bool
     let refreshPublicFeed: @MainActor () async -> Void
@@ -3590,7 +3592,7 @@ private struct DiscoverScreen: View {
     let onSelect: (DiscoverCardEntry, VeloraScreen) -> Void
     let onVisibleCards: (Set<DiscoverAttribution>) -> Void
     let onDeleteCompanion: ((CompanionProfile) -> Void)?
-    @State private var activeFilter = "All"
+    @State private var filters = CompanionDiscoverFilter()
     @State private var searchText = ""
     /// The redesign search field is hidden until the top-bar search button
     /// opens it; typing then filters live (submittedQuery stays in sync).
@@ -3601,58 +3603,42 @@ private struct DiscoverScreen: View {
     @State private var submittedQuery = ""
     @FocusState private var isSearchFocused: Bool
 
-    /// Actively filtering: expanded search with a non-empty live query.
-    /// Hero / showcase / Load more are all hidden in this state.
     private var isFiltering: Bool {
-        isSearchExpanded && !submittedQuery.isEmpty
+        filters.isActive || !submittedQuery.isEmpty
     }
 
-    // Category taxonomy (owner-approved 2026-07-16): grounded in the character
-    // creation options and the competitor-popular tags, App Store-safe wording.
-    // The whole set scrolls in one chip row under the persistent search bar.
     private struct DiscoverCategory: Identifiable {
-        let name: String
+        let category: CompanionDiscoverFilter.Category
         let emoji: String
-        let keywords: [String]
-        var id: String { name }
-        var label: String { "\(emoji) " + String(localized: String.LocalizationValue(name)) }
+        var id: CompanionDiscoverFilter.Category { category }
+        var label: String { "\(emoji) " + String(localized: String.LocalizationValue(category.rawValue)) }
 
         static let all: [DiscoverCategory] = [
-            .init(name: "All", emoji: "⭐", keywords: []),
-            .init(name: "New", emoji: "🆕", keywords: []),
-            .init(name: "Idol", emoji: "🎤", keywords: ["idol", "k-pop", "kpop"]),
-            .init(name: "Anime", emoji: "🎀", keywords: ["anime", "cartoon", "manga"]),
-            .init(name: "Realistic", emoji: "📷", keywords: []),
-            // Keywords are matched whole-word against structured fields only
-            // (tags/subtitle/relationship) — keep them tight and archetypal,
-            // no mood adjectives ("cold", "warm") that leak across categories.
-            .init(name: "Femme Fatale", emoji: "🔥", keywords: ["femme fatale"]),
-            .init(name: "Girl Next Door", emoji: "🏠", keywords: ["girl next door"]),
-            .init(name: "Ice Queen", emoji: "❄️", keywords: ["ice queen"]),
-            .init(name: "Boss / CEO", emoji: "💼", keywords: ["boss / ceo", "ceo", "dominant"]),
-            .init(name: "Fantasy", emoji: "🧛", keywords: ["fantasy", "vampire", "elf", "witch", "android", "space royalty", "myth"]),
-            .init(name: "Goth", emoji: "🖤", keywords: ["goth", "gothic"]),
-            .init(name: "Boyfriend", emoji: "💙", keywords: ["boyfriend", "gentleman", "bad boy", "prince"])
+            .init(category: .new, emoji: "🆕"),
+            .init(category: .idol, emoji: "🎤"),
+            .init(category: .femmeFatale, emoji: "🔥"),
+            .init(category: .girlNextDoor, emoji: "🏠"),
+            .init(category: .iceQueen, emoji: "❄️"),
+            .init(category: .boss, emoji: "💼"),
+            .init(category: .fantasy, emoji: "🧛"),
+            .init(category: .goth, emoji: "🖤"),
+            .init(category: .boyfriend, emoji: "💙")
         ]
-        static let animeKeywords = all.first { $0.name == "Anime" }!.keywords
     }
 
     private var visibleCards: [DiscoverCardEntry] {
-        if !submittedQuery.isEmpty {
-            let feedCards = serverCards ?? []
-            let feedCardIDs = Set(feedCards.map(\.id))
-            let fromFeed = feedCards.filter { matchesSearch($0.profile) }.map {
-                DiscoverCardEntry(profile: $0.profile, attribution: $0.attribution)
-            }
+        var cards = feedCards
+        if let serverCards, !submittedQuery.isEmpty {
+            let feedCardIDs = Set(serverCards.map(\.id))
             let fromCatalog = companions.filter { profile in
                 guard !feedCardIDs.contains(profile.id) else { return false }
-                if serverCards != nil && !profile.isOfficial && profile.id.hasPrefix("pub-") { return false }
-                return matchesSearch(profile)
+                return profile.isOfficial || !profile.id.hasPrefix("pub-")
             }
-            return fromFeed + fromCatalog.map { DiscoverCardEntry(profile: $0) }
+            cards += fromCatalog.map { DiscoverCardEntry(profile: $0) }
         }
-        let cards = serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
-        return cards.filter(matchesFilter)
+        return cards.filter { card in
+            matchesSearch(card.profile) && filters.matches(card.profile, isNew: slot(of: card) == .new)
+        }
     }
 
     /// Feed order before any category/search filtering — the hero and the
@@ -3662,11 +3648,9 @@ private struct DiscoverScreen: View {
         serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
     }
 
-    /// Server slot for a card. Falls back to reason / legacy badges when
-    /// the feed map has no entry (offline legacy feed, or a community card
-    /// whose profile id differs from the feed item id).
+    /// Public profile IDs use an app namespace. The feed uses the publication ID.
     private func slot(of card: DiscoverCardEntry) -> DiscoverFeedItem.Slot? {
-        if let slot = serverSlots[card.id] { return slot }
+        if let slot = serverSlots[card.attribution?.companionID ?? card.id] { return slot }
         if card.reason == .curated { return .curated }
         if card.reason == .newlyPublished { return .new }
         if card.reason == .recentActivity { return .hot }
@@ -3712,11 +3696,10 @@ private struct DiscoverScreen: View {
         }
     }
 
-    /// All-companions grid: the existing visibleCards / pagination logic,
-    /// minus the cards already shown as hero / showcase above.
+    /// Skip cards already shown as the hero or in the showcase.
     private var gridCards: [DiscoverCardEntry] {
         let pinned = Set([featuredCard?.id].compactMap { $0 } + showcaseCards.map(\.id))
-        return visibleCards.filter { !pinned.contains($0.id) }
+        return feedCards.filter { !pinned.contains($0.id) }
     }
 
     var body: some View {
@@ -3730,22 +3713,10 @@ private struct DiscoverScreen: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                 }
-                // Category chips stay visible in every state (owner
-                // correction 2026-07-16) — search only hides the cards.
                 filtersBar
                     .padding(.bottom, 16)
                 if isFiltering {
-                    sectionHeader
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
-                    if visibleCards.isEmpty {
-                        emptySearchState
-                            .padding(.horizontal, 16)
-                    } else {
-                        cardsGrid(visibleCards)
-                            .padding(.horizontal, 16)
-                    }
-                    // No Load more while searching (redesign 2026-12-10).
+                    filteredResults
                 } else {
                     if let hero = featuredCard {
                         featuredHero(hero)
@@ -3767,7 +3738,7 @@ private struct DiscoverScreen: View {
                         cardsGrid(gridCards)
                             .padding(.horizontal, 16)
                     }
-                    if let nextPublicCursor, submittedQuery.isEmpty {
+                    if let nextPublicCursor {
                         PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
                     }
                 }
@@ -3978,42 +3949,108 @@ private struct DiscoverScreen: View {
     private var filtersBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                categoryChip(.init(category: .all, emoji: "⭐"))
+                visualStyleMenu
+                ageRangeMenu
                 ForEach(DiscoverCategory.all) { category in
-                    Button {
-                        activeFilter = category.name
-                        // Picking a category while searching exits search
-                        // and browses that category directly.
-                        searchText = ""
-                        submittedQuery = ""
-                        isSearchFocused = false
-                        isSearchExpanded = false
-                    } label: {
-                        Text(category.label)
-                            .font(VeloraRedesign.sans(13, .medium))
-                            .foregroundStyle(activeFilter == category.name ? VeloraRedesign.ctaText : Color.white.opacity(0.45))
-                            .padding(.horizontal, 14)
-                            .frame(height: 30)
-                            .background(activeFilter == category.name ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(Color.clear), in: Capsule())
-                            .overlay(Capsule().stroke(activeFilter == category.name ? Color.clear : Color.white.opacity(0.14)))
-                    }
-                    .buttonStyle(.plain)
+                    categoryChip(category)
                 }
             }
             .padding(.horizontal, 16)
         }
     }
 
-    private var sectionHeader: some View {
-        HStack {
-            Text(submittedQuery.isEmpty ? "For You" : "Search Results")
-                .font(VeloraRedesign.display(20, .semibold))
-                .foregroundStyle(VeloraRedesign.text)
-            if !submittedQuery.isEmpty {
-                Text("\(visibleCards.count)")
-                    .font(VeloraRedesign.sans(11, .semibold))
-                    .foregroundStyle(VeloraRedesign.textMuted)
+    private func categoryChip(_ entry: DiscoverCategory) -> some View {
+        let selected = entry.category == .all ? !filters.isActive : filters.category == entry.category
+        return Button {
+            if entry.category == .all {
+                filters = CompanionDiscoverFilter()
+            } else {
+                filters.category = entry.category
             }
-            Spacer()
+        } label: {
+            filterChip(Text(verbatim: entry.label), selected: selected)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var visualStyleMenu: some View {
+        Menu {
+            Picker("Visual Style", selection: $filters.visualStyle) {
+                Text("All").tag(nil as CompanionDiscoverFilter.VisualStyle?)
+                ForEach(CompanionDiscoverFilter.VisualStyle.allCases, id: \.self) { style in
+                    Text(LocalizedStringKey(style.rawValue)).tag(Optional(style))
+                }
+            }
+        } label: {
+            filterChip(
+                Text(LocalizedStringKey(filters.visualStyle?.rawValue ?? "Visual Style")),
+                selected: filters.visualStyle != nil, showsChevron: true
+            )
+        }
+    }
+
+    private var ageRangeMenu: some View {
+        Menu {
+            Picker("Age range", selection: $filters.ageRange) {
+                Text("All").tag(nil as CompanionDiscoverFilter.AgeRange?)
+                ForEach(CompanionDiscoverFilter.AgeRange.allCases, id: \.self) { range in
+                    Text(verbatim: range.rawValue).tag(Optional(range))
+                }
+            }
+        } label: {
+            let title = filters.ageRange.map { Text(verbatim: $0.rawValue) } ?? Text("Age range")
+            filterChip(title, selected: filters.ageRange != nil, showsChevron: true)
+        }
+    }
+
+    private func filterChip(_ title: Text, selected: Bool, showsChevron: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            title
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .font(VeloraRedesign.sans(13, .semibold))
+        .foregroundStyle(selected ? VeloraRedesign.ctaText : VeloraRedesign.text)
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+        .background(selected ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(VeloraRedesign.glass), in: Capsule())
+        .overlay(Capsule().stroke(selected ? Color.clear : VeloraRedesign.border))
+    }
+
+    @ViewBuilder
+    private var filteredResults: some View {
+        let cards = visibleCards
+        let title = filters.category == .all ? LocalizedStringKey("Search Results") : LocalizedStringKey(filters.category.rawValue)
+        Text(title)
+            .font(VeloraRedesign.display(20, .semibold))
+            .foregroundStyle(VeloraRedesign.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        if !cards.isEmpty {
+            cardsGrid(cards)
+                .padding(.horizontal, 16)
+        } else if nextPublicCursor == nil && !isRefreshingPublicFeed {
+            emptySearchState
+                .padding(.horizontal, 16)
+        }
+        if let cursor = nextPublicCursor {
+            if publicPagingFailed {
+                PublicFeedPageFooter(cursor: cursor, failed: true, load: loadPublicPage)
+            } else {
+                ProgressView()
+                    .padding(.vertical, 16)
+                    .task(id: trackVisibility ? cursor : nil) { @MainActor in
+                        guard trackVisibility, !Task.isCancelled else { return }
+                        await loadPublicPage(cursor)
+                    }
+            }
+        } else if isRefreshingPublicFeed {
+            ProgressView()
+                .padding(.vertical, 16)
         }
     }
 
@@ -4245,48 +4282,6 @@ private struct DiscoverScreen: View {
             companion.personalityTags.joined(separator: " ")
         ].joined(separator: " ").lowercased()
         return searchable.contains(query)
-    }
-
-    /// Structured fields only — the long systemPromptProfile prose used to be
-    /// included, so any keyword appearing mid-sentence ("...the crack in the
-    /// cold...") wrongly pulled a companion into that category.
-    private func categoryHaystack(_ companion: CompanionProfile) -> String {
-        [
-            companion.name,
-            companion.displayName,
-            companion.subtitle,
-            companion.relationshipStyle,
-            companion.personalityTags.joined(separator: " ")
-        ].joined(separator: " ").lowercased()
-    }
-
-    /// Whole-word/phrase match ("elf" must not hit "herself").
-    private func haystack(_ hay: String, containsKeyword keyword: String) -> Bool {
-        let pattern = "\\b\(NSRegularExpression.escapedPattern(for: keyword))\\b"
-        return hay.range(of: pattern, options: .regularExpression) != nil
-    }
-
-    private func matchesFilter(_ card: DiscoverCardEntry) -> Bool {
-        let companion = card.profile
-        switch activeFilter {
-        case "All":
-            return true
-        case "New":
-            let isCommunity = !companion.isOfficial && (companion.id.hasPrefix("pub-") || companion.isUserCreated)
-            if serverCards != nil {
-                return card.reason == .newlyPublished || isCommunity
-            }
-            return isCommunity || companion.companionBadges.contains(.hot)
-        case "Realistic":
-            // Realistic = anything not anime/cartoon-styled (the seed roster is
-            // photoreal by default and carries no explicit style tag).
-            let hay = categoryHaystack(companion)
-            return !DiscoverCategory.animeKeywords.contains { haystack(hay, containsKeyword: $0) }
-        default:
-            guard let category = DiscoverCategory.all.first(where: { $0.name == activeFilter }) else { return true }
-            let hay = categoryHaystack(companion)
-            return category.keywords.contains { haystack(hay, containsKeyword: $0) }
-        }
     }
 
 }
