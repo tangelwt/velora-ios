@@ -70,11 +70,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Install Xcode project tooling
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preview/figma-page-background') }}
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
       - name: Archive and upload to internal TestFlight
-        if: ${{ !inputs.tests_only && inputs.upload_testflight }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preview/figma-page-background') }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
@@ -86,3 +86,14 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: bash ci/testflight.sh
+
+      - name: Verify the preview in its existing internal TestFlight group
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/preview/figma-page-background' }}
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          TESTER_SHA256: ${{ secrets.VELORA_TESTFLIGHT_TESTER_SHA256 }}
+        run: node ci/verify-testflight-build.mjs

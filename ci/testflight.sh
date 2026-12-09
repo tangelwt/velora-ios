@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${GITHUB_REF:-}" != refs/heads/main ]]; then
-  echo "::error::Run TestFlight distribution from main."
+if [[ "${GITHUB_REF:-}" != refs/heads/main &&
+      "${GITHUB_REF:-}" != refs/heads/preview/figma-page-background ]]; then
+  echo "::error::Run TestFlight distribution from main or the Figma background preview branch."
   exit 1
 fi
 if [[ ! "${MARKETING_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
