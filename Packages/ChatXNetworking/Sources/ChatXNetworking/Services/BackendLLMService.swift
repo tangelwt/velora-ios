@@ -8,13 +8,27 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
 
     private let baseURL: URL
     private let session: URLSession
+    private let cachedCredential: @Sendable () -> BackendChatCredential
+    private let refreshCredential: @Sendable (BackendChatCredential, URL, URLSession) async throws -> BackendChatCredential
 
-    public init(baseURL: URL = GatewayBaseURL.current) {
-        self.baseURL = baseURL
+    public convenience init(baseURL: URL = GatewayBaseURL.current) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 300
-        self.session = URLSession(configuration: config)
+        self.init(baseURL: baseURL, session: URLSession(configuration: config))
+    }
+
+    init(
+        baseURL: URL, session: URLSession,
+        cachedCredential: @escaping @Sendable () -> BackendChatCredential = { BackendCredentialStore.chatCredential },
+        refreshCredential: @escaping @Sendable (BackendChatCredential, URL, URLSession) async throws -> BackendChatCredential = {
+            try await BackendSession.shared.recoverChatCredential($0, baseURL: $1, session: $2)
+        }
+    ) {
+        self.baseURL = baseURL
+        self.session = session
+        self.cachedCredential = cachedCredential
+        self.refreshCredential = refreshCredential
     }
 
     // MARK: - chatStream
@@ -28,7 +42,6 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                     urlRequest.httpMethod = "POST"
                     urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    BackendAuth.attach(to: &urlRequest)
 
                     var systemContent = LLMSystemPrompts.systemPrompt(for: request)
                     if let sceneInstruction = request.sceneInstruction, !sceneInstruction.isEmpty {
@@ -61,13 +74,7 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                     ]
                     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-                    let (bytes, response) = try await self.session.bytes(for: urlRequest)
-                    guard let httpResponse = response as? HTTPURLResponse else {
-                        throw LLMError.invalidResponse(detail: "no HTTP response")
-                    }
-                    guard httpResponse.statusCode == 200 else {
-                        throw LLMError.httpError(httpResponse.statusCode)
-                    }
+                    let bytes = try await self.responseBytes(for: urlRequest)
 
                     var promptTokens = 0
                     var completionTokens = 0
@@ -129,7 +136,6 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BackendAuth.attach(to: &urlRequest)
 
         let prompt = "请用不超过10个字总结以下对话的主题，只输出标题，不要标点符号：\n用户：\(firstUserMessage)\n助手：\(firstAssistantMessage)"
         let body: [String: Any] = [
@@ -142,10 +148,9 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
         ]
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: urlRequest)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw LLMError.httpError((response as? HTTPURLResponse)?.statusCode ?? 0)
-        }
+        let bytes = try await responseBytes(for: urlRequest)
+        var data = Data()
+        for try await byte in bytes { data.append(byte) }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let choices = json["choices"] as? [[String: Any]],
            let message = choices.first?["message"] as? [String: Any],
@@ -155,7 +160,39 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
         throw LLMError.invalidResponse(detail: "unexpected JSON shape")
     }
 
-    // MARK: - Helpers shared via LLMSystemPrompts
+    private func responseBytes(for request: URLRequest) async throws -> URLSession.AsyncBytes {
+        let rejected = cachedCredential()
+        var authorization = rejected.authorization
+        var request = request
+        var canRetry = true
+        while true {
+            try Task.checkCancellation()
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let response = response as? HTTPURLResponse else {
+                throw LLMError.invalidResponse(detail: "no HTTP response")
+            }
+            if response.statusCode == 200 { return bytes }
+
+            var data = Data()
+            for try await byte in bytes.prefix(4_096) { data.append(byte) }
+            let error = GatewayErrorPayload.decode(data)
+            // An upstream 401 has already used the chat allowance. Only the
+            // Gateway's own authentication rejection is safe to replay.
+            if canRetry, response.statusCode == 401, error?.isSessionRejection == true {
+                let refreshed = try await refreshCredential(rejected, baseURL, session)
+                guard rejected.mayReplay(with: refreshed) else { throw BackendSessionError.accountChanged }
+                guard let bearer = refreshed.authorization else { throw BackendSessionError.invalidResponse }
+                authorization = bearer
+                canRetry = false
+                continue
+            }
+            if let message = error?.message, !message.isEmpty {
+                throw BackendSessionError.server(status: response.statusCode, message: message)
+            }
+            throw LLMError.httpError(response.statusCode)
+        }
+    }
 }
 
 // MARK: - Response decoding

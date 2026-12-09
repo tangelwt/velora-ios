@@ -76,7 +76,10 @@ public final class DependencyContainer: Sendable {
 
         // IAP — Phase 1.4 起切到 StoreKit 2 实现。
         // 必须用单例（构造时启动 Transaction.updates listener，多实例会丢消息）。
-        self.iapService = LiveIAPService(appAccountToken: UUID(uuidString: PushNotificationManager.userId))
+        let deviceAccountToken = UUID(uuidString: PushNotificationManager.userId)
+        self.iapService = LiveIAPService(appAccountTokenProvider: {
+            BackendAuth.sessionInstallationID.flatMap(UUID.init(uuidString:)) ?? deviceAccountToken
+        })
     }
 
     /// Default app-wide container.

@@ -33,7 +33,7 @@ public final actor LiveIAPService: IAPService {
     private var state = LiveIAPStateStore.load()
     private var updatesTask: Task<Void, Never>? = nil
     private var pendingTransactions: [UInt64: Transaction] = [:]
-    private let appAccountToken: UUID?
+    private let appAccountTokenProvider: @Sendable () -> UUID?
 
     private func persist() {
         LiveIAPStateStore.save(state)
@@ -42,8 +42,11 @@ public final actor LiveIAPService: IAPService {
     private let updatesContinuation: AsyncStream<VerifiedTransaction>.Continuation
     public nonisolated let transactionUpdates: AsyncStream<VerifiedTransaction>
 
-    public init(appAccountToken: UUID? = nil) {
-        self.appAccountToken = appAccountToken
+    public init(
+        appAccountToken: UUID? = nil,
+        appAccountTokenProvider: (@Sendable () -> UUID?)? = nil
+    ) {
+        self.appAccountTokenProvider = appAccountTokenProvider ?? { appAccountToken }
         var continuation: AsyncStream<VerifiedTransaction>.Continuation!
         let stream = AsyncStream<VerifiedTransaction> { c in continuation = c }
         self.transactionUpdates = stream
@@ -93,7 +96,7 @@ public final actor LiveIAPService: IAPService {
 
         let result: Product.PurchaseResult
         do {
-            if let appAccountToken {
+            if let appAccountToken = appAccountTokenProvider() {
                 result = try await product.purchase(options: [.appAccountToken(appAccountToken)])
             } else {
                 result = try await product.purchase()

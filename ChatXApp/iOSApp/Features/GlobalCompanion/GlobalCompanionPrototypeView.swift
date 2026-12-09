@@ -3097,9 +3097,14 @@ private struct IconCircle: View {
     }
 }
 
+private enum PublicAvatarResolution: Equatable {
+    case thumbnail
+    case portrait
+}
+
 private struct CompanionImage: View {
     let companion: CompanionProfile
-    var cachePublicThumbnail = false
+    var publicAvatarResolution: PublicAvatarResolution? = nil
 
     /// Names that mean "no real avatar". "avatar_placeholder" is the legacy
     /// bundled photo deleted on owner order 2026-07-18 — a stranger's face
@@ -3122,8 +3127,8 @@ private struct CompanionImage: View {
             if urlString.hasPrefix("mock://velora/avatar/") {
                 MockAvatarPreview(urlString: urlString)
             } else if let url = URL(string: urlString) {
-                if cachePublicThumbnail, companion.isPubliclyVisible, url.scheme == "https" {
-                    CachedPublicAvatar(url: url)
+                if let publicAvatarResolution, companion.isPubliclyVisible, url.scheme == "https" {
+                    CachedPublicAvatar(url: url, resolution: publicAvatarResolution)
                 } else {
                     AsyncImage(url: url) { phase in
                         switch phase {
@@ -3150,10 +3155,13 @@ private struct CompanionImage: View {
 
 private struct CachedPublicAvatar: View {
     let url: URL
+    let resolution: PublicAvatarResolution
     @State private var loaded: (url: URL, image: UIImage)?
 
     var body: some View {
-        let image = loaded?.url == url ? loaded?.image : PublicAvatarImageCache.shared.cached(url)
+        let cache = PublicAvatarImageCache.shared
+        let portrait = resolution == .portrait ? cache.cachedPortrait(url) : nil
+        let image = portrait ?? (loaded?.url == url ? loaded?.image : cache.cached(url))
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -3162,26 +3170,39 @@ private struct CachedPublicAvatar: View {
             }
         }
         .task(id: url) { @MainActor in
-            guard let image = await PublicAvatarImageCache.shared.image(for: url), !Task.isCancelled else { return }
+            if resolution == .portrait, let portrait = cache.cachedPortrait(url) {
+                loaded = (url, portrait)
+                return
+            }
+            guard let image = await cache.image(for: url), !Task.isCancelled else { return }
             loaded = (url, image)
+            if resolution == .portrait, let portrait = await cache.portrait(for: url), !Task.isCancelled {
+                loaded = (url, portrait)
+            }
         }
     }
 }
 
-/// Shared between cards so rebuilding a lazy-grid cell can immediately reuse its thumbnail.
+/// Cards and detail portraits share each public avatar's downloaded bytes.
 @MainActor
 private final class PublicAvatarImageCache {
     static let shared = PublicAvatarImageCache()
     private let thumbnails = NSCache<NSURL, UIImage>()
+    private let portraits = NSCache<NSURL, UIImage>()
     private let files = PublicAvatarFiles()
     private var inFlight: [URL: Task<Void, Never>] = [:]
 
     private init() {
         thumbnails.totalCostLimit = 96 * 1024 * 1024
+        portraits.countLimit = 2
     }
 
     func cached(_ url: URL) -> UIImage? {
         thumbnails.object(forKey: url as NSURL)
+    }
+
+    func cachedPortrait(_ url: URL) -> UIImage? {
+        portraits.object(forKey: url as NSURL)
     }
 
     func image(for url: URL) async -> UIImage? {
@@ -3206,18 +3227,34 @@ private final class PublicAvatarImageCache {
         return cached(url)
     }
 
+    func portrait(for url: URL) async -> UIImage? {
+        if let portrait = cachedPortrait(url) { return portrait }
+        // The thumbnail may already be in memory while its original bytes are still being saved.
+        if let existing = inFlight[url] { await existing.value }
+        guard !Task.isCancelled, let data = await files.read(url), !Task.isCancelled else { return nil }
+        if let portrait = cachedPortrait(url) { return portrait }
+        guard let portrait = decode(data, maxPixels: 1_600) else { return nil }
+        let image = UIImage(cgImage: portrait)
+        portraits.setObject(image, forKey: url as NSURL)
+        return image
+    }
+
     private func storeThumbnail(_ data: Data, for url: URL) -> Bool {
+        guard let thumbnail = decode(data, maxPixels: 512) else { return false }
+        thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
+                             cost: thumbnail.bytesPerRow * thumbnail.height)
+        return true
+    }
+
+    private func decode(_ data: Data, maxPixels: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: 512
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels
         ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return false }
-        thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
-                             cost: thumbnail.bytesPerRow * thumbnail.height)
-        return true
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
@@ -4003,7 +4040,7 @@ private struct CompanionGridCard: View {
                 // Top-aligned fill: portraits keep the face and crop the
                 // bottom, instead of center-cropping the head (owner
                 // feedback 2026-07-17: Aria's photo sat too low).
-                CompanionImage(companion: companion, cachePublicThumbnail: true)
+                CompanionImage(companion: companion, publicAvatarResolution: .thumbnail)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                     .clipped()
                 LinearGradient(
@@ -4244,7 +4281,7 @@ private struct CharacterDetailScreen: View {
             Color.clear
                 .frame(height: 480)
                 .overlay(alignment: .top) {
-                    CompanionImage(companion: companion)
+                    CompanionImage(companion: companion, publicAvatarResolution: .portrait)
                 }
                 .clipped()
             LinearGradient(
