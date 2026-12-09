@@ -256,8 +256,8 @@ struct GlobalCompanionPrototypeRootView: View {
             companions: companions,
             serverCards: serverDiscoverCards,
             companionStats: runtime.companionStats,
-            publicUsageCounts: Dictionary(
-                runtime.publicCompanions.map { ($0.id, $0.usageCount) },
+            publicCompanionsByID: Dictionary(
+                runtime.publicCompanions.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             ),
             isPro: runtime.tier == .pro && !runtime.isTrialPro,
@@ -3736,7 +3736,7 @@ private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
     let serverCards: [DiscoverCardEntry]?
     let companionStats: [String: CompanionStat]
-    let publicUsageCounts: [String: Int]
+    let publicCompanionsByID: [String: PublicCompanionDTO]
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
     /// trial/legacy-plus users all still see the upsell.
     let isPro: Bool
@@ -3754,7 +3754,7 @@ private struct DiscoverScreen: View {
     let onSelect: (DiscoverCardEntry, VeloraScreen) -> Void
     let onVisibleCards: (Set<DiscoverAttribution>) -> Void
     let onDeleteCompanion: ((CompanionProfile) -> Void)?
-    @State private var activeFilter = "All"
+    @State private var filters = CompanionDiscoverFilter()
     @State private var searchText = ""
     /// The redesign search field is hidden until the top-bar search button
     /// opens it; typing then filters live (submittedQuery stays in sync).
@@ -3765,61 +3765,30 @@ private struct DiscoverScreen: View {
     @State private var submittedQuery = ""
     @FocusState private var isSearchFocused: Bool
 
-    /// Actively filtering: expanded search with a non-empty live query.
-    /// Hero / showcase are hidden in this state; Load more stays so
-    /// search results can still page (fix 2026-12-10 #14).
     private var isFiltering: Bool {
-        isSearchExpanded && !submittedQuery.isEmpty
-    }
-
-    // Category taxonomy (owner-approved 2026-07-16): grounded in the character
-    // creation options and the competitor-popular tags, App Store-safe wording.
-    // The whole set scrolls in one chip row under the hero (moved from above
-    // it on 2026-12-10 #12, so the hero is the first thing the eye sees).
-    // Text-only chips (redesign fix 2026-12-10 #5): no emoji — emoji
-    // prefixes read as cheap / Android-style. Keywords unchanged.
-    private struct DiscoverCategory: Identifiable {
-        let name: String
-        let keywords: [String]
-        var id: String { name }
-        var label: String { String(localized: String.LocalizationValue(name)) }
-
-        static let all: [DiscoverCategory] = [
-            .init(name: "All", keywords: []),
-            .init(name: "New", keywords: []),
-            .init(name: "Idol", keywords: ["idol", "k-pop", "kpop"]),
-            .init(name: "Anime", keywords: ["anime", "cartoon", "manga"]),
-            .init(name: "Realistic", keywords: []),
-            // Keywords are matched whole-word against structured fields only
-            // (tags/subtitle/relationship) — keep them tight and archetypal,
-            // no mood adjectives ("cold", "warm") that leak across categories.
-            .init(name: "Femme Fatale", keywords: ["femme fatale"]),
-            .init(name: "Girl Next Door", keywords: ["girl next door"]),
-            .init(name: "Ice Queen", keywords: ["ice queen"]),
-            .init(name: "Boss / CEO", keywords: ["boss / ceo", "ceo", "dominant"]),
-            .init(name: "Fantasy", keywords: ["fantasy", "vampire", "elf", "witch", "android", "space royalty", "myth"]),
-            .init(name: "Goth", keywords: ["goth", "gothic"]),
-            .init(name: "Boyfriend", keywords: ["boyfriend", "gentleman", "bad boy", "prince"])
-        ]
-        static let animeKeywords = all.first { $0.name == "Anime" }!.keywords
+        filters.isActive || !submittedQuery.isEmpty
     }
 
     private var visibleCards: [DiscoverCardEntry] {
-        if !submittedQuery.isEmpty {
-            let feedCards = serverCards ?? []
-            let feedCardIDs = Set(feedCards.map(\.id))
-            let fromFeed = feedCards.filter { matchesSearch($0.profile) }.map {
-                DiscoverCardEntry(profile: $0.profile, attribution: $0.attribution)
-            }
+        var cards = feedCards
+        if let serverCards, !submittedQuery.isEmpty {
+            let feedCardIDs = Set(serverCards.map(\.id))
             let fromCatalog = companions.filter { profile in
                 guard !feedCardIDs.contains(profile.id) else { return false }
-                if serverCards != nil && !profile.isOfficial && profile.id.hasPrefix("pub-") { return false }
-                return matchesSearch(profile)
+                return profile.isOfficial || !profile.id.hasPrefix("pub-")
             }
-            return fromFeed + fromCatalog.map { DiscoverCardEntry(profile: $0) }
+            cards += fromCatalog.map { DiscoverCardEntry(profile: $0) }
         }
-        let cards = serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
-        return cards.filter(matchesFilter)
+        return cards.filter { card in
+            matchesSearch(card.profile) && filters.matches(
+                card.profile, isNew: slot(of: card) == .new, publishedPrompt: publishedPrompt(for: card.profile)
+            )
+        }
+    }
+
+    private func publishedPrompt(for profile: CompanionProfile) -> String? {
+        guard profile.isUserCreated, case let .published(_, id, _) = profile.publishState else { return nil }
+        return publicCompanionsByID[id]?.promptProfile
     }
 
     /// Feed order before any category/search filtering — the hero and the
@@ -3829,11 +3798,9 @@ private struct DiscoverScreen: View {
         serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
     }
 
-    /// Server slot for a card. Falls back to reason / legacy badges when
-    /// the feed map has no entry (offline legacy feed, or a community card
-    /// whose profile id differs from the feed item id).
+    /// The server uses the publication ID for a public profile.
     private func slot(of card: DiscoverCardEntry) -> DiscoverFeedItem.Slot? {
-        if let slot = serverSlots[card.id] { return slot }
+        if let slot = serverSlots[card.attribution?.companionID ?? card.id] { return slot }
         if card.reason == .curated { return .curated }
         if card.reason == .newlyPublished { return .new }
         if card.reason == .recentActivity { return .hot }
@@ -3880,11 +3847,10 @@ private struct DiscoverScreen: View {
         }
     }
 
-    /// All-companions grid: the existing visibleCards / pagination logic,
-    /// minus the cards already shown as hero / showcase above.
+    /// Skip cards already shown as the hero or in the showcase.
     private var gridCards: [DiscoverCardEntry] {
         let pinned = Set([featuredCard?.id].compactMap { $0 } + showcaseCards.map(\.id))
-        return visibleCards.filter { !pinned.contains($0.id) }
+        return feedCards.filter { !pinned.contains($0.id) }
     }
 
     var body: some View {
@@ -3898,61 +3864,14 @@ private struct DiscoverScreen: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                 }
-                // Category chips stay visible in every state (owner
-                // correction 2026-07-16) — search only hides the cards.
                 if isFiltering {
-                    filtersBar
-                        .padding(.bottom, 16)
-                    sectionHeader
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
-                    if visibleCards.isEmpty {
-                        emptySearchState
-                            .padding(.horizontal, 16)
-                    } else {
-                        cardsGrid(visibleCards)
-                            .padding(.horizontal, 16)
-                    }
-                    // Load more while searching (fix 2026-12-10 #14): the
-                    // footer used to be hidden in search, so search results
-                    // could not page. Same loadPublicPage — the next page
-                    // appends to the feed and visibleCards re-filters it.
-                    if let nextPublicCursor {
-                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
-                    }
-                } else if activeFilter != "All" {
-                    // Category filter active (fix 2026-12-10 #13): the hero
-                    // and Tonight's picks are drawn from the unfiltered feed
-                    // (feedCards), so they never moved when a chip was tapped
-                    // and the screen looked unresponsive. Hide them and show
-                    // the filtered cards right under the chips, restoring
-                    // the pre-redesign behaviour. Empty state shows whenever
-                    // the filter matches nothing, even while more pages
-                    // remain to load.
-                    filtersBar
-                        .padding(.bottom, 16)
-                    if visibleCards.isEmpty {
-                        emptySearchState
-                            .padding(.horizontal, 16)
-                    } else {
-                        cardsGrid(visibleCards)
-                            .padding(.horizontal, 16)
-                    }
-                    if let nextPublicCursor, submittedQuery.isEmpty {
-                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
-                    }
+                    filteredResults
                 } else {
                     if let hero = featuredCard {
                         featuredHero(hero)
                             .padding(.horizontal, 16)
                             .padding(.bottom, 20)
                     }
-                    // Chips moved below the hero (fix 2026-12-10 #12):
-                    // the hero is the first thing the eye sees; chips are
-                    // secondary filtering and sit under it, above Tonight's
-                    // picks. Order: top bar → hero → chips → picks → all.
-                    // Chips themselves unchanged (horizontal scroll +
-                    // selection logic), only the position moved.
                     filtersBar
                         .padding(.bottom, 16)
                     if !showcaseCards.isEmpty {
@@ -3970,9 +3889,9 @@ private struct DiscoverScreen: View {
                         cardsGrid(gridCards)
                             .padding(.horizontal, 16)
                     }
-                    if let nextPublicCursor, submittedQuery.isEmpty {
-                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
-                    }
+                }
+                if let nextPublicCursor {
+                    PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
                 }
             }
             .padding(.bottom, 120)
@@ -4015,6 +3934,9 @@ private struct DiscoverScreen: View {
         .refreshable { await refreshPublicFeed() }
         .onChange(of: isVisible) { _, isVisible in
             if !isVisible { isSearchFocused = false }
+        }
+        .onChange(of: serverCards != nil) { _, hasServerFeed in
+            if !hasServerFeed && filters.category == .new { filters.category = .all }
         }
         // Ambient base (fix 2026-12-10 #7): deep purple-black gradient +
         // fixed top violet light + mid violet wash, on the ScrollView
@@ -4210,63 +4132,120 @@ private struct DiscoverScreen: View {
     private var filtersBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(DiscoverCategory.all) { category in
-                    Button {
-                        activeFilter = category.name
-                        // Picking a category while searching exits search
-                        // and browses that category directly.
-                        searchText = ""
-                        submittedQuery = ""
-                        isSearchFocused = false
-                        isSearchExpanded = false
-                    } label: {
-                        Text(category.label)
-                            .font(VeloraRedesign.sans(13, .medium))
-                            .foregroundStyle(activeFilter == category.name ? VeloraRedesign.ctaText : Color.white.opacity(0.75))
-                            .padding(.horizontal, 14)
-                            .frame(height: 30)
-                            .background(
-                                activeFilter == category.name
-                                    ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss)
-                                    : AnyShapeStyle(.ultraThinMaterial),
-                                in: Capsule()
-                            )
-                            .background {
-                                if activeFilter == category.name {
-                                    Capsule().fill(VeloraRedesign.topGloss)
-                                }
-                            }
-                            .overlay(
-                                Capsule().stroke(
-                                    activeFilter == category.name
-                                        ? LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
-                                        : VeloraRedesign.glassRim,
-                                    lineWidth: 1
-                                )
-                            )
-                            .shadow(
-                                color: activeFilter == category.name ? VeloraRedesign.shadowRose.opacity(0.45) : .clear,
-                                radius: 12, x: 0, y: 4
-                            )
-                    }
-                    .buttonStyle(.plain)
+                categoryChip(.all)
+                visualStyleMenu
+                ageRangeMenu
+                ForEach(CompanionDiscoverFilter.Category.allCases.filter {
+                    $0 != .all && ($0 != .new || serverCards != nil)
+                }, id: \.self) { category in
+                    categoryChip(category)
                 }
             }
             .padding(.horizontal, 16)
         }
     }
 
-    private var sectionHeader: some View {
+    private func categoryChip(_ category: CompanionDiscoverFilter.Category) -> some View {
+        let selected = category == .all ? !filters.isActive : filters.category == category
+        return Button {
+            if category == .all {
+                filters = CompanionDiscoverFilter()
+            } else {
+                filters.category = category
+            }
+        } label: {
+            filterChip(Text(LocalizedStringKey(category.rawValue)), selected: selected)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var visualStyleMenu: some View {
+        Menu {
+            Picker("Visual Style", selection: $filters.visualStyle) {
+                Text("All").tag(nil as CompanionDiscoverFilter.VisualStyle?)
+                ForEach(CompanionDiscoverFilter.VisualStyle.allCases, id: \.self) { style in
+                    Text(LocalizedStringKey(style.rawValue)).tag(Optional(style))
+                }
+            }
+        } label: {
+            filterChip(
+                Text(LocalizedStringKey(filters.visualStyle?.rawValue ?? "Visual Style")),
+                selected: filters.visualStyle != nil, showsChevron: true
+            )
+        }
+    }
+
+    private var ageRangeMenu: some View {
+        Menu {
+            Picker("Age range", selection: $filters.ageRange) {
+                Text("All").tag(nil as CompanionDiscoverFilter.AgeRange?)
+                ForEach(CompanionDiscoverFilter.AgeRange.allCases, id: \.self) { range in
+                    Text(verbatim: range.rawValue).tag(Optional(range))
+                }
+            }
+        } label: {
+            let title = filters.ageRange.map { Text(verbatim: $0.rawValue) } ?? Text("Age range")
+            filterChip(title, selected: filters.ageRange != nil, showsChevron: true)
+        }
+    }
+
+    private func filterChip(_ title: Text, selected: Bool, showsChevron: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            title
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .font(VeloraRedesign.sans(13, .medium))
+        .foregroundStyle(selected ? VeloraRedesign.ctaText : Color.white.opacity(0.75))
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+        .background(
+            selected ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss) : AnyShapeStyle(.ultraThinMaterial),
+            in: Capsule()
+        )
+        .background {
+            if selected {
+                Capsule().fill(VeloraRedesign.topGloss)
+            }
+        }
+        .overlay(
+            Capsule().stroke(
+                selected
+                    ? LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                    : VeloraRedesign.glassRim,
+                lineWidth: 1
+            )
+        )
+        .shadow(color: selected ? VeloraRedesign.shadowRose.opacity(0.45) : .clear, radius: 12, x: 0, y: 4)
+    }
+
+    @ViewBuilder
+    private var filteredResults: some View {
+        let cards = visibleCards
+        filtersBar
+            .padding(.bottom, 16)
         HStack {
-            Text(submittedQuery.isEmpty ? "For You" : "Search Results")
+            let title = filters.category == .all ? LocalizedStringKey("Search Results") : LocalizedStringKey(filters.category.rawValue)
+            Text(title)
                 .font(VeloraRedesign.display(20, .semibold))
                 .foregroundStyle(VeloraRedesign.text)
-            if !submittedQuery.isEmpty {
-                Text("\(visibleCards.count)")
+            if !submittedQuery.isEmpty && nextPublicCursor == nil {
+                Text("\(cards.count)")
                     .font(VeloraRedesign.sans(11, .semibold))
                     .foregroundStyle(VeloraRedesign.textMuted)
             }
             Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        if cards.isEmpty {
+            emptySearchState
+                .padding(.horizontal, 16)
+        } else {
+            cardsGrid(cards)
+                .padding(.horizontal, 16)
         }
     }
 
@@ -4476,7 +4455,7 @@ private struct DiscoverScreen: View {
 
     private func usageCount(for companion: CompanionProfile) -> Int? {
         if !companion.isOfficial, case let .published(_, publicID, _) = companion.publishState {
-            return max(publicUsageCounts[publicID] ?? 0, companionStats["pub-\(publicID)"]?.users ?? 0)
+            return max(publicCompanionsByID[publicID]?.usageCount ?? 0, companionStats["pub-\(publicID)"]?.users ?? 0)
         }
         return companionStats[companion.id]?.users
     }
@@ -4515,48 +4494,6 @@ private struct DiscoverScreen: View {
             companion.personalityTags.joined(separator: " ")
         ].joined(separator: " ").lowercased()
         return searchable.contains(query)
-    }
-
-    /// Structured fields only — the long systemPromptProfile prose used to be
-    /// included, so any keyword appearing mid-sentence ("...the crack in the
-    /// cold...") wrongly pulled a companion into that category.
-    private func categoryHaystack(_ companion: CompanionProfile) -> String {
-        [
-            companion.name,
-            companion.displayName,
-            companion.subtitle,
-            companion.relationshipStyle,
-            companion.personalityTags.joined(separator: " ")
-        ].joined(separator: " ").lowercased()
-    }
-
-    /// Whole-word/phrase match ("elf" must not hit "herself").
-    private func haystack(_ hay: String, containsKeyword keyword: String) -> Bool {
-        let pattern = "\\b\(NSRegularExpression.escapedPattern(for: keyword))\\b"
-        return hay.range(of: pattern, options: .regularExpression) != nil
-    }
-
-    private func matchesFilter(_ card: DiscoverCardEntry) -> Bool {
-        let companion = card.profile
-        switch activeFilter {
-        case "All":
-            return true
-        case "New":
-            let isCommunity = !companion.isOfficial && (companion.id.hasPrefix("pub-") || companion.isUserCreated)
-            if serverCards != nil {
-                return card.reason == .newlyPublished || isCommunity
-            }
-            return isCommunity || companion.companionBadges.contains(.hot)
-        case "Realistic":
-            // Realistic = anything not anime/cartoon-styled (the seed roster is
-            // photoreal by default and carries no explicit style tag).
-            let hay = categoryHaystack(companion)
-            return !DiscoverCategory.animeKeywords.contains { haystack(hay, containsKeyword: $0) }
-        default:
-            guard let category = DiscoverCategory.all.first(where: { $0.name == activeFilter }) else { return true }
-            let hay = categoryHaystack(companion)
-            return category.keywords.contains { haystack(hay, containsKeyword: $0) }
-        }
     }
 
 }
@@ -11442,17 +11379,12 @@ private struct EditCompanionSheet: View {
     }
 
     private func updatedPrompt(name: String) -> String {
-        let backstory = editBackstory.trimmingCharacters(in: .whitespacesAndNewlines)
-        if companion.isOfficial && !companion.isUserCreated {
-            // Admin edits an official's hand-written prompt as one text —
-            // never overwrite it with the user-created template.
-            return backstory.isEmpty ? companion.systemPromptProfile : backstory
+        let publishedPrompt: String? = if case let .published(_, id, _) = companion.publishState {
+            runtime.publicCompanions.first { $0.id == id }?.promptProfile
+        } else {
+            nil
         }
-        var prompt = "\(name) is a private user-created romantic companion. Relationship style: \(companion.relationshipStyle). Personality: \(companion.personalityTags.joined(separator: ", "))."
-        if !backstory.isEmpty {
-            prompt += " Backstory: \(backstory)"
-        }
-        return prompt
+        return companion.systemPromptForEdit(name: name, backstory: editBackstory, publishedPrompt: publishedPrompt)
     }
 }
 

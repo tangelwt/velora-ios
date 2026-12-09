@@ -199,6 +199,40 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
 }
 
 public extension CompanionProfile {
+    func systemPromptForEdit(name: String, backstory: String, publishedPrompt: String? = nil) -> String {
+        let backstory = backstory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isOfficial && !isUserCreated {
+            return backstory.isEmpty ? systemPromptProfile : backstory
+        }
+        var prompt = "\(name) is a private user-created romantic companion. Relationship style: \(relationshipStyle). Personality: \(personalityTags.joined(separator: ", "))."
+        let direction = Self.savedCreationVisualDirection(in: systemPromptProfile)
+            ?? publishedPrompt.flatMap { Self.savedCreationVisualDirection(in: $0) }
+        if let direction {
+            prompt += " Visual direction: \(direction)."
+        }
+        if !backstory.isEmpty {
+            prompt += " Backstory: \(backstory)"
+        }
+        return prompt
+    }
+
+    internal static func savedCreationVisualDirection(in prompt: String) -> String? {
+        let endMarkers = ["backstory:", "opening greeting:", "example line:", "possessive partner guardrail:"]
+        let profileFields = prompt.components(separatedBy: ". ").prefix { field in
+            let field = field.lowercased()
+            return !endMarkers.contains { field.hasPrefix($0) }
+        }
+        let header = "visual direction: "
+        let headers = profileFields.indices.filter { profileFields[$0].lowercased().hasPrefix(header) }
+        guard headers.count == 1, let start = headers.first,
+              profileFields[..<start].contains(where: { $0.lowercased().hasPrefix("personality: ") }),
+              profileFields[start].dropFirst(header.count).lowercased().hasPrefix("archetype: ") else {
+            return nil
+        }
+        let metadata = profileFields[start...].joined(separator: ". ").dropFirst(header.count)
+        return String(metadata).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+
     static func privateCreated(from draft: CompanionProfileDraft, id: String = UUID().uuidString) -> CompanionProfile {
         CompanionProfile(
             id: id,
