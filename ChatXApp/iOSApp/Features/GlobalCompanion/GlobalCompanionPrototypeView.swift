@@ -135,6 +135,10 @@ struct GlobalCompanionPrototypeRootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .swipeBack(
+                enabled: !showTabBar && !showWelcomeGift && screen != .createCompanion && screen != .voiceCall,
+                action: goBack
+            )
 
             if showTabBar {
                 VStack {
@@ -409,7 +413,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 onBack: goBack,
                 onSelect: { companion in
                     selectedCompanion = companion
-                    screen = .detail
+                    goTo(.detail)
                 }
             )
         case .myCreations:
@@ -418,7 +422,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 onBack: goBack,
                 onSelect: { companion in
                     selectedCompanion = companion
-                    screen = .detail
+                    goTo(.detail)
                 },
                 onCreate: { goTo(.createCompanion) }
             )
@@ -494,6 +498,9 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private func handleTabChange(_ tab: VeloraTab) {
         discoverAttribution = nil
+        if tab == .live {
+            liveReturnTo = .discover
+        }
         activeTab = tab
         screen = tab.screen
     }
@@ -522,7 +529,9 @@ struct GlobalCompanionPrototypeRootView: View {
         case .detail:
             if detailReturnTo != .chatconvo { discoverAttribution = nil }
             screen = detailReturnTo
-            activeTab = VeloraTab(screen: detailReturnTo) ?? .discover
+            if let tab = VeloraTab(screen: detailReturnTo) {
+                activeTab = tab
+            }
         case .createCompanion, .publicMarket:
             screen = .discover
             activeTab = .discover
@@ -541,6 +550,20 @@ struct GlobalCompanionPrototypeRootView: View {
             screen = .discover
             activeTab = .discover
         }
+    }
+}
+
+private extension View {
+    func swipeBack(enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 16).onEnded { drag in
+                let horizontal = drag.translation.width
+                guard drag.startLocation.x <= 28,
+                      horizontal >= 64, horizontal > abs(drag.translation.height) * 1.5 else { return }
+                action()
+            },
+            including: enabled ? .all : .subviews
+        )
     }
 }
 
@@ -709,6 +732,7 @@ private extension GlobalCompanionPrototypeRootView {
         try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
         loadUserCreatedCompanions()
         selectedCompanion = profile
+        detailReturnTo = .discover
         screen = .detail
         activeTab = .discover
         VeloraAnalytics.companionCreated(id: profile.id, name: profile.displayName)
@@ -5105,6 +5129,7 @@ private struct CreateCompanionScreen: View {
                 .padding(.top, 18)
             }
         }
+        .swipeBack(action: goBack)
         .onChange(of: selectedPhotoItem) { _, item in
             Task { await loadAvatar(from: item) }
         }
@@ -8953,6 +8978,7 @@ private struct VoiceCallScreen: View {
         }
         .frame(maxWidth: .infinity)
         .background(VeloraPalette.background.ignoresSafeArea())
+        .swipeBack(action: endAndBack)
         .task(id: companion.id) {
             messages = runtime.loadChatMessages(for: companion).filter {
                 if case .generatingPhoto = $0.kind { return false }
