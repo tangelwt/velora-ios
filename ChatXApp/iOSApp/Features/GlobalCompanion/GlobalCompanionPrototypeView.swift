@@ -3176,7 +3176,8 @@ private struct CachedPublicAvatar: View {
             }
             guard let image = await cache.image(for: url), !Task.isCancelled else { return }
             loaded = (url, image)
-            if resolution == .portrait, let portrait = await cache.portrait(for: url), !Task.isCancelled {
+            let portrait = await cache.portrait(for: url)
+            if resolution == .portrait, let portrait, !Task.isCancelled {
                 loaded = (url, portrait)
             }
         }
@@ -3191,10 +3192,11 @@ private final class PublicAvatarImageCache {
     private let portraits = NSCache<NSURL, UIImage>()
     private let files = PublicAvatarFiles()
     private var inFlight: [URL: Task<Void, Never>] = [:]
+    private var portraitLoads: [URL: Task<Void, Never>] = [:]
 
     private init() {
         thumbnails.totalCostLimit = 96 * 1024 * 1024
-        portraits.countLimit = 2
+        portraits.totalCostLimit = 32 * 1024 * 1024
     }
 
     func cached(_ url: URL) -> UIImage? {
@@ -3229,24 +3231,39 @@ private final class PublicAvatarImageCache {
 
     func portrait(for url: URL) async -> UIImage? {
         if let portrait = cachedPortrait(url) { return portrait }
-        // The thumbnail may already be in memory while its original bytes are still being saved.
-        if let existing = inFlight[url] { await existing.value }
-        guard !Task.isCancelled, let data = await files.read(url), !Task.isCancelled else { return nil }
-        if let portrait = cachedPortrait(url) { return portrait }
-        guard let portrait = decode(data, maxPixels: 1_600) else { return nil }
-        let image = UIImage(cgImage: portrait)
-        portraits.setObject(image, forKey: url as NSURL)
-        return image
+        if let existing = portraitLoads[url] {
+            await existing.value
+            return cachedPortrait(url)
+        }
+
+        // A tap can replace the card while it prepares the portrait. Keep that work in the cache.
+        let load = Task(priority: .utility) { @MainActor in
+            defer { portraitLoads[url] = nil }
+            // The thumbnail may already be in memory while its original bytes are being saved.
+            if let existing = inFlight[url] { await existing.value }
+            guard let portrait = await files.readPortrait(url) else { return }
+            portraits.setObject(UIImage(cgImage: portrait), forKey: url as NSURL,
+                                cost: portrait.bytesPerRow * portrait.height)
+        }
+        portraitLoads[url] = load
+        await load.value
+        return cachedPortrait(url)
     }
 
     private func storeThumbnail(_ data: Data, for url: URL) -> Bool {
-        guard let thumbnail = decode(data, maxPixels: 512) else { return false }
+        guard let thumbnail = PublicAvatarFiles.decode(data, maxPixels: 512) else { return false }
         thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
                              cost: thumbnail.bytesPerRow * thumbnail.height)
         return true
     }
+}
 
-    private func decode(_ data: Data, maxPixels: Int) -> CGImage? {
+private actor PublicAvatarFiles {
+    static let maxImageBytes = 8 * 1024 * 1024
+    private let diskLimit = 96 * 1024 * 1024
+    private let directory = URL.cachesDirectory.appendingPathComponent("velora-public-avatars", isDirectory: true)
+
+    static func decode(_ data: Data, maxPixels: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -3256,12 +3273,11 @@ private final class PublicAvatarImageCache {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
-}
 
-private actor PublicAvatarFiles {
-    static let maxImageBytes = 8 * 1024 * 1024
-    private let diskLimit = 96 * 1024 * 1024
-    private let directory = URL.cachesDirectory.appendingPathComponent("velora-public-avatars", isDirectory: true)
+    func readPortrait(_ url: URL) -> CGImage? {
+        guard let data = read(url) else { return nil }
+        return Self.decode(data, maxPixels: 1_600)
+    }
 
     func read(_ url: URL) -> Data? {
         let file = fileURL(for: url)
