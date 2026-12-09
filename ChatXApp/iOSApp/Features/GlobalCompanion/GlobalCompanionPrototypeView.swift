@@ -6812,38 +6812,60 @@ private struct CreateCompanionScreen: View {
 
     private var bottomAction: some View {
         HStack(spacing: 10) {
-            Button(action: goBack) {
-                Text("Back")
-                    .font(VeloraRedesign.sans(14.5, .heavy))
-                    .foregroundStyle(VeloraRedesign.textSecondary)
-                    .padding(.horizontal, 20)
-                    .frame(minHeight: 52)
-                    .veloraPanel(in: Capsule())
-            }
-            .buttonStyle(VeloraPressButtonStyle())
-            .disabled(step == .archetype)
-            .opacity(step == .archetype ? 0.35 : 1)
+            wizardBackButton
             if step == .heritage || step == .bodyType || step == .fantasyOrigin || step == .advanced {
-                Button("Skip", action: advance)
-                    .font(VeloraRedesign.sans(14, .heavy))
-                    .foregroundStyle(VeloraRedesign.textMuted)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .buttonStyle(.plain)
+                wizardSkipButton
             }
-            Button(action: step == .profile ? save : advance) {
-                Text(step == .profile ? LocalizedStringKey("Create Companion") : LocalizedStringKey("Next"))
-                    .font(VeloraRedesign.sans(15.5, .heavy))
-                    .foregroundStyle(VeloraRedesign.ctaText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(VeloraRedesign.ctaGradient, in: Capsule())
-                    .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
-            }
-            .buttonStyle(VeloraPressButtonStyle())
-            .disabled(step == .profile && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .opacity(step == .profile && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+            wizardContinueButton
         }
+    }
+
+    private var wizardBackButton: some View {
+        Button(action: goBack) {
+            Text("Back")
+                .font(VeloraRedesign.sans(14.5, .heavy))
+                .foregroundStyle(VeloraRedesign.textSecondary)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 52)
+                .veloraPanel(in: Capsule())
+        }
+        .buttonStyle(VeloraPressButtonStyle())
+        .disabled(step == .archetype)
+        .opacity(step == .archetype ? 0.35 : 1)
+    }
+
+    private var wizardSkipButton: some View {
+        Button("Skip") { advance() }
+            .font(VeloraRedesign.sans(14, .heavy))
+            .foregroundStyle(VeloraRedesign.textMuted)
+            .frame(minWidth: 44, minHeight: 44)
+            .buttonStyle(.plain)
+    }
+
+    private var wizardContinueButton: some View {
+        let isFinish = step == .profile
+        let title: LocalizedStringKey = isFinish ? "Create Companion" : "Next"
+        let needsName = isFinish && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return Button {
+            if isFinish {
+                save()
+            } else {
+                advance()
+            }
+        } label: {
+            Text(title)
+                .font(VeloraRedesign.sans(15.5, .heavy))
+                .foregroundStyle(VeloraRedesign.ctaText)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(VeloraRedesign.ctaGradient, in: Capsule())
+                .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
+        }
+        .buttonStyle(VeloraPressButtonStyle())
+        .disabled(needsName)
+        .opacity(needsName ? 0.45 : 1)
     }
 
     private func optionSections(_ sections: [OptionSection], selected: String, onSelect: @escaping (String) -> Void) -> some View {
