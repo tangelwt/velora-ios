@@ -3,6 +3,66 @@ import XCTest
 
 final class CompanionProfileTests: XCTestCase {
 
+    func test_discover_filters_require_the_selected_gender_for_boyfriend_and_girl_next_door() {
+        let boyfriend = CompanionDiscoverFilter(category: .boyfriend)
+        XCTAssertTrue(boyfriend.matches(discoverProfile("Golden Retriever Boyfriend", gender: "Male")))
+        XCTAssertFalse(boyfriend.matches(discoverProfile("Golden Retriever Boyfriend", gender: "Female")))
+        XCTAssertFalse(boyfriend.matches(discoverProfile("Rebel", gender: "Male", name: "The Prince")))
+        XCTAssertTrue(boyfriend.matches(discoverProfile("Custom", gender: "Male", relationship: "Boyfriend Experience")))
+        XCTAssertFalse(boyfriend.matches(discoverProfile("Boyfriend", gender: "Unknown")))
+
+        let neighbor = CompanionDiscoverFilter(category: .girlNextDoor)
+        XCTAssertTrue(neighbor.matches(discoverProfile("Girl Next Door", gender: "Female", age: 38)))
+        XCTAssertFalse(neighbor.matches(discoverProfile("Girl Next Door", gender: "Male")))
+        XCTAssertFalse(neighbor.matches(discoverProfile("Custom", gender: "Female", relationship: "The Girl Next Door's friend")))
+        XCTAssertFalse(neighbor.matches(discoverProfile("Rebel", gender: "Female", extraTags: ["Girl Next Door"])))
+    }
+
+    func test_discover_filters_combine_archetype_age_and_visual_style() {
+        let realistic = discoverProfile("Femme Fatale", gender: "Female", age: 27)
+        let cartoon = discoverProfile("Femme Fatale", gender: "Female", style: "Anime", age: 27)
+        let matureNeighbor = discoverProfile("Girl Next Door", gender: "Female", age: 38)
+        XCTAssertTrue(CompanionDiscoverFilter(category: .femmeFatale).matches(cartoon))
+        let filter = CompanionDiscoverFilter(category: .femmeFatale, visualStyle: .photoreal, ageRange: .ages22To27)
+        XCTAssertTrue(filter.matches(realistic))
+        XCTAssertFalse(filter.matches(cartoon))
+        XCTAssertFalse(filter.matches(discoverProfile("Femme Fatale", gender: "Female", age: 28)))
+        XCTAssertFalse(CompanionDiscoverFilter(category: .girlNextDoor, ageRange: .ages22To27).matches(matureNeighbor))
+        XCTAssertTrue(CompanionDiscoverFilter(category: .girlNextDoor, ageRange: .ages36To44).matches(matureNeighbor))
+        XCTAssertFalse(CompanionDiscoverFilter(visualStyle: .photoreal).matches(
+            discoverProfile("Custom", gender: "Female", style: "Unspecified")
+        ))
+    }
+
+    func test_discover_filters_preserve_official_roles_and_use_the_servers_new_slot() throws {
+        let profiles = CompanionProfile.officialDiscover
+        let chloe = try XCTUnwrap(profiles.first { $0.id == "chloe" })
+        let felix = try XCTUnwrap(profiles.first { $0.id == "felix" })
+        let yuki = try XCTUnwrap(profiles.first { $0.id == "yuki" })
+        let hadria = try XCTUnwrap(profiles.first { $0.id == "hadria" })
+        XCTAssertTrue(CompanionDiscoverFilter(category: .girlNextDoor, visualStyle: .photoreal).matches(chloe))
+        XCTAssertTrue(CompanionDiscoverFilter(category: .boyfriend).matches(felix))
+        XCTAssertTrue(CompanionDiscoverFilter(visualStyle: .anime).matches(yuki))
+        XCTAssertTrue(CompanionDiscoverFilter(visualStyle: .cinematic3D).matches(hadria))
+        XCTAssertFalse(CompanionDiscoverFilter(visualStyle: .photoreal).matches(hadria))
+        XCTAssertFalse(CompanionDiscoverFilter(category: .new).matches(chloe))
+        XCTAssertTrue(CompanionDiscoverFilter(category: .new).matches(chloe, isNew: true))
+    }
+
+    private func discoverProfile(
+        _ archetype: String, gender: String, style: String = "Photoreal", age: Int = 24,
+        name: String = "Sample role", relationship: String = "Comfort & Cuddles", extraTags: [String] = []
+    ) -> CompanionProfile {
+        CompanionProfile.privateCreated(from: CompanionProfileDraft(
+            displayName: name,
+            age: age,
+            relationshipStyle: relationship,
+            personalityTags: [archetype] + extraTags,
+            visualDirection: "Archetype: \(archetype). Visual style: \(style). Gender and identity: \(gender). Age range: Custom",
+            voicePreference: "Kore"
+        ))
+    }
+
     func test_official_rowan_keeps_the_original_public_chat_identity() throws {
         let publicID = "ugc-dd98fef1-703c-4c07-9417-de92ef3fda94"
         let profile = try XCTUnwrap(CompanionProfile.officialDiscover.first { $0.displayName == "Rowan" })
