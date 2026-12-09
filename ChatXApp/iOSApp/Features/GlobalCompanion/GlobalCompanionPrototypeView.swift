@@ -7175,7 +7175,16 @@ private struct ChatListScreen: View {
                 conversationList
             }
         }
-        .background(VeloraPalette.background)
+        // Ambient base (Midnight Rose, same as Companions home): deep
+        // purple-black gradient + fixed top violet light + mid wash.
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
         .task(id: [proactive.account ?? "", proactive.isLegacy ? "legacy" : ""] + (proactive.preferences?.inboxCompanions.map {
             $0.id + ($0.lastMessageAt ?? "")
         } ?? [])) {
@@ -7241,8 +7250,8 @@ private struct ChatListScreen: View {
     private var header: some View {
         HStack {
             Text("Chats")
-                .font(.system(size: 20, weight: .bold, design: .serif))
-                .foregroundStyle(.white)
+                .font(VeloraRedesign.display(20, .bold))
+                .foregroundStyle(VeloraRedesign.text)
             Spacer()
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -7261,23 +7270,26 @@ private struct ChatListScreen: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(VeloraPalette.background.opacity(0.90))
+        // Liquid-glass header bar (bottom corners rounded, top open to
+        // the ambient glow), same glass as the Companions home.
+        .veloraGlass(in: UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 0, style: .continuous))
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(VeloraPalette.muted)
+                .foregroundStyle(VeloraRedesign.textMuted)
             TextField("Search chats", text: $searchText)
                 .font(.system(size: 14))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
+                .tint(VeloraRedesign.rose)
                 .focused($searchFocused)
                 .autocorrectionDisabled()
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .padding(.horizontal, 20)
         .padding(.bottom, 10)
     }
@@ -7303,13 +7315,13 @@ private struct ChatListScreen: View {
             VStack(spacing: 10) {
                 Image(systemName: "bubble.left.and.bubble.right")
                     .font(.system(size: 34))
-                    .foregroundStyle(VeloraPalette.muted)
+                    .foregroundStyle(VeloraRedesign.textMuted)
                 Text("No chats yet")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                 Text("Pick someone in Companions and say hi — they'll show up here.")
                     .font(.system(size: 12))
-                    .foregroundStyle(VeloraPalette.muted)
+                    .foregroundStyle(VeloraRedesign.textMuted)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
@@ -7331,32 +7343,41 @@ private struct ChatListScreen: View {
                     HStack {
                         Text(companion.callName)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeloraRedesign.text)
                         if proactiveInbox.hasUnreadMessages(for: companion.id) {
                             Circle()
-                                .fill(VeloraPalette.cyan)
+                                .fill(VeloraRedesign.rose)
                                 .frame(width: 7, height: 7)
+                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.9), radius: 6, x: 0, y: 0)
                                 .accessibilityLabel("Unread proactive messages")
                         }
                         Spacer()
                         if let last = runtime.lastChatMessage(for: companion) {
                             Text(last.time)
                                 .font(.system(size: 11))
-                                .foregroundStyle(VeloraPalette.muted)
+                                .foregroundStyle(VeloraRedesign.textMuted)
                         }
                     }
                     Text(runtime.lastChatMessage(for: companion)?.previewText ?? veloraContentLocalized(companion.figmaLastMessage))
                         .font(.system(size: 13))
-                        .foregroundStyle(Color.white.opacity(0.45))
+                        .foregroundStyle(VeloraRedesign.textSecondary)
                         .lineLimit(1)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08)))
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                // Unread rows get a rose-gold rim on top of the glass rim.
+                if proactiveInbox.hasUnreadMessages(for: companion.id) {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(VeloraRedesign.rose.opacity(0.45), lineWidth: 1)
+                }
+            }
+            // Violet glow normally, rose glow on unread rows — never black.
+            .shadow(color: proactiveInbox.hasUnreadMessages(for: companion.id) ? VeloraRedesign.shadowRose.opacity(0.35) : VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
     }
 
     private func avatar(_ companion: CompanionProfile, size: CGFloat, online: Bool, ring: Color) -> some View {
@@ -7377,10 +7398,10 @@ private struct PhotoGeneratingBubble: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Color.white.opacity(0.07))
+            .fill(VeloraRedesign.glass)
             .overlay(
                 LinearGradient(
-                    colors: [.clear, VeloraPalette.primary.opacity(0.22), .clear],
+                    colors: [.clear, VeloraRedesign.rose.opacity(0.22), .clear],
                     startPoint: .top, endPoint: .bottom
                 )
                 .frame(height: 150)
@@ -7395,7 +7416,7 @@ private struct PhotoGeneratingBubble: View {
                     ProgressView().tint(.white.opacity(0.55))
                 }
             )
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(VeloraRedesign.glassRim))
             .frame(width: landscape ? 300 : 210, height: landscape ? 169 : 373)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onAppear { sweep = true }
@@ -7527,21 +7548,23 @@ private struct ChatConvoScreen: View {
     }
 
     var body: some View {
-        // Photo attached as `.background` (not a ZStack sibling) so it can
-        // extend to the true screen edges via `.ignoresSafeArea()` without
-        // dragging header/messageList/inputBar's position along with it —
-        // confirmed working in the simulator (photo reaches bottom, header
-        // stays put) before this was re-applied.
+        // Ambient base attached as `.background` (not a ZStack sibling)
+        // so it can extend to the true screen edges via
+        // `.ignoresSafeArea()` without dragging header/messageList/
+        // inputBar's position along with it. Midnight Rose reskin
+        // 2026-12-10: the companion-photo wallpaper is replaced by the
+        // same ambient gradient as the Companions home — restore the
+        // photo ZStack here if the wallpaper is wanted back.
         VStack(spacing: 0) {
             header
             if showProactiveExplanation {
                 Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(VeloraPalette.background.opacity(0.90))
+                    .background(VeloraRedesign.background.opacity(0.90))
             }
             messageList
             if allowsChat {
@@ -7549,16 +7572,15 @@ private struct ChatConvoScreen: View {
             } else {
                 Text("Only chat history is available for this companion.")
                     .font(.system(size: 12))
-                    .foregroundStyle(VeloraPalette.muted)
+                    .foregroundStyle(VeloraRedesign.textMuted)
                     .padding(12)
             }
         }
         .background {
             ZStack {
-                CompanionImage(companion: companion)
-                    .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
-                    .clipped()
-                Color.black.opacity(0.28)
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
             }
             .ignoresSafeArea()
         }
@@ -7637,15 +7659,15 @@ private struct ChatConvoScreen: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
             }
             .buttonStyle(.plain)
             // Avatar opens the character card (owner request 2026-07-28).
             Button { onNavigate(.detail) } label: {
                 CompanionImage(companion: companion)
                     .frame(width: 40, height: 40)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(VeloraPalette.primary.opacity(0.50), lineWidth: 2))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(VeloraRedesign.rose.opacity(0.50), lineWidth: 2))
             }
             .buttonStyle(.plain)
             .disabled(!allowsChat)
@@ -7655,7 +7677,7 @@ private struct ChatConvoScreen: View {
                 Button { onNavigate(.detail) } label: {
                     Text(companion.callName)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeloraRedesign.text)
                 }
                 .buttonStyle(.plain)
                 .disabled(!allowsChat)
@@ -7675,6 +7697,8 @@ private struct ChatConvoScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        // Liquid-glass top bar, same glass as the Companions home.
+        .veloraGlass(in: UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 0, style: .continuous))
     }
 
     /// Energy balance pill under the companion's name — the chat screen is
@@ -7767,7 +7791,7 @@ private struct ChatConvoScreen: View {
                     textBubble(message: message, text: text)
                     Text(message.time)
                         .font(.system(size: 10))
-                        .foregroundStyle(VeloraPalette.muted)
+                        .foregroundStyle(VeloraRedesign.textMuted)
                         .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.75, alignment: message.fromUser ? .trailing : .leading)
@@ -7826,13 +7850,13 @@ private struct ChatConvoScreen: View {
                                     case .failure:
                                         Image(systemName: "photo")
                                             .font(.system(size: 32))
-                                            .foregroundStyle(VeloraPalette.muted)
+                                            .foregroundStyle(VeloraRedesign.textMuted)
                                             .frame(width: reserved?.width ?? 200, height: reserved?.height ?? 200)
-                                            .background(VeloraPalette.primary.opacity(0.08))
+                                            .background(VeloraRedesign.rose.opacity(0.08))
                                     default:
                                         ProgressView()
                                             .frame(width: reserved?.width ?? 200, height: reserved?.height ?? 200)
-                                            .background(VeloraPalette.primary.opacity(0.08))
+                                            .background(VeloraRedesign.rose.opacity(0.08))
                                     }
                                 }
                             } else {
@@ -7857,12 +7881,12 @@ private struct ChatConvoScreen: View {
                             VStack(spacing: 8) {
                                 Image(systemName: "lock.fill")
                                     .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(VeloraPalette.primary)
+                                    .foregroundStyle(VeloraRedesign.rose)
                                     .frame(width: 40, height: 40)
-                                    .background(VeloraPalette.primary.opacity(0.25), in: Circle())
+                                    .background(VeloraRedesign.rose.opacity(0.25), in: Circle())
                                 Text(caption)
                                     .font(.system(size: 11))
-                                    .foregroundStyle(VeloraPalette.foreground.opacity(0.75))
+                                    .foregroundStyle(VeloraRedesign.text.opacity(0.75))
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 12)
                                 Button("Unlock") {
@@ -7871,14 +7895,19 @@ private struct ChatConvoScreen: View {
                                     }
                                 }
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(VeloraRedesign.ctaText)
                                     .padding(.horizontal, 16)
                                     .frame(height: 30)
-                                    .background(VeloraPalette.primaryGradient, in: Capsule())
+                                    .background(
+                                        Capsule()
+                                            .fill(VeloraRedesign.ctaGradientGloss)
+                                            .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                                    )
+                                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.4), radius: 8, x: 0, y: 3)
                             }
                             .frame(width: 200, height: 200)
-                            .background(VeloraPalette.primary.opacity(0.12))
-                            .overlay(FigmaChatBubbleShape(fromUser: false).stroke(VeloraPalette.primary.opacity(0.30)))
+                            .background(VeloraRedesign.rose.opacity(0.12))
+                            .overlay(FigmaChatBubbleShape(fromUser: false).stroke(VeloraRedesign.rose.opacity(0.30)))
                         }
                     }
                     .clipShape(FigmaChatBubbleShape(fromUser: false))
@@ -7896,7 +7925,7 @@ private struct ChatConvoScreen: View {
                     }
                     Text(message.time)
                         .font(.system(size: 10))
-                        .foregroundStyle(VeloraPalette.muted)
+                        .foregroundStyle(VeloraRedesign.textMuted)
                         .padding(.horizontal, 4)
                 }
             }
@@ -7916,30 +7945,35 @@ private struct ChatConvoScreen: View {
                         } label: {
                             Image(systemName: playingVoice ? "stop.fill" : "play.fill")
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(VeloraRedesign.ctaText)
                                 .frame(width: 32, height: 32)
-                                .background(VeloraPalette.primaryGradient, in: Circle())
+                                .background(
+                                    Circle()
+                                        .fill(VeloraRedesign.ctaGradientGloss)
+                                        .overlay(Circle().fill(VeloraRedesign.topGloss))
+                                )
+                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.4), radius: 8, x: 0, y: 3)
                         }
                         .buttonStyle(.plain)
                         HStack(alignment: .bottom, spacing: 2) {
                             ForEach(Array([3,5,7,5,8,4,6,5,9,6,4,7,3,5,6].enumerated()), id: \.offset) { item in
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(item.offset < 7 && playingVoice ? VeloraPalette.primary : Color.white.opacity(0.35))
+                                    .fill(item.offset < 7 && playingVoice ? VeloraRedesign.rose : Color.white.opacity(0.35))
                                     .frame(width: 2.5, height: CGFloat(item.element * 2))
                             }
                         }
                         Text(duration)
                             .font(.system(size: 11))
-                            .foregroundStyle(VeloraPalette.muted)
+                            .foregroundStyle(VeloraRedesign.textMuted)
                         Image(systemName: "headphones")
                             .font(.system(size: 13))
-                            .foregroundStyle(VeloraPalette.primary)
+                            .foregroundStyle(VeloraRedesign.rose)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .frame(minWidth: 180)
-                    .background(Color.white.opacity(0.07), in: FigmaChatBubbleShape(fromUser: false))
-                    .overlay(FigmaChatBubbleShape(fromUser: false).stroke(Color.white.opacity(0.09)))
+                    .veloraGlass(in: FigmaChatBubbleShape(fromUser: false))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                     .contextMenu {
                         Button {
                             UIPasteboard.general.string = message.textContent
@@ -7954,7 +7988,7 @@ private struct ChatConvoScreen: View {
                     }
                     Text(message.time)
                         .font(.system(size: 10))
-                        .foregroundStyle(VeloraPalette.muted)
+                        .foregroundStyle(VeloraRedesign.textMuted)
                         .padding(.horizontal, 4)
                 }
             }
@@ -7978,19 +8012,24 @@ private struct ChatConvoScreen: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Color.white.opacity(0.75))
                             .frame(width: 200, height: 120)
-                            .background(VeloraPalette.primary.opacity(0.18), in: FigmaChatBubbleShape(fromUser: true))
+                            .background(VeloraRedesign.rose.opacity(0.18), in: FigmaChatBubbleShape(fromUser: true))
                     }
                     if !caption.isEmpty {
                         Text(caption)
                             .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.82))
+                            .foregroundStyle(VeloraRedesign.ctaText)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(VeloraPalette.primaryGradient, in: FigmaChatBubbleShape(fromUser: true))
+                            .background(
+                                FigmaChatBubbleShape(fromUser: true)
+                                    .fill(VeloraRedesign.ctaGradientGloss)
+                                    .overlay(FigmaChatBubbleShape(fromUser: true).fill(VeloraRedesign.topGloss))
+                            )
+                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 10, x: 0, y: 4)
                     }
                     Text(message.time)
                         .font(.system(size: 10))
-                        .foregroundStyle(VeloraPalette.muted)
+                        .foregroundStyle(VeloraRedesign.textMuted)
                         .padding(.horizontal, 4)
                 }
                 .contextMenu {
@@ -8017,13 +8056,13 @@ private struct ChatConvoScreen: View {
                 Text(text)
                     .font(.system(size: 14))
                     .lineSpacing(3)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.ctaText)
             } else {
                 HStack(alignment: .top, spacing: 10) {
                     Text(text.isEmpty ? "..." : text)
                         .font(.system(size: 14))
                         .lineSpacing(3)
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .foregroundStyle(VeloraRedesign.text.opacity(0.92))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button {
@@ -8031,10 +8070,9 @@ private struct ChatConvoScreen: View {
                         } label: {
                             Image(systemName: speakingMessageId == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(speakingMessageId == message.id ? VeloraPalette.primary : Color.white.opacity(0.72))
+                                .foregroundStyle(speakingMessageId == message.id ? VeloraRedesign.rose : Color.white.opacity(0.72))
                                 .frame(width: 26, height: 26)
-                                .background(Color.white.opacity(0.07), in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.10)))
+                                .veloraGlass(in: Circle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -8045,17 +8083,22 @@ private struct ChatConvoScreen: View {
         .padding(.vertical, 10)
         .background {
             if message.fromUser {
+                // Own bubble: rose-gold gloss gradient + top highlight +
+                // rose glow (Midnight Rose CTA treatment, dark text).
+                // The gloss is an overlay on the gradient INSIDE the
+                // background so it stays visible above the opaque
+                // gradient and below the text.
                 FigmaChatBubbleShape(fromUser: true)
-                    .fill(VeloraPalette.primaryGradient)
+                    .fill(VeloraRedesign.ctaGradientGloss)
+                    .overlay(FigmaChatBubbleShape(fromUser: true).fill(VeloraRedesign.topGloss))
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 14, x: 0, y: 6)
             } else {
-                FigmaChatBubbleShape(fromUser: false)
-                    .fill(Color.black.opacity(0.82))
-            }
-        }
-        .overlay {
-            if !message.fromUser {
-                FigmaChatBubbleShape(fromUser: false)
-                    .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                // Companion bubble: liquid glass — same layers as
+                // VeloraGlass, inlined here because the bubble shape
+                // differs per side — plus a violet glow.
+                Color.clear
+                    .veloraGlass(in: FigmaChatBubbleShape(fromUser: false))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
             }
         }
         // Energy price tag on the bubble's top-left corner (owner spec
@@ -8149,14 +8192,14 @@ private struct ChatConvoScreen: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.12)))
                     Text("Photo ready to send")
                         .font(.system(size: 12))
-                        .foregroundStyle(VeloraPalette.muted)
+                        .foregroundStyle(VeloraRedesign.textMuted)
                     Spacer()
                     Button {
                         self.pendingImageData = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 20))
-                            .foregroundStyle(VeloraPalette.muted)
+                            .foregroundStyle(VeloraRedesign.textMuted)
                     }
                     .buttonStyle(.plain)
                 }
@@ -8172,29 +8215,41 @@ private struct ChatConvoScreen: View {
                 // 2026-07-28).
                 TextField("Message \(companion.callName)...", text: $inputText)
                     .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .tint(VeloraPalette.primary)
+                    .foregroundStyle(VeloraRedesign.text)
+                    .tint(VeloraRedesign.rose)
                     .focused($isMessageFieldFocused)
                     .padding(.horizontal, 16)
                 .frame(height: 44)
-                .background(Color.black.opacity(0.50), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.10)))
+                .veloraGlass(in: Capsule())
                 Button(action: primaryInputAction) {
                     Image(systemName: inputActionIcon)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? .white : VeloraPalette.muted)
+                        .foregroundStyle(isSendActive ? VeloraRedesign.ctaText : VeloraRedesign.textMuted)
                         .frame(width: 36, height: 36)
-                        .background((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.black.opacity(0.50)), in: Circle())
-                        .overlay(Circle().stroke((canSend || speechRecognizer.isListening) && !runtime.isStreaming ? .clear : Color.white.opacity(0.10)))
+                        .background {
+                            if isSendActive {
+                                Circle()
+                                    .fill(VeloraRedesign.ctaGradientGloss)
+                                    .overlay(Circle().fill(VeloraRedesign.topGloss))
+                                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
+                            } else {
+                                Circle().fill(VeloraRedesign.glass)
+                            }
+                        }
+                        .overlay {
+                            if !isSendActive {
+                                Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1)
+                            }
+                        }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
             }
             .padding(.horizontal, 16)
         }
         .padding(.top, 15)
         .padding(.bottom, 8)
         .background(
-            Color(red: 0.11, green: 0.11, blue: 0.12).opacity(0.92)
+            VeloraRedesign.background.opacity(0.92)
                 // Always reach the true bottom edge of the screen (the fixed-height
                 // home-indicator strip) — without this, that strip shows the photo
                 // background's own color instead of the bar's color, regardless of
@@ -8210,12 +8265,18 @@ private struct ChatConvoScreen: View {
                 .ignoresSafeArea(.keyboard, edges: isMessageFieldFocused ? .bottom : [])
         )
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            Rectangle().fill(VeloraRedesign.border).frame(height: 0.5)
         }
     }
 
     private var canSend: Bool {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil
+    }
+
+    /// Send/mic button is in its active (rose-gold) state when there is
+    /// something to send or dictation is live, and no reply is streaming.
+    private var isSendActive: Bool {
+        (canSend || speechRecognizer.isListening) && !runtime.isStreaming
     }
 
     private var inputActionIcon: String {
