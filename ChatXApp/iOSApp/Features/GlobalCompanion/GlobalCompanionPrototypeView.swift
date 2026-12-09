@@ -261,6 +261,16 @@ struct GlobalCompanionPrototypeRootView: View {
                 uniquingKeysWith: { first, _ in first }
             ),
             isPro: runtime.tier == .pro && !runtime.isTrialPro,
+            energyBalance: runtime.coinBalance,
+            /// Server slot per feed item id (hot/new/curated/ranked) — the
+            /// redesign hero + showcase are grouped by slot. DiscoverCardEntry
+            /// itself carries no slot, so the map travels alongside it.
+            serverSlots: Dictionary(
+                runtime.discoverFeed?.items.map { ($0.id, $0.slot) } ?? [],
+                uniquingKeysWith: { first, _ in first }
+            ),
+            isSaved: { runtime.isSaved($0) },
+            onToggleSaved: { runtime.toggleSaved($0) },
             isVisible: isDiscoverVisible,
             trackVisibility: isDiscoverVisible && scenePhase == .active && !showWelcomeGift,
             nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
@@ -2456,6 +2466,71 @@ private enum VeloraPalette {
     static let premiumGradient = LinearGradient(colors: [primary, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
+/// Midnight Rose redesign tokens (UI redesign pilot 2026-12-10, Companions
+/// home only). Every redesign colour / gradient / radius / shadow lives
+/// here — views reference these tokens, never hardcoded values.
+/// NOTE — fonts: the design calls for Cormorant Garamond (display serif)
+/// + Manrope (sans) + Noto Serif SC (Chinese display). Those font files are
+/// NOT bundled in the app yet, so the redesign renders with the system
+/// serif (.serif) + system sans at the same sizes/weights. To fully match
+/// the design, add the Cormorant Garamond + Manrope font files to the
+/// target and register them in Info.plist, then swap the helpers below.
+private enum VeloraRedesign {
+    // Velvet background
+    static let background = Color(hex: 0x120818)
+    static let background2 = Color(hex: 0x1D0D28)
+    static let text = Color(hex: 0xF8EEF4)
+    static let textSecondary = Color(hex: 0xC3A9C4)
+    static let textMuted = Color(hex: 0x977E9E)
+    static let card = Color.white.opacity(0.055)
+    static let border = Color.white.opacity(0.11)
+    static let glass = Color(hex: 0x22112E).opacity(0.62)
+    static let rose = Color(hex: 0xF092B8)
+    static let violet = Color(hex: 0xC792E8)
+    static let champagne = Color(hex: 0xE9C488)
+
+    /// Rose-gold CTA gradient: #ffc2d6 → #f28bb4 → #dd6d9e, dark text #33101F.
+    static let ctaGradient = LinearGradient(
+        colors: [Color(hex: 0xffc2d6), Color(hex: 0xf28bb4), Color(hex: 0xdd6d9e)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let ctaText = Color(hex: 0x33101F)
+    /// Energy gold gradient: #ffe9bb → #f0c67e → #dda653, dark text #3a2410.
+    static let energyGradient = LinearGradient(
+        colors: [Color(hex: 0xffe9bb), Color(hex: 0xf0c67e), Color(hex: 0xdda653)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+    static let energyText = Color(hex: 0x3a2410)
+    /// Upgrade gold gradient: #fff0c4 → #f4cd7d → #e0a83e → #c98d33.
+    static let upgradeGradient = LinearGradient(
+        colors: [Color(hex: 0xfff0c4), Color(hex: 0xf4cd7d), Color(hex: 0xe0a83e), Color(hex: 0xc98d33)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
+    // Radii
+    static let heroRadius: CGFloat = 30
+    static let cardRadius: CGFloat = 24
+    static let pillRadius: CGFloat = 999
+
+    /// Display serif — Cormorant Garamond in the design; system serif until
+    /// the font files are bundled (see note above).
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        .system(size: size, weight: weight, design: .serif)
+    }
+
+    /// Sans — Manrope in the design; system sans until bundled.
+    static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+
+    /// Thousands-separated balance ("4,595").
+    static func thousands(_ n: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
 private extension Color {
     init(hex: UInt32, opacity: Double = 1.0) {
         self.init(
@@ -3501,6 +3576,10 @@ private struct DiscoverScreen: View {
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
     /// trial/legacy-plus users all still see the upsell.
     let isPro: Bool
+    let energyBalance: Int
+    let serverSlots: [String: DiscoverFeedItem.Slot]
+    let isSaved: (CompanionProfile) -> Bool
+    let onToggleSaved: (CompanionProfile) -> Void
     let isVisible: Bool
     let trackVisibility: Bool
     let nextPublicCursor: String?
@@ -3513,16 +3592,19 @@ private struct DiscoverScreen: View {
     let onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var activeFilter = "All"
     @State private var searchText = ""
-    /// Results only appear after the keyboard search key is pressed (owner
-    /// decision 2026-07-16) — typing alone never filters the grid.
+    /// The redesign search field is hidden until the top-bar search button
+    /// opens it; typing then filters live (submittedQuery stays in sync).
+    @State private var isSearchExpanded = false
+    /// Live query: kept in sync from the search field on every keystroke
+    /// (redesign 2026-12-10 — typing filters immediately, the old
+    /// submit-only behaviour is gone).
     @State private var submittedQuery = ""
     @FocusState private var isSearchFocused: Bool
 
-    /// While searching (field focused, text present, or results shown) the
-    /// normal For You content is fully hidden — pure background until the
-    /// user submits.
-    private var isSearchMode: Bool {
-        isSearchFocused || !trimmedQuery.isEmpty || !submittedQuery.isEmpty
+    /// Actively filtering: expanded search with a non-empty live query.
+    /// Hero / showcase / Load more are all hidden in this state.
+    private var isFiltering: Bool {
+        isSearchExpanded && !submittedQuery.isEmpty
     }
 
     // Category taxonomy (owner-approved 2026-07-16): grounded in the character
@@ -3573,40 +3655,138 @@ private struct DiscoverScreen: View {
         return cards.filter(matchesFilter)
     }
 
+    /// Feed order before any category/search filtering — the hero and the
+    /// showcase are drawn from the server ranking itself, never from the
+    /// paged grid below.
+    private var feedCards: [DiscoverCardEntry] {
+        serverCards ?? companions.map { DiscoverCardEntry(profile: $0) }
+    }
+
+    /// Server slot for a card. Falls back to reason / legacy badges when
+    /// the feed map has no entry (offline legacy feed, or a community card
+    /// whose profile id differs from the feed item id).
+    private func slot(of card: DiscoverCardEntry) -> DiscoverFeedItem.Slot? {
+        if let slot = serverSlots[card.id] { return slot }
+        if card.reason == .curated { return .curated }
+        if card.reason == .newlyPublished { return .new }
+        if card.reason == .recentActivity { return .hot }
+        if card.profile.companionBadges.contains(.hot) { return .hot }
+        if card.profile.companionBadges.contains(.staffPick) { return .curated }
+        return nil
+    }
+
+    /// Featured hero rule (redesign 2026-12-10): first `curated` slot in
+    /// feed order; else Vesper (Seraphine, id "seraphine"); else the first
+    /// official card. The hero is never repeated in showcase or grid.
+    private var featuredCard: DiscoverCardEntry? {
+        let cards = feedCards
+        if let curated = cards.first(where: { slot(of: $0) == .curated }) { return curated }
+        if let vesper = cards.first(where: { $0.profile.id == "seraphine" }) { return vesper }
+        return cards.first(where: { $0.profile.isOfficial })
+    }
+
+    /// Tonight's picks: first 2 `hot` + first 2 `new` in feed order, hero
+    /// excluded. Short slots are filled from the remaining pool (never
+    /// curated) so the row still shows 4 whenever the feed has 4+ cards.
+    private var showcaseCards: [DiscoverCardEntry] {
+        let heroID = featuredCard?.id
+        let pool = feedCards.filter { $0.id != heroID }
+        let hot = pool.filter { slot(of: $0) == .hot }.prefix(2)
+        let new = pool.filter { slot(of: $0) == .new }.prefix(2)
+        var picks = Array(hot) + Array(new)
+        if picks.count < 4 {
+            let picked = Set(picks.map(\.id))
+            let fill = pool.filter { !picked.contains($0.id) && slot(of: $0) != .curated }
+                .prefix(4 - picks.count)
+            picks += fill
+        }
+        return Array(picks.prefix(4))
+    }
+
+    private func showcaseBadge(for card: DiscoverCardEntry) -> CompanionGridCard.ShowcaseBadge? {
+        switch slot(of: card) {
+        case .hot: return .hot
+        case .new: return .new
+        case .curated: return .curated
+        case .ranked, nil: return nil
+        }
+    }
+
+    /// All-companions grid: the existing visibleCards / pagination logic,
+    /// minus the cards already shown as hero / showcase above.
+    private var gridCards: [DiscoverCardEntry] {
+        let pinned = Set([featuredCard?.id].compactMap { $0 } + showcaseCards.map(\.id))
+        return visibleCards.filter { !pinned.contains($0.id) }
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 0) {
                 stickyHeader
-                // Persistent search bar + one scrolling chip row (no hero
-                // card, no separate search mode — owner-approved 2026-07-16).
-                searchBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                // Search field only after the top-bar search button opens it
+                // (redesign 2026-12-10) — no persistent search box.
+                if isSearchExpanded {
+                    searchBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
                 // Category chips stay visible in every state (owner
                 // correction 2026-07-16) — search only hides the cards.
                 filtersBar
                     .padding(.bottom, 16)
-                if isSearchMode && submittedQuery.isEmpty {
-                    // Pure background until the search key is pressed —
-                    // no cards, no suggestions (owner decision 2026-07-16).
-                    EmptyView()
-                } else {
+                if isFiltering {
                     sectionHeader
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
-                    if visibleCards.isEmpty && nextPublicCursor == nil {
+                    if visibleCards.isEmpty {
                         emptySearchState
                             .padding(.horizontal, 16)
                     } else {
-                        grid
+                        cardsGrid(visibleCards)
                             .padding(.horizontal, 16)
                     }
-                    if let nextPublicCursor {
+                    // No Load more while searching (redesign 2026-12-10).
+                } else {
+                    if let hero = featuredCard {
+                        featuredHero(hero)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 20)
+                    }
+                    if !showcaseCards.isEmpty {
+                        showcaseSection
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 20)
+                    }
+                    allCompanionsHeader
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                    if gridCards.isEmpty && nextPublicCursor == nil {
+                        emptySearchState
+                            .padding(.horizontal, 16)
+                    } else {
+                        cardsGrid(gridCards)
+                            .padding(.horizontal, 16)
+                    }
+                    if let nextPublicCursor, submittedQuery.isEmpty {
                         PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
                     }
                 }
             }
             .padding(.bottom, 102)
+            // One delete alert for every grid on this screen (hero,
+            // showcase, search results, all-companions) — the grids share
+            // the same companionToDelete state.
+            .alert("Delete Companion", isPresented: $showDeleteAlert) {
+                Button("Cancel", role: .cancel) { companionToDelete = nil }
+                Button("Delete", role: .destructive) {
+                    if let c = companionToDelete { onDeleteCompanion?(c) }
+                    companionToDelete = nil
+                }
+            } message: {
+                Text(companionToDelete?.isUserCreated == true
+                    ? "Are you sure you want to delete \(companionToDelete?.name ?? "this companion")? This cannot be undone."
+                    : "This removes \(companionToDelete?.name ?? "this companion") from your app. Other users are not affected.")
+            }
         }
         .overlayPreferenceValue(DiscoverVisibilityKey.self) { anchors in
             GeometryReader { geometry in
@@ -3631,7 +3811,7 @@ private struct DiscoverScreen: View {
         .onChange(of: isVisible) { _, isVisible in
             if !isVisible { isSearchFocused = false }
         }
-        .background(VeloraPalette.background)
+        .background(VeloraRedesign.background)
         .dismissKeyboardOnTap()
     }
 
@@ -3639,36 +3819,124 @@ private struct DiscoverScreen: View {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Redesign top bar (2026-12-10): brand + tagline left, smart
+    /// energy/upgrade pill + 42pt round search button right. No bell, no
+    /// persistent search box.
     private var stickyHeader: some View {
         HStack(alignment: .center) {
-            Text("Velora")
-                .font(.system(size: 30, weight: .bold, design: .serif))
-                .foregroundStyle(.white)
-            Spacer()
-            if isPro {
-                ProCrownBadge()
-            } else {
-                ProEntryButton { onNavigate(.paywall) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("VELORA")
+                    .font(VeloraRedesign.display(25, .semibold))
+                    .tracking(7.5)
+                    .foregroundStyle(VeloraRedesign.text)
+                Text("Your AI companions")
+                    .font(VeloraRedesign.sans(12, .medium))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
             }
+            Spacer()
+            smartEnergyPill
+            searchButton
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(VeloraPalette.background.opacity(0.88))
+        .background(VeloraRedesign.background.opacity(0.88))
         .zIndex(10)
     }
 
-    /// Persistent full-width search field (screenshot-style, 2026-07-16):
-    /// always visible above the chip row; typing filters the grid live.
+    /// Smart energy/upgrade pill — read-only on existing subscription state
+    /// + energy balance, no new API:
+    /// • not subscribed + 0 energy → Upgrade (gold gradient, crown)
+    /// • energy > 0 → balance with bolt (gold pill, thousands separators);
+    ///   unsubscribed users WITH energy show their balance, not Upgrade
+    /// • subscribed + 0 energy → "0" + bolt + plus → buy energy
+    private var smartEnergyPill: some View {
+        Group {
+            if !isPro && energyBalance <= 0 {
+                Button { onNavigate(.paywall) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("升级")
+                            .font(VeloraRedesign.sans(13, .bold))
+                    }
+                    .foregroundStyle(VeloraRedesign.energyText)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                    .shadow(color: VeloraPalette.primary.opacity(0.25), radius: 8)
+                }
+            } else if energyBalance > 0 {
+                Button { onNavigate(.creditsStore) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(VeloraRedesign.thousands(energyBalance))
+                            .font(VeloraRedesign.sans(13, .bold))
+                    }
+                    .foregroundStyle(VeloraRedesign.energyText)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(VeloraRedesign.energyGradient, in: Capsule())
+                    .shadow(color: Color(hex: 0xdda653).opacity(0.35), radius: 8)
+                }
+            } else {
+                Button { onNavigate(.creditsStore) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("0")
+                            .font(VeloraRedesign.sans(13, .bold))
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(VeloraRedesign.energyText)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(VeloraRedesign.energyGradient, in: Capsule())
+                    .shadow(color: Color(hex: 0xdda653).opacity(0.35), radius: 8)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 42pt round glass search button — opens the search field below the
+    /// header; tapping again (or Cancel) collapses it and clears the query.
+    private var searchButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isSearchExpanded.toggle()
+                if !isSearchExpanded {
+                    searchText = ""
+                    submittedQuery = ""
+                    isSearchFocused = false
+                }
+            }
+        } label: {
+            Image(systemName: isSearchExpanded ? "xmark" : "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(VeloraRedesign.text)
+                .frame(width: 42, height: 42)
+                .background(VeloraRedesign.glass, in: Circle())
+                .overlay(Circle().stroke(VeloraRedesign.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
+    }
+
+    /// Expanded search field (redesign 2026-12-10): capsule, typing filters
+    /// the grid live (submittedQuery is kept in sync on every keystroke);
+    /// Cancel collapses the field and clears the query.
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(VeloraPalette.muted)
+                .foregroundStyle(VeloraRedesign.textMuted)
             TextField("Search companions", text: $searchText)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white)
-                .tint(VeloraPalette.primary)
+                .font(VeloraRedesign.sans(14.5, .semibold))
+                .foregroundStyle(VeloraRedesign.text)
+                .tint(VeloraRedesign.rose)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($isSearchFocused)
@@ -3677,9 +3945,7 @@ private struct DiscoverScreen: View {
                     submittedQuery = trimmedQuery
                 }
                 .onChange(of: searchText) { _, _ in
-                    // Emptying the field returns to the pure-background
-                    // state; stale results never linger.
-                    if trimmedQuery.isEmpty { submittedQuery = "" }
+                    submittedQuery = trimmedQuery
                 }
             if !searchText.isEmpty {
                 Button {
@@ -3692,15 +3958,21 @@ private struct DiscoverScreen: View {
                 }
                 .buttonStyle(.plain)
             }
+            Button("Cancel") {
+                searchText = ""
+                submittedQuery = ""
+                isSearchFocused = false
+                withAnimation(.easeInOut(duration: 0.2)) { isSearchExpanded = false }
+            }
+            .font(VeloraRedesign.sans(14, .semibold))
+            .foregroundStyle(VeloraRedesign.rose)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.10)))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            isSearchFocused = true
-        }
+        .background(VeloraRedesign.glass, in: Capsule())
+        .overlay(Capsule().stroke(VeloraRedesign.border))
+        .onAppear { isSearchFocused = true }
     }
 
     private var filtersBar: some View {
@@ -3714,14 +3986,15 @@ private struct DiscoverScreen: View {
                         searchText = ""
                         submittedQuery = ""
                         isSearchFocused = false
+                        isSearchExpanded = false
                     } label: {
                         Text(category.label)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(activeFilter == category.name ? .white : Color.white.opacity(0.45))
+                            .font(VeloraRedesign.sans(13, .medium))
+                            .foregroundStyle(activeFilter == category.name ? VeloraRedesign.ctaText : Color.white.opacity(0.45))
                             .padding(.horizontal, 14)
                             .frame(height: 30)
-                            .background(activeFilter == category.name ? VeloraPalette.primary : .clear, in: Capsule())
-                            .overlay(Capsule().stroke(activeFilter == category.name ? VeloraPalette.primary : Color.white.opacity(0.14)))
+                            .background(activeFilter == category.name ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                            .overlay(Capsule().stroke(activeFilter == category.name ? Color.clear : Color.white.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -3733,40 +4006,165 @@ private struct DiscoverScreen: View {
     private var sectionHeader: some View {
         HStack {
             Text(submittedQuery.isEmpty ? "For You" : "Search Results")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.80))
+                .font(VeloraRedesign.display(20, .semibold))
+                .foregroundStyle(VeloraRedesign.text)
             if !submittedQuery.isEmpty {
                 Text("\(visibleCards.count)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(VeloraPalette.muted)
+                    .font(VeloraRedesign.sans(11, .semibold))
+                    .foregroundStyle(VeloraRedesign.textMuted)
             }
             Spacer()
+        }
+    }
+
+    private var allCompanionsHeader: some View {
+        HStack {
+            Text("All companions")
+                .font(VeloraRedesign.display(20, .semibold))
+                .foregroundStyle(VeloraRedesign.text)
+            Spacer()
+        }
+    }
+
+    /// Tonight's picks: 2 hot + 2 new from the server ranking, two-column
+    /// grid, 3:3.8 cards, 14pt spacing (redesign 2026-12-10).
+    private var showcaseSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Tonight's picks")
+                    .font(VeloraRedesign.display(20, .semibold))
+                    .foregroundStyle(VeloraRedesign.text)
+                Spacer()
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(showcaseCards) { card in
+                    companionCell(card, aspectRatio: 3.0 / 3.8, badge: showcaseBadge(for: card))
+                }
+            }
+        }
+    }
+
+    /// Featured hero: square 1:1 card (redesign 2026-12-10). Tapping the
+    /// card opens the detail; Start chatting opens the chat; the glass
+    /// heart toggles the real favorite (same store as the detail screen).
+    private func featuredHero(_ card: DiscoverCardEntry) -> some View {
+        let companion = card.profile
+        return GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                CompanionImage(companion: companion, publicAvatarResolution: .thumbnail)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                    .clipped()
+                LinearGradient(
+                    colors: [.black.opacity(0.85), .black.opacity(0.30), .clear],
+                    startPoint: .bottom,
+                    endPoint: .top
+                )
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("RECOMMENDED")
+                            .font(VeloraRedesign.sans(10, .bold))
+                            .tracking(1.5)
+                            .foregroundStyle(VeloraRedesign.energyText)
+                            .padding(.horizontal, 10)
+                            .frame(height: 22)
+                            .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                        Spacer()
+                        if companion.isPremium {
+                            Text("Pro")
+                                .font(VeloraRedesign.sans(11, .bold))
+                                .foregroundStyle(VeloraRedesign.energyText)
+                                .padding(.horizontal, 10)
+                                .frame(height: 22)
+                                .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                        }
+                    }
+                    Spacer()
+                    Text("\(companion.callName), \(companion.age)")
+                        .font(VeloraRedesign.display(44, .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text(veloraContentLocalized(companion.subtitle))
+                        .font(VeloraRedesign.display(16, .medium))
+                        .italic()
+                        .foregroundStyle(Color.white.opacity(0.85))
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        ForEach(Array(companion.personalityTags.prefix(2)), id: \.self) { tag in
+                            Text(veloraContentLocalized(tag))
+                                .font(VeloraRedesign.sans(11, .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .frame(height: 24)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.18)))
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button { onSelect(card, .chatconvo) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bubble.left.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("Start chatting")
+                                    .font(VeloraRedesign.sans(15.5, .bold))
+                            }
+                            .foregroundStyle(VeloraRedesign.ctaText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(VeloraRedesign.ctaGradient, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .shadow(color: Color(hex: 0xe4699b).opacity(0.42), radius: 30, x: 0, y: 16)
+                        }
+                        .buttonStyle(.plain)
+                        HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
+                    }
+                }
+                .padding(18)
+            }
+        }
+        .aspectRatio(1.0, contentMode: .fit)
+        .background(VeloraRedesign.card)
+        .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.6), radius: 60, x: 0, y: 34)
+        .shadow(color: .black.opacity(0.4), radius: 16, x: 0, y: 8)
+        .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
+        .onTapGesture { onSelect(card, .detail) }
+        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
+            guard let attribution = card.attribution else { return [:] }
+            return [attribution: anchor]
         }
     }
 
     @State private var companionToDelete: CompanionProfile?
     @State private var showDeleteAlert = false
 
-    private var grid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(visibleCards) { card in
-                companionCell(card)
+    /// Two-column card grid. `aspectRatio` defaults to the redesign
+    /// all-companions ratio 3:3.9; the showcase passes 3:3.8 with a badge.
+    private func cardsGrid(
+        _ cards: [DiscoverCardEntry],
+        spacing: CGFloat = 12,
+        aspectRatio: CGFloat = 3.0 / 3.9,
+        badge: ((DiscoverCardEntry) -> CompanionGridCard.ShowcaseBadge?)? = nil
+    ) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: spacing), GridItem(.flexible(), spacing: spacing)], spacing: spacing) {
+            ForEach(cards) { card in
+                companionCell(card, aspectRatio: aspectRatio, badge: badge.flatMap { $0(card) })
             }
-        }
-        .alert("Delete Companion", isPresented: $showDeleteAlert) {
-            Button("Cancel", role: .cancel) { companionToDelete = nil }
-            Button("Delete", role: .destructive) {
-                if let c = companionToDelete { onDeleteCompanion?(c) }
-                companionToDelete = nil
-            }
-        } message: {
-            Text(companionToDelete?.isUserCreated == true
-                ? "Are you sure you want to delete \(companionToDelete?.name ?? "this companion")? This cannot be undone."
-                : "This removes \(companionToDelete?.name ?? "this companion") from your app. Other users are not affected.")
         }
     }
 
-    private func companionCell(_ card: DiscoverCardEntry) -> some View {
+    private func companionCell(
+        _ card: DiscoverCardEntry,
+        aspectRatio: CGFloat = 3.0 / 3.9,
+        badge: CompanionGridCard.ShowcaseBadge? = nil
+    ) -> some View {
         let companion = card.profile
         return Button {
             onSelect(card, .detail)
@@ -3775,7 +4173,9 @@ private struct DiscoverScreen: View {
                 companion: companion,
                 usageCount: usageCount(for: companion),
                 discoverReason: card.reason,
-                showsLegacyRankingBadges: serverCards == nil
+                showsLegacyRankingBadges: serverCards == nil,
+                aspectRatio: aspectRatio,
+                showcaseBadge: badge
             )
         }
         .buttonStyle(.plain)
@@ -3891,6 +4291,31 @@ private struct DiscoverScreen: View {
 
 }
 
+/// Glass heart on the featured hero — backed by the real favorites store
+/// (runtime.isSaved / toggleSaved), same as the detail screen.
+private struct HeroLikeButton: View {
+    let profile: CompanionProfile
+    let isSaved: (CompanionProfile) -> Bool
+    let onToggleSaved: (CompanionProfile) -> Void
+    @State private var liked = false
+
+    var body: some View {
+        Button {
+            onToggleSaved(profile)
+            liked = isSaved(profile)
+        } label: {
+            Image(systemName: liked ? "heart.fill" : "heart")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(liked ? VeloraRedesign.rose : .white)
+                .frame(width: 48, height: 48)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.25)))
+        }
+        .buttonStyle(.plain)
+        .onAppear { liked = isSaved(profile) }
+    }
+}
+
 private struct DiscoverVisibilityKey: PreferenceKey {
     static var defaultValue: [DiscoverAttribution: Anchor<CGRect>] { [:] }
 
@@ -3902,6 +4327,10 @@ private struct DiscoverVisibilityKey: PreferenceKey {
     }
 }
 
+/// "Load more" button (redesign 2026-12-10): pages load only on tap now —
+/// the old auto-load (.task on appear) is gone. The Retry branch is kept.
+/// The footer disappears while a page is loading because the root passes
+/// nextPublicCursor == nil until the load finishes.
 private struct PublicFeedPageFooter: View {
     let cursor: String
     let failed: Bool
@@ -3911,9 +4340,24 @@ private struct PublicFeedPageFooter: View {
         Group {
             if failed {
                 Button("Retry") { Task { await load(cursor) } }
+                    .font(VeloraRedesign.sans(14, .semibold))
+                    .foregroundStyle(VeloraRedesign.rose)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(VeloraRedesign.card, in: Capsule())
+                    .overlay(Capsule().stroke(VeloraRedesign.border))
+                    .buttonStyle(.plain)
             } else {
-                ProgressView()
-                    .task(id: cursor) { @MainActor in await load(cursor) }
+                Button { Task { await load(cursor) } } label: {
+                    Text("Load more")
+                        .font(VeloraRedesign.sans(15, .semibold))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(VeloraRedesign.card, in: Capsule())
+                        .overlay(Capsule().stroke(VeloraRedesign.border))
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 16)
@@ -4064,11 +4508,28 @@ func veloraCompactCount(_ n: Int) -> String {
     return "\(n)"
 }
 
+/// Redesign card (2026-12-10): 24pt radius, 3:3.9 default ratio (showcase
+/// uses 3:3.8), midnight-rose surface + deep shadows, serif name 25/600.
+/// `showcaseBadge` renders the HOT / NEW / 精选 pill on showcase cards.
 private struct CompanionGridCard: View {
+    enum ShowcaseBadge {
+        case hot, new, curated
+
+        var label: String {
+            switch self {
+            case .hot: return "HOT"
+            case .new: return "NEW"
+            case .curated: return "精选"
+            }
+        }
+    }
+
     let companion: CompanionProfile
     var usageCount: Int?
     var discoverReason: DiscoverFeedItem.Reason?
     var showsLegacyRankingBadges = true
+    var aspectRatio: CGFloat = 3.0 / 3.9
+    var showcaseBadge: ShowcaseBadge? = nil
 
     private var usageDisplayThreshold: Int {
         companion.isOfficial || !companion.isPubliclyVisible ? 10 : 1
@@ -4091,9 +4552,11 @@ private struct CompanionGridCard: View {
                 cardOverlay
             }
         }
-        .aspectRatio(3.0 / 4.0, contentMode: .fit)
-        .background(VeloraPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .background(VeloraRedesign.card)
+        .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.5), radius: 34, x: 0, y: 18)
+        .shadow(color: .black.opacity(0.4), radius: 10, x: 0, y: 4)
     }
 
     private static func compactCount(_ n: Int) -> String {
@@ -4104,12 +4567,14 @@ private struct CompanionGridCard: View {
         ZStack(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(companion.callName), \(companion.age)")
-                    .font(.system(size: 14, weight: .bold, design: .serif))
+                    .font(VeloraRedesign.display(25, .semibold))
                     .foregroundStyle(.white)
-                Text(veloraContentLocalized(companion.subtitle))
-                    .font(.system(size: 11))
                     .lineLimit(1)
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .minimumScaleFactor(0.65)
+                Text(veloraContentLocalized(companion.subtitle))
+                    .font(VeloraRedesign.sans(11, .regular))
+                    .lineLimit(1)
+                    .foregroundStyle(Color.white.opacity(0.65))
             }
             .padding(12)
             VStack {
@@ -4132,7 +4597,9 @@ private struct CompanionGridCard: View {
                     }
                     Spacer()
                     HStack(spacing: 4) {
-                        if let discoverReason {
+                        if let showcaseBadge {
+                            showcaseBadgeView(showcaseBadge)
+                        } else if let discoverReason {
                             Text(discoverReason.localizedLabel)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -4151,6 +4618,22 @@ private struct CompanionGridCard: View {
             }
             .padding(8)
         }
+    }
+
+    private func showcaseBadgeView(_ badge: ShowcaseBadge) -> some View {
+        Text(badge.label)
+            .font(VeloraRedesign.sans(10, .bold))
+            .foregroundStyle(badge == .new ? VeloraRedesign.violet : VeloraRedesign.energyText)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                badge == .hot ? AnyShapeStyle(VeloraRedesign.ctaGradient)
+                    : badge == .curated ? AnyShapeStyle(VeloraRedesign.upgradeGradient)
+                    : AnyShapeStyle(VeloraRedesign.violet.opacity(0.25)),
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(badge == .new ? VeloraRedesign.violet.opacity(0.5) : Color.clear))
     }
 }
 
