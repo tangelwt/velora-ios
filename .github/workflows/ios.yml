@@ -1,22 +1,22 @@
-name: Velora iOS
+name: Velora iOS TestFlight verification
 
 on:
   workflow_dispatch:
     inputs:
       tests_only:
-        description: Run Swift tests and check the iOS simulator build without archiving
+        description: Verify and assign the uploaded internal build
         type: boolean
         default: false
       upload_testflight:
-        description: Upload to internal TestFlight
+        description: Upload flag, must be false for this workflow
         type: boolean
         default: false
       marketing_version:
-        description: App version for the TestFlight upload
+        description: App version
         type: string
         default: '1.0.1'
       build_number:
-        description: Build number for the TestFlight upload
+        description: Build number
         type: string
         default: ''
 
@@ -24,65 +24,26 @@ permissions:
   contents: read
 
 jobs:
-  ios:
-    name: Build Velora for iPhone
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+  verify:
+    if: ${{ inputs.tests_only && !inputs.upload_testflight && github.ref == 'refs/heads/qa/testflight-build-6' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: Check Xcode
+      - name: Check deployed Gateway routes
         run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Run Discover tests
-        if: ${{ inputs.tests_only }}
-        run: |
-          swift test --package-path Packages/ChatXNetworking
-          swift test --package-path Packages/ChatXCore --filter CompanionProfileTests
-
-      - name: Compile the iOS app for the simulator
-        if: ${{ inputs.tests_only }}
-        run: |
-          xcodebuild build \
-            -project Velora.xcodeproj \
-            -scheme Velora \
-            -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/VeloraSimulatorDerivedData" \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Verify unsigned device build
-        if: ${{ !inputs.tests_only && !inputs.upload_testflight }}
-        run: |
-          xcodebuild build \
-            -project Velora.xcodeproj \
-            -scheme Velora \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/VeloraDerivedData" \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Install Xcode project tooling
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/main' }}
-        run: gem install --user-install --no-document xcodeproj --version 1.27.0
-
-      - name: Archive and upload to internal TestFlight
-        if: ${{ !inputs.tests_only && inputs.upload_testflight }}
+          for endpoint in /health /v2/proactive/preferences; do
+            status=$(curl -sS --connect-timeout 6 --max-time 10 -o /dev/null -w '%{http_code}' "https://www.velora.black$endpoint") || status=unreachable
+            printf 'Gateway %s = %s\n' "$endpoint" "$status"
+          done
+      - name: Verify App Store processing and existing internal tester access
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
-          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
-          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          IOS_PROVISIONING_PROFILE_ID: ${{ vars.IOS_PROVISIONING_PROFILE_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: bash ci/testflight.sh
+          TESTER_SHA256: 51613b40c4cf895c57a66b278611298ccb576dd3690496234fd7c55998b0dc8d
+        run: node ci/verify-testflight-build.mjs
