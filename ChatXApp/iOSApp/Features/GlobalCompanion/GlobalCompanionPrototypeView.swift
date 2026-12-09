@@ -108,18 +108,14 @@ struct GlobalCompanionPrototypeRootView: View {
 
     var body: some View {
         ZStack {
-            VeloraPalette.appBackdrop.ignoresSafeArea()
-            RadialGradient(
-                colors: [VeloraPalette.primary.opacity(0.20), .clear],
-                center: .center,
-                startRadius: 0,
-                endRadius: 260
-            )
-            .blur(radius: 60)
-            .opacity(0.20)
-            .ignoresSafeArea()
-
-            VeloraPalette.background.ignoresSafeArea()
+            // App-wide fallback base (checklist §0.1): deep velvet, same
+            // ambient trio every screen paints for itself. The previous
+            // base was opaque grey 0x1c1c1f (VeloraPalette.background),
+            // which also buried the two layers above it; any screen
+            // without its own background showed grey.
+            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            VeloraRedesign.ambientTopGlow.ignoresSafeArea()
+            VeloraRedesign.ambientMidGlow.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 ZStack {
@@ -143,7 +139,7 @@ struct GlobalCompanionPrototypeRootView: View {
             if showTabBar {
                 VStack {
                     Spacer()
-                    VeloraTabBar(active: activeTab, onChange: handleTabChange)
+                    VeloraTabBar(active: activeTab, unreadCount: unreadChatCount, onChange: handleTabChange)
                 }
             }
 
@@ -504,6 +500,13 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private var showTabBar: Bool {
         screen == .discover || screen == .chatlist || screen == .me
+    }
+
+    /// Chats tab badge: companions with unread proactive messages.
+    /// ProactiveInbox is @Observable and `hasUnreadMessages` reads its
+    /// revision, so the badge re-renders when threads change.
+    private var unreadChatCount: Int {
+        chatCompanions.filter { proactiveInbox.hasUnreadMessages(for: $0.id) }.count
     }
 
     private func handleTabChange(_ tab: VeloraTab) {
@@ -2345,10 +2348,10 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .discover: return "sparkles"
+        case .discover: return "heart"
         case .chatlist: return "message"
-        case .create: return "plus"
-        case .live: return "antenna.radiowaves.left.and.right"
+        case .create: return "sparkles"
+        case .live: return "video"
         case .me: return "person"
         }
     }
@@ -2482,6 +2485,11 @@ private enum VeloraRedesign {
     static let text = Color(hex: 0xF8EEF4)
     static let textSecondary = Color(hex: 0xC3A9C4)
     static let textMuted = Color(hex: 0x977E9E)
+    /// Timestamp / faint text, one step lighter than the draft's #977E9E:
+    /// the draft value measures ~4.4:1 on the chat-row glass (below
+    /// 4.5:1 for 11.5pt text), this one ~6.4:1 (checklist §9 — legibility
+    /// wins over the draft value).
+    static let textTimestamp = Color(hex: 0xB49AB8)
     static let card = Color.white.opacity(0.055)
     static let border = Color.white.opacity(0.11)
     static let glass = Color(hex: 0x22112E).opacity(0.62)
@@ -2507,40 +2515,41 @@ private enum VeloraRedesign {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 
-    // MARK: - Ambient light (fix 2026-12-10 #7)
-    // The draft's base is bright violet at the top, never flat black. The
-    // screen background is a deep purple-black vertical gradient plus a
-    // fixed radial violet light at the top and a soft violet wash lower
-    // down; cards scrolling over it pick up purple edge light.
+    // MARK: - Ambient light (checklist §0.1, draft `.screen::before`)
+    // Deep velvet base; purple is only environmental light, never a
+    // full-screen bright violet. The two radial glows sit on top of the
+    // base gradient. Screens apply all three as a fixed `.background`
+    // (they do not scroll with content), same as the draft's ::before.
 
-    /// Ambient base: bright violet top → deep purple-black bottom.
+    /// Base velvet: #1D0D28 → #120818, reaching #120818 at 46% height.
     static let ambientBackground = LinearGradient(
         stops: [
-            .init(color: Color(hex: 0x341357), location: 0.0),
-            .init(color: Color(hex: 0x221040), location: 0.28),
-            .init(color: Color(hex: 0x170B2B), location: 0.62),
+            .init(color: Color(hex: 0x1D0D28), location: 0.0),
+            .init(color: Color(hex: 0x120818), location: 0.46),
             .init(color: Color(hex: 0x120818), location: 1.0)
         ],
         startPoint: .top, endPoint: .bottom
     )
-    /// Fixed top purple light, pinned to the top edge (does not scroll).
+    /// Top-right rose light: 420×300 at 88% -6%, rose #F092B8 at 34%,
+    /// fading to transparent at 64%. SwiftUI radial gradients are
+    /// circular, so the 420px side sets the radius.
     static let ambientTopGlow = RadialGradient(
         gradient: Gradient(stops: [
-            .init(color: Color(hex: 0x8B3FD9).opacity(0.55), location: 0.0),
-            .init(color: Color(hex: 0x6B21A8).opacity(0.28), location: 0.45),
+            .init(color: Color(hex: 0xF092B8).opacity(0.34), location: 0.0),
+            .init(color: .clear, location: 0.64),
             .init(color: .clear, location: 1.0)
         ]),
-        center: .top, startRadius: 0, endRadius: 420
+        center: UnitPoint(x: 0.88, y: -0.06), startRadius: 0, endRadius: 420
     )
-    /// Soft violet wash lower down the screen — card edges catch purple
-    /// light while scrolling.
+    /// Left violet wash: 380×340 at -18% 30%, violet #C792E8 at 26%,
+    /// fading to transparent at 62%.
     static let ambientMidGlow = RadialGradient(
         gradient: Gradient(stops: [
-            .init(color: Color(hex: 0x7B2FBE).opacity(0.30), location: 0.0),
-            .init(color: Color(hex: 0x5B21A0).opacity(0.12), location: 0.5),
+            .init(color: Color(hex: 0xC792E8).opacity(0.26), location: 0.0),
+            .init(color: .clear, location: 0.62),
             .init(color: .clear, location: 1.0)
         ]),
-        center: .center, startRadius: 0, endRadius: 380
+        center: UnitPoint(x: -0.18, y: 0.30), startRadius: 0, endRadius: 380
     )
 
     // MARK: - 3D gloss & liquid glass (fix 2026-12-10 #2/#3)
@@ -3005,99 +3014,85 @@ private struct BadgeChip: View {
     }
 }
 
+/// Floating glass capsule tab bar (checklist §2, draft `.tabbar`).
+/// Five flat entries, no raised + button — Create is an ordinary tab
+/// with a spark icon, same size and weight as the others. All tab-bar
+/// styling lives in this one struct: capsule glass, rose-gold selected
+/// pill, unread badge on Chats.
 private struct VeloraTabBar: View {
     let active: VeloraTab
+    /// Companions with unread proactive messages (0 hides the badge).
+    let unreadCount: Int
     let onChange: (VeloraTab) -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 0) {
+        HStack(alignment: .center, spacing: 2) {
             ForEach(VeloraTab.allCases) { tab in
                 Button {
                     onChange(tab)
                 } label: {
                     let isActive = active == tab
-                    VStack(spacing: 4) {
-                        tabIcon(tab, isActive: isActive)
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.systemImage)
+                            .font(.system(size: 21, weight: .semibold))
                         Text(tab.label)
-                            .font(.system(size: 10, weight: tab == .create ? .semibold : .medium))
-                            .foregroundStyle(tab == .create ? Color.white.opacity(0.90) : (isActive ? VeloraRedesign.rose : Color.white.opacity(0.42)))
+                            .font(VeloraRedesign.sans(9.8, .bold))
+                            .tracking(-0.1)
                     }
-                    .frame(height: 50, alignment: .center)
+                    .foregroundStyle(isActive ? VeloraRedesign.ctaText : VeloraRedesign.textSecondary)
+                    .padding(.top, 7)
+                    .padding(.bottom, 6)
                     .frame(maxWidth: .infinity)
-                    // The create tab's pink circle rises 18pt above the bar
-                    // (offset -18 below); a plain Rectangle hit shape stops at
-                    // the 50pt row, so taps on the circle's upper half fell
-                    // through to whatever card sat behind it (owner bug report
-                    // 2026-07-18). Extend the hit area to cover the raised part.
-                    .contentShape(TabHitArea(raisedTop: tab == .create ? 28 : 0))
+                    .background {
+                        if isActive {
+                            Capsule()
+                                .fill(VeloraRedesign.ctaGradient)
+                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 12, x: 0, y: 12)
+                        }
+                    }
+                    .offset(y: isActive ? -3 : 0)
+                    .overlay(alignment: .topTrailing) {
+                        if tab == .chatlist, unreadCount > 0 {
+                            unreadBadge
+                                .offset(x: -15, y: 4)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 4)
-        .frame(height: 50)
-        // Floating glass bar (Midnight Rose reskin 2026-12-10): the old
-        // full-width purple bar is replaced by a floating pill — side
-        // margins, a gap above the home indicator, liquid-glass fill +
-        // bright rim + violet shadow. Row height (50pt), the raised
-        // 58pt Create circle and the TabHitArea stay exactly as they
-        // were, so the footprint grows only by the 10pt bottom gap
-        // (60pt total); Discover / Chats / Me bottom padding already
-        // clears it (see the viewport note on the Discover screen).
-        // The shadow lives on the bar's background shape, NOT on the
-        // whole view: the Create circle must keep zero shadow/glow
-        // (owner 2026-07-17), and a view-level shadow would shade it.
+        .padding(7)
+        // The shadow lives on the bar's background shape, not the whole
+        // view, so it never shades the tabs themselves.
         .background {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
+            Capsule()
                 .fill(VeloraRedesign.glass)
-                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 24, x: 0, y: 10)
+                .shadow(color: .black.opacity(0.55), radius: 22, x: 0, y: 24)
         }
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .veloraGlass(in: Capsule())
         .padding(.horizontal, 16)
-        .padding(.bottom, 10)
-        .zIndex(20)
+        .padding(.bottom, 16)
+        .zIndex(30)
     }
 
-    @ViewBuilder
-    private func tabIcon(_ tab: VeloraTab, isActive: Bool) -> some View {
-        // Selected tab: rose highlight (+ soft rose glow); unselected:
-        // pale white. The Create circle keeps its solid pink + 58pt +
-        // 18pt rise from the original design.
-        let color = isActive ? VeloraRedesign.rose : Color.white.opacity(0.30)
-        if tab == .create {
-            // Solid pink circle at the original 58pt, zero shadow/glow/ring
-            // (owner 2026-07-17: the plate ring read as an oversized button,
-            // and any glow read as translucency).
-            Image(systemName: "plus")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 58, height: 58)
-                .background(Circle().fill(VeloraPalette.primary))
-                .compositingGroup()
-                .offset(y: -18)
-                .padding(.bottom, -18)
-        } else {
-            Image(systemName: tab.systemImage)
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(color)
-                .shadow(color: isActive ? VeloraRedesign.shadowRose.opacity(0.7) : .clear, radius: 6, x: 0, y: 0)
-        }
-    }
-}
-
-/// Hit-test shape for tab bar buttons: the cell rectangle extended upward by
-/// `raisedTop` points, so the create tab's raised circle is tappable across
-/// its full visible face, not just the part inside the 50pt bar.
-private struct TabHitArea: Shape {
-    var raisedTop: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(
-            x: rect.minX,
-            y: rect.minY - raisedTop,
-            width: rect.width,
-            height: rect.height + raisedTop
-        ))
+    /// Chats unread badge (draft `.tab .unread`): 17pt min, rose
+    /// gradient, white 10/800 text, top-right of the Chats tab.
+    private var unreadBadge: some View {
+        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+            .font(VeloraRedesign.sans(10, .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(
+                LinearGradient(
+                    colors: [Color(hex: 0xFF8FAE), Color(hex: 0xE63E6E)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                in: Capsule()
+            )
+            .overlay(Capsule().fill(VeloraRedesign.topGloss))
+            .shadow(color: Color(hex: 0xE63E6E).opacity(0.55), radius: 5, x: 0, y: 4)
     }
 }
 
@@ -4962,7 +4957,14 @@ private struct CharacterDetailScreen: View {
                 content
             }
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
         .ignoresSafeArea(edges: .top)
         .onAppear {
             liked = runtime.isSaved(companion)
@@ -5206,7 +5208,7 @@ private struct CharacterDetailScreen: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 32)
-        .background(VeloraPalette.background)
+        .background(VeloraRedesign.background)
     }
 
     private var adminTakedownPanel: some View {
@@ -5670,7 +5672,14 @@ private struct PublicCompanionMarketScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
         .task {
             await runtime.loadPublicCompanions()
         }
@@ -7409,7 +7418,7 @@ private struct ChatListScreen: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(companion.callName)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(VeloraRedesign.sans(15.5, .heavy))
                             .foregroundStyle(VeloraRedesign.text)
                         if proactiveInbox.hasUnreadMessages(for: companion.id) {
                             Circle()
@@ -7421,23 +7430,23 @@ private struct ChatListScreen: View {
                         Spacer()
                         if let last = runtime.lastChatMessage(for: companion) {
                             Text(last.time)
-                                .font(.system(size: 11))
-                                .foregroundStyle(VeloraRedesign.textMuted)
+                                .font(VeloraRedesign.sans(11.5, .bold))
+                                .foregroundStyle(VeloraRedesign.textTimestamp)
                         }
                     }
                     Text(runtime.lastChatMessage(for: companion)?.previewText ?? veloraContentLocalized(companion.figmaLastMessage))
-                        .font(.system(size: 13))
+                        .font(VeloraRedesign.sans(13.5))
                         .foregroundStyle(VeloraRedesign.textSecondary)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 // Unread rows get a rose-gold rim on top of the glass rim.
                 if proactiveInbox.hasUnreadMessages(for: companion.id) {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(VeloraRedesign.rose.opacity(0.45), lineWidth: 1)
                 }
             }
@@ -10674,7 +10683,14 @@ private struct CreditsStoreScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -10727,7 +10743,14 @@ private struct SavedCompanionsScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -10766,7 +10789,14 @@ private struct MyCreationsScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -10845,7 +10875,14 @@ private struct OutfitsScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -11415,7 +11452,14 @@ private struct MemoryCenterScreen: View {
             )
             VeloraMemoryList(companionId: companion.id, namespace: companion.memoryNamespace)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
@@ -12110,7 +12154,14 @@ private struct ProfileScreen: View {
             }
             .padding(.bottom, 32)
         }
-        .background(VeloraPalette.background)
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
         .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
             Button("Delete Everything", role: .destructive) {
                 Task { await deleteAccount() }
@@ -12412,7 +12463,9 @@ private struct FigmaBackHeader: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 14)
-        .background(VeloraPalette.background.opacity(0.95))
+        // Transparent: the ambient background behind shows through, so
+        // the header never reads as a black/grey band. (It used to paint
+        // opaque grey 0x1c1c1f at 95% — the reported black top bar.)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
         }
