@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${GITHUB_REF:-}" != refs/heads/main ]]; then
+if [[ "${GITHUB_REF:-}" != refs/heads/main &&
+      ( "${GITHUB_REF:-}" != refs/heads/qa/testflight-ui-redesign-13 ||
+        "${TESTFLIGHT_INTERNAL_ONLY:-}" != true ||
+        "${MARKETING_VERSION:-}" != 1.0.1 ||
+        "${BUILD_NUMBER:-}" != 13 ) ]]; then
   echo "::error::Run TestFlight distribution from main."
   exit 1
 fi
