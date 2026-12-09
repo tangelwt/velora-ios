@@ -50,10 +50,15 @@ jobs:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
+          xcodebuild build-for-testing \
+            -project Velora.xcodeproj -scheme VeloraCapture -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/VeloraCaptureBuild" \
+            CODE_SIGNING_ALLOWED=NO
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-          xcrun simctl status_bar "$SIMULATOR_UDID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$SIMULATOR_UDID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100 || true
           mkdir -p "$RUNNER_TEMP/velora-screens"
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project Velora.xcodeproj -scheme VeloraCapture -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/VeloraCaptureBuild" \
