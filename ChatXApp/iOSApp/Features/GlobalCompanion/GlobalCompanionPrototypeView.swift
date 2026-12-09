@@ -86,18 +86,23 @@ struct GlobalCompanionPrototypeRootView: View {
         let blockedCreators = BlockedCreatorStore.ids()
         return feed.items.enumerated().compactMap { index, item in
             let profile: CompanionProfile
+            let publishedPrompt: String?
             if item.isOfficial {
                 guard let official = officials[item.id], official.isPubliclyVisible else { return nil }
                 profile = official
+                publishedPrompt = nil
             } else {
                 guard let community = item.companion, community.id == item.id, !community.isOfficial,
                       community.status == "published", !blockedCreators.contains(community.creatorId) else { return nil }
-                profile = owned[item.id] ?? community.asProfile
+                let localProfile = owned[item.id]
+                profile = localProfile ?? community.asProfile
+                publishedPrompt = localProfile == nil ? nil : community.promptProfile
             }
             return DiscoverCardEntry(
                 profile: profile,
                 attribution: DiscoverAttribution(feedID: feed.feedID, companionID: item.id, profileID: profile.id),
-                reason: index < 4 ? item.reason : nil
+                reason: index < 4 ? item.reason : nil,
+                publishedPrompt: publishedPrompt
             )
         }
     }
@@ -623,6 +628,7 @@ private struct DiscoverCardEntry: Identifiable {
     let profile: CompanionProfile
     var attribution: DiscoverAttribution?
     var reason: DiscoverFeedItem.Reason?
+    var publishedPrompt: String?
 
     var id: String { profile.id }
 }
@@ -3637,7 +3643,9 @@ private struct DiscoverScreen: View {
             cards += fromCatalog.map { DiscoverCardEntry(profile: $0) }
         }
         return cards.filter { card in
-            matchesSearch(card.profile) && filters.matches(card.profile, isNew: slot(of: card) == .new)
+            matchesSearch(card.profile) && filters.matches(
+                card.profile, isNew: slot(of: card) == .new, publishedPrompt: card.publishedPrompt
+            )
         }
     }
 
@@ -3781,6 +3789,9 @@ private struct DiscoverScreen: View {
         .refreshable { await refreshPublicFeed() }
         .onChange(of: isVisible) { _, isVisible in
             if !isVisible { isSearchFocused = false }
+        }
+        .onChange(of: serverCards != nil) { _, hasServerFeed in
+            if !hasServerFeed && filters.category == .new { filters.category = .all }
         }
         .background(VeloraRedesign.background)
         .dismissKeyboardOnTap()
@@ -3952,7 +3963,7 @@ private struct DiscoverScreen: View {
                 categoryChip(.init(category: .all, emoji: "⭐"))
                 visualStyleMenu
                 ageRangeMenu
-                ForEach(DiscoverCategory.all) { category in
+                ForEach(DiscoverCategory.all.filter { $0.category != .new || serverCards != nil }) { category in
                     categoryChip(category)
                 }
             }
@@ -4043,9 +4054,10 @@ private struct DiscoverScreen: View {
             } else {
                 ProgressView()
                     .padding(.vertical, 16)
-                    .task(id: trackVisibility ? cursor : nil) { @MainActor in
-                        guard trackVisibility, !Task.isCancelled else { return }
-                        await loadPublicPage(cursor)
+                    .onChange(of: trackVisibility ? cursor : nil, initial: true) { _, cursor in
+                        guard let cursor else { return }
+                        // A page already in flight can finish when this footer leaves the screen.
+                        Task { await loadPublicPage(cursor) }
                     }
             }
         } else if isRefreshingPublicFeed {
@@ -10963,17 +10975,12 @@ private struct EditCompanionSheet: View {
     }
 
     private func updatedPrompt(name: String) -> String {
-        let backstory = editBackstory.trimmingCharacters(in: .whitespacesAndNewlines)
-        if companion.isOfficial && !companion.isUserCreated {
-            // Admin edits an official's hand-written prompt as one text —
-            // never overwrite it with the user-created template.
-            return backstory.isEmpty ? companion.systemPromptProfile : backstory
+        let publishedPrompt: String? = if case let .published(_, id, _) = companion.publishState {
+            runtime.publicCompanions.first { $0.id == id }?.promptProfile
+        } else {
+            nil
         }
-        var prompt = "\(name) is a private user-created romantic companion. Relationship style: \(companion.relationshipStyle). Personality: \(companion.personalityTags.joined(separator: ", "))."
-        if !backstory.isEmpty {
-            prompt += " Backstory: \(backstory)"
-        }
-        return prompt
+        return companion.systemPromptForEdit(name: name, backstory: editBackstory, publishedPrompt: publishedPrompt)
     }
 }
 

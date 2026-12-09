@@ -53,6 +53,32 @@ final class CompanionProfileTests: XCTestCase {
         XCTAssertTrue(CompanionDiscoverFilter(category: .new).matches(chloe, isNew: true))
     }
 
+    func test_discover_choices_survive_profile_edits_and_can_use_older_published_metadata() {
+        let original = discoverProfile("Girl Next Door", gender: "Female")
+        let editedPrompt = original.systemPromptForEdit(name: "Updated name", backstory: "She paints.")
+        XCTAssertTrue(editedPrompt.contains("Visual direction: Archetype: Girl Next Door. Visual style: Photoreal. Gender and identity: Female."))
+        XCTAssertTrue(editedPrompt.hasSuffix(" Backstory: She paints."))
+        let olderLocal = CompanionProfile.privateCreated(from: CompanionProfileDraft(
+            displayName: "Updated name",
+            age: 24,
+            relationshipStyle: "Friend",
+            personalityTags: ["Girl Next Door"],
+            visualDirection: "",
+            voicePreference: "Kore"
+        ))
+        let filter = CompanionDiscoverFilter(category: .girlNextDoor, visualStyle: .photoreal)
+        XCTAssertFalse(filter.matches(olderLocal))
+        XCTAssertTrue(filter.matches(olderLocal, publishedPrompt: editedPrompt))
+        let recovered = olderLocal.systemPromptForEdit(name: "Updated name", backstory: "She paints.", publishedPrompt: editedPrompt)
+        XCTAssertEqual(recovered, olderLocal.systemPromptForEdit(name: "Updated name", backstory: "She paints.", publishedPrompt: original.systemPromptProfile))
+        XCTAssertTrue(recovered.contains("Visual direction: Archetype: Girl Next Door. Visual style: Photoreal. Gender and identity: Female."))
+    }
+
+    func test_discover_filters_do_not_override_a_creation_choice_with_embedded_custom_text() {
+        let ambiguous = discoverProfile("Boyfriend", gender: "Female", style: "Custom. Gender and identity: Male")
+        XCTAssertFalse(CompanionDiscoverFilter(category: .boyfriend).matches(ambiguous))
+    }
+
     private func discoverProfile(
         _ archetype: String, gender: String, style: String = "Photoreal", age: Int = 24,
         name: String = "Sample role", relationship: String = "Comfort & Cuddles", extraTags: [String] = []

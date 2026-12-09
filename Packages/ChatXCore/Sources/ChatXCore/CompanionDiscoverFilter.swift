@@ -65,12 +65,15 @@ public struct CompanionDiscoverFilter: Sendable, Equatable {
         category != .all || visualStyle != nil || ageRange != nil
     }
 
-    public func matches(_ profile: CompanionProfile, isNew: Bool = false) -> Bool {
+    public func matches(_ profile: CompanionProfile, isNew: Bool = false, publishedPrompt: String? = nil) -> Bool {
         if let ageRange, !ageRange.contains(profile.age) { return false }
         if category == .new && !isNew { return false }
         guard visualStyle != nil || (category != .all && category != .new) else { return true }
 
-        let choices = Self.creationChoices(in: profile.systemPromptProfile)
+        var choices = Self.creationChoices(in: profile.systemPromptProfile)
+        if choices.isEmpty, let publishedPrompt {
+            choices = Self.creationChoices(in: publishedPrompt)
+        }
         let tags = Set(profile.personalityTags.map(Self.normalized))
         if let visualStyle, Self.visualStyle(of: profile, choices: choices, tags: tags) != visualStyle { return false }
 
@@ -123,20 +126,15 @@ public struct CompanionDiscoverFilter: Sendable, Equatable {
     }
 
     private static func creationChoices(in prompt: String) -> [String: String] {
-        guard let section = prompt.range(of: ". Visual direction: ", options: .caseInsensitive) else { return [:] }
-        let metadata = String(prompt[section.upperBound...])
-        guard metadata.lowercased().hasPrefix("archetype: ") else { return [:] }
+        guard let metadata = CompanionProfile.savedCreationVisualDirection(in: prompt) else { return [:] }
         var result: [String: String] = [:]
         for part in metadata.components(separatedBy: ". ") {
             let field = part.split(separator: ":", maxSplits: 1).map { normalized(String($0)) }
             guard field.count == 2 else { continue }
             switch field[0] {
-            case "visibility intent", "backstory", "opening greeting", "example line":
-                return result
             case "archetype", "gender and identity", "visual style", "role", "fantasy origin":
-                if result[field[0]] == nil {
-                    result[field[0]] = field[1].trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                }
+                guard result[field[0]] == nil else { return [:] }
+                result[field[0]] = field[1]
             default:
                 continue
             }

@@ -199,6 +199,36 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
 }
 
 public extension CompanionProfile {
+    func systemPromptForEdit(name: String, backstory: String, publishedPrompt: String? = nil) -> String {
+        let backstory = backstory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isOfficial && !isUserCreated {
+            return backstory.isEmpty ? systemPromptProfile : backstory
+        }
+        var prompt = "\(name) is a private user-created romantic companion. Relationship style: \(relationshipStyle). Personality: \(personalityTags.joined(separator: ", "))."
+        let direction = Self.savedCreationVisualDirection(in: systemPromptProfile)
+            ?? publishedPrompt.flatMap { Self.savedCreationVisualDirection(in: $0) }
+        if let direction {
+            prompt += " Visual direction: \(direction)."
+        }
+        if !backstory.isEmpty {
+            prompt += " Backstory: \(backstory)"
+        }
+        return prompt
+    }
+
+    internal static func savedCreationVisualDirection(in prompt: String) -> String? {
+        guard let section = prompt.range(of: ". Visual direction: ", options: .caseInsensitive) else { return nil }
+        let metadata = String(prompt[section.upperBound...])
+        guard metadata.lowercased().hasPrefix("archetype: ") else { return nil }
+
+        let endMarkers = ["backstory:", "opening greeting:", "example line:", "possessive partner guardrail:"]
+        let fields = metadata.components(separatedBy: ". ").prefix { field in
+            let field = field.lowercased()
+            return !endMarkers.contains { field.hasPrefix($0) }
+        }
+        return fields.joined(separator: ". ").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+
     static func privateCreated(from draft: CompanionProfileDraft, id: String = UUID().uuidString) -> CompanionProfile {
         CompanionProfile(
             id: id,
