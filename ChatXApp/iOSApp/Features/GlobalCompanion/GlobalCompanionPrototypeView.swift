@@ -9310,7 +9310,17 @@ private struct Live2DRoomScreen: View {
                 composer
             }
         }
-        .background(VeloraPalette.background)
+        // Midnight Rose reskin (2026-12-10): ambient deep purple-black
+        // gradient + fixed top violet light behind the Live2D stage (the
+        // stage covers most of it; the light shows at the edges and behind
+        // any transparent stage area). Never flat black.
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+            }
+            .ignoresSafeArea()
+        }
         // Tapping away closes the keyboard here like it does everywhere else
         // in the app — the Live composer was the one text field that never got
         // this (owner report 2026-07-28).
@@ -9335,21 +9345,22 @@ private struct Live2DRoomScreen: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                     .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .veloraGlass(in: Circle())
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
             // No photo avatar here on purpose: the Live room is a pure
             // Live2D/anime experience — mixing a photoreal portrait into it
             // reads as two different products (owner call, 2026-07-16).
             VStack(alignment: .leading, spacing: 2) {
                 Text(companion.callName)
                     .font(.system(size: 15, weight: .bold, design: .serif))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                 Text(callActive ? "Live" : "Connecting...")
                     .font(.system(size: 11))
-                    .foregroundStyle(callActive ? VeloraPalette.primary : VeloraPalette.muted)
+                    .foregroundStyle(callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
             }
             Spacer()
             Button {
@@ -9357,11 +9368,17 @@ private struct Live2DRoomScreen: View {
             } label: {
                 Image(systemName: "gift.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(showGifts ? VeloraRedesign.ctaText : VeloraRedesign.text)
                     .frame(width: 36, height: 36)
-                    .background(showGifts ? VeloraPalette.primary : Color.white.opacity(0.12), in: Circle())
+                    .background(
+                        showGifts ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss) : AnyShapeStyle(VeloraRedesign.glass),
+                        in: Circle()
+                    )
+                    .overlay(Circle().fill(showGifts ? VeloraRedesign.topGloss : Color.clear))
+                    .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: (showGifts ? VeloraRedesign.shadowRose : VeloraRedesign.shadowViolet).opacity(0.45), radius: 10, x: 0, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -9370,16 +9387,32 @@ private struct Live2DRoomScreen: View {
     private func voiceMessageRow(_ message: FigmaChatMessage) -> some View {
         HStack {
             if message.fromUser { Spacer() }
-            Text(message.textContent)
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    message.fromUser ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.black.opacity(0.45)),
-                    in: FigmaChatBubbleShape(fromUser: message.fromUser)
-                )
-                .frame(maxWidth: 260, alignment: message.fromUser ? .trailing : .leading)
+            // Midnight Rose reskin (2026-12-10): user bubble = rose-gold
+            // gloss CTA gradient + top gloss + dark text (same as Chats);
+            // Ivy's bubble = liquid glass + violet shadow. Logic unchanged.
+            if message.fromUser {
+                Text(message.textContent)
+                    .font(.system(size: 13))
+                    .foregroundStyle(VeloraRedesign.ctaText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(
+                        FigmaChatBubbleShape(fromUser: true)
+                            .fill(VeloraRedesign.ctaGradientGloss)
+                            .overlay(FigmaChatBubbleShape(fromUser: true).fill(VeloraRedesign.topGloss))
+                    )
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 10, x: 0, y: 4)
+                    .frame(maxWidth: 260, alignment: .trailing)
+            } else {
+                Text(message.textContent)
+                    .font(.system(size: 13))
+                    .foregroundStyle(VeloraRedesign.text)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .veloraGlass(in: FigmaChatBubbleShape(fromUser: false))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
+                    .frame(maxWidth: 260, alignment: .leading)
+            }
             if !message.fromUser { Spacer() }
         }
     }
@@ -9389,12 +9422,13 @@ private struct Live2DRoomScreen: View {
             EmojiText(gift.icon, size: 20)
             Text("You sent a \(gift.name)! \(companion.callName) loves it ✨")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(VeloraPalette.primary.opacity(0.25), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.primary.opacity(0.5)))
+        // Midnight Rose reskin (2026-12-10): liquid glass + violet shadow.
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
     }
 
     private var giftTray: some View {
@@ -9409,37 +9443,44 @@ private struct Live2DRoomScreen: View {
                                 .foregroundStyle(VeloraPalette.cyan)
                             Text("\(gift.cost)")
                                 .font(.system(size: 9))
-                                .foregroundStyle(VeloraPalette.muted)
+                                .foregroundStyle(VeloraRedesign.textMuted)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
+                    // Midnight Rose reskin (2026-12-10): liquid glass tile
+                    // + violet shadow, replacing the flat black tile.
+                    .veloraGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
             }
         }
     }
 
     /// Tap the transcript to switch to typing (mic pauses); send or tap the mic
     /// icon to switch back (mic resumes) — voice and text are never both live.
+    /// Midnight Rose reskin (2026-12-10): liquid-glass input / listening
+    /// row, rose-gold gloss send button, glossed hang-up button. Logic
+    /// unchanged — including the end-call button staying destructive red,
+    /// which is semantic here, not a brand CTA.
     private var composer: some View {
         HStack(spacing: 8) {
             if isTextInputMode {
                 TextField("Message \(companion.callName)...", text: $inputText)
                     .focused($inputFocused)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white)
-                    .tint(VeloraPalette.primary)
+                    .foregroundStyle(VeloraRedesign.text)
+                    .tint(VeloraRedesign.rose)
                     .padding(.horizontal, 14)
                     .frame(height: 40)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                    .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                     .onSubmit { sendTyped() }
             } else {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(callActive ? VeloraPalette.primary : VeloraPalette.muted)
+                        .fill(callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
                         .frame(width: 7, height: 7)
                     // Nothing recognised while she speaks is shown: the echo
                     // filter only rules on a finished utterance, so leaked
@@ -9451,13 +9492,14 @@ private struct Live2DRoomScreen: View {
                          ? "Listening..."
                          : speechRecognizer.transcript)
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(VeloraRedesign.text)
                         .lineLimit(1)
                     Spacer()
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isTextInputMode = true
@@ -9470,11 +9512,17 @@ private struct Live2DRoomScreen: View {
                 Button(action: sendTyped) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? VeloraRedesign.textMuted : VeloraRedesign.ctaText)
                         .frame(width: 36, height: 36)
-                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(Color.white.opacity(0.10)) : AnyShapeStyle(VeloraPalette.primaryGradient), in: Circle())
+                        .background(
+                            inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradientGloss),
+                            in: Circle()
+                        )
+                        .overlay(Circle().fill(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.clear : VeloraRedesign.topGloss))
+                        .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                        .shadow(color: VeloraRedesign.shadowRose.opacity(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 0.45), radius: 10, x: 0, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
                 .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Button(action: endAndBack) {
@@ -9483,13 +9531,16 @@ private struct Live2DRoomScreen: View {
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(VeloraPalette.destructive, in: Circle())
+                    .overlay(Circle().fill(VeloraRedesign.topGloss))
+                    .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 10, x: 0, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 18)
-        .background(VeloraPalette.background.opacity(0.90))
+        .background(VeloraRedesign.background.opacity(0.88))
     }
 
     private func sendGift(_ gift: LiveGift) {
