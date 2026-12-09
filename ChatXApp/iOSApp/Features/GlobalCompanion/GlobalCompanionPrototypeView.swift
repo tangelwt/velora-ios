@@ -2507,6 +2507,77 @@ private enum VeloraRedesign {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 
+    // MARK: - Ambient light (fix 2026-12-10 #7)
+    // The draft's base is bright violet at the top, never flat black. The
+    // screen background is a deep purple-black vertical gradient plus a
+    // fixed radial violet light at the top and a soft violet wash lower
+    // down; cards scrolling over it pick up purple edge light.
+
+    /// Ambient base: bright violet top → deep purple-black bottom.
+    static let ambientBackground = LinearGradient(
+        stops: [
+            .init(color: Color(hex: 0x341357), location: 0.0),
+            .init(color: Color(hex: 0x221040), location: 0.28),
+            .init(color: Color(hex: 0x170B2B), location: 0.62),
+            .init(color: Color(hex: 0x120818), location: 1.0)
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Fixed top purple light, pinned to the top edge (does not scroll).
+    static let ambientTopGlow = RadialGradient(
+        gradient: Gradient(stops: [
+            .init(color: Color(hex: 0x8B3FD9).opacity(0.55), location: 0.0),
+            .init(color: Color(hex: 0x6B21A8).opacity(0.28), location: 0.45),
+            .init(color: .clear, location: 1.0)
+        ]),
+        center: .top, startRadius: 0, endRadius: 420
+    )
+    /// Soft violet wash lower down the screen — card edges catch purple
+    /// light while scrolling.
+    static let ambientMidGlow = RadialGradient(
+        gradient: Gradient(stops: [
+            .init(color: Color(hex: 0x7B2FBE).opacity(0.30), location: 0.0),
+            .init(color: Color(hex: 0x5B21A0).opacity(0.12), location: 0.5),
+            .init(color: .clear, location: 1.0)
+        ]),
+        center: .center, startRadius: 0, endRadius: 380
+    )
+
+    // MARK: - 3D gloss & liquid glass (fix 2026-12-10 #2/#3)
+    // `.glassEffect` needs iOS 26; the deployment target is 17.0, so
+    // liquid glass is built from ultraThinMaterial + gradient tint +
+    // bright rim + top gloss instead (see VeloraGlass below).
+
+    /// CTA gloss: 5-stop rose gradient, brightest at the top.
+    static let ctaGradientGloss = LinearGradient(
+        colors: [Color(hex: 0xffd7e6), Color(hex: 0xffc2d6), Color(hex: 0xf28bb4), Color(hex: 0xdd6d9e), Color(hex: 0xc95a8c)],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Top inner highlight: white, fading out by mid-height. Layered
+    /// behind content, above the button's own gradient.
+    static let topGloss = LinearGradient(
+        stops: [
+            .init(color: .white.opacity(0.32), location: 0.0),
+            .init(color: .white.opacity(0.06), location: 0.45),
+            .init(color: .clear, location: 0.62)
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Liquid-glass rim: bright at the top, faint at the bottom.
+    static let glassRim = LinearGradient(
+        colors: [.white.opacity(0.55), .white.opacity(0.10)],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Liquid-glass fill tint over the material.
+    static let glassTint = LinearGradient(
+        colors: [.white.opacity(0.16), .white.opacity(0.05)],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Purple-toned shadows — never pure black (fix #6/#7).
+    static let shadowViolet = Color(hex: 0x7B2FBE)
+    static let shadowDeep = Color(hex: 0x2A0A4A)
+    static let shadowRose = Color(hex: 0xE4699B)
+
     // Radii
     static let heroRadius: CGFloat = 30
     static let cardRadius: CGFloat = 24
@@ -2528,6 +2599,38 @@ private enum VeloraRedesign {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
+/// Liquid glass (iOS 17 fallback — `.glassEffect` needs iOS 26, deployment
+/// target is 17.0): ultraThinMaterial + gradient tint + bright rim + top
+/// gloss, in any shape. Gloss layers sit behind the content, above the
+/// material, so text is never washed out.
+private struct VeloraGlass<S: Shape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .background(shape.fill(VeloraRedesign.glassTint))
+            .background(shape.fill(VeloraRedesign.topGloss))
+            .overlay(shape.stroke(VeloraRedesign.glassRim, lineWidth: 1))
+    }
+}
+
+private extension View {
+    func veloraGlass<S: Shape>(in shape: S) -> some View {
+        modifier(VeloraGlass(shape: shape))
+    }
+}
+
+/// Pressed state for the redesign's glossy controls: slight shrink +
+/// deepened colour (fix 2026-12-10 #2).
+private struct VeloraPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .brightness(configuration.isPressed ? -0.08 : 0.0)
+            .animation(.easeInOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -2891,9 +2994,24 @@ private struct VeloraTabBar: View {
         }
         .padding(.horizontal, 4)
         .frame(height: 50)
-        .background(Color(hex: 0x1c1c1f))
+        // Recoloured to the redesign's ambient purple (fix 2026-12-10
+        // #7): the old flat dark-grey bar was part of the "black base"
+        // complaint. Layout, hit area and behaviour unchanged.
+        .background(
+            LinearGradient(
+                colors: [Color(hex: 0x2A1145), Color(hex: 0x1A0B2E)],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: 0xB678F0).opacity(0.5), Color(hex: 0xB678F0).opacity(0.05)],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                )
+                .frame(height: 1)
         }
         .zIndex(20)
     }
@@ -3610,29 +3728,30 @@ private struct DiscoverScreen: View {
     // Category taxonomy (owner-approved 2026-07-16): grounded in the character
     // creation options and the competitor-popular tags, App Store-safe wording.
     // The whole set scrolls in one chip row under the persistent search bar.
+    // Text-only chips (redesign fix 2026-12-10 #5): no emoji — emoji
+    // prefixes read as cheap / Android-style. Keywords unchanged.
     private struct DiscoverCategory: Identifiable {
         let name: String
-        let emoji: String
         let keywords: [String]
         var id: String { name }
-        var label: String { "\(emoji) " + String(localized: String.LocalizationValue(name)) }
+        var label: String { String(localized: String.LocalizationValue(name)) }
 
         static let all: [DiscoverCategory] = [
-            .init(name: "All", emoji: "⭐", keywords: []),
-            .init(name: "New", emoji: "🆕", keywords: []),
-            .init(name: "Idol", emoji: "🎤", keywords: ["idol", "k-pop", "kpop"]),
-            .init(name: "Anime", emoji: "🎀", keywords: ["anime", "cartoon", "manga"]),
-            .init(name: "Realistic", emoji: "📷", keywords: []),
+            .init(name: "All", keywords: []),
+            .init(name: "New", keywords: []),
+            .init(name: "Idol", keywords: ["idol", "k-pop", "kpop"]),
+            .init(name: "Anime", keywords: ["anime", "cartoon", "manga"]),
+            .init(name: "Realistic", keywords: []),
             // Keywords are matched whole-word against structured fields only
             // (tags/subtitle/relationship) — keep them tight and archetypal,
             // no mood adjectives ("cold", "warm") that leak across categories.
-            .init(name: "Femme Fatale", emoji: "🔥", keywords: ["femme fatale"]),
-            .init(name: "Girl Next Door", emoji: "🏠", keywords: ["girl next door"]),
-            .init(name: "Ice Queen", emoji: "❄️", keywords: ["ice queen"]),
-            .init(name: "Boss / CEO", emoji: "💼", keywords: ["boss / ceo", "ceo", "dominant"]),
-            .init(name: "Fantasy", emoji: "🧛", keywords: ["fantasy", "vampire", "elf", "witch", "android", "space royalty", "myth"]),
-            .init(name: "Goth", emoji: "🖤", keywords: ["goth", "gothic"]),
-            .init(name: "Boyfriend", emoji: "💙", keywords: ["boyfriend", "gentleman", "bad boy", "prince"])
+            .init(name: "Femme Fatale", keywords: ["femme fatale"]),
+            .init(name: "Girl Next Door", keywords: ["girl next door"]),
+            .init(name: "Ice Queen", keywords: ["ice queen"]),
+            .init(name: "Boss / CEO", keywords: ["boss / ceo", "ceo", "dominant"]),
+            .init(name: "Fantasy", keywords: ["fantasy", "vampire", "elf", "witch", "android", "space royalty", "myth"]),
+            .init(name: "Goth", keywords: ["goth", "gothic"]),
+            .init(name: "Boyfriend", keywords: ["boyfriend", "gentleman", "bad boy", "prince"])
         ]
         static let animeKeywords = all.first { $0.name == "Anime" }!.keywords
     }
@@ -3675,13 +3794,14 @@ private struct DiscoverScreen: View {
         return nil
     }
 
-    /// Featured hero rule (redesign 2026-12-10): first `curated` slot in
-    /// feed order; else Vesper (Seraphine, id "seraphine"); else the first
-    /// official card. The hero is never repeated in showcase or grid.
+    /// Featured hero rule (redesign 2026-12-10, fixed 2026-12-10 #1):
+    /// Vesper (Seraphine, id "seraphine") first — the design draft's hero;
+    /// else first `curated` slot in feed order; else the first official
+    /// card. The hero is never repeated in showcase or grid.
     private var featuredCard: DiscoverCardEntry? {
         let cards = feedCards
-        if let curated = cards.first(where: { slot(of: $0) == .curated }) { return curated }
         if let vesper = cards.first(where: { $0.profile.id == "seraphine" }) { return vesper }
+        if let curated = cards.first(where: { slot(of: $0) == .curated }) { return curated }
         return cards.first(where: { $0.profile.isOfficial })
     }
 
@@ -3772,7 +3892,7 @@ private struct DiscoverScreen: View {
                     }
                 }
             }
-            .padding(.bottom, 102)
+            .padding(.bottom, 120)
             // One delete alert for every grid on this screen (hero,
             // showcase, search results, all-companions) — the grids share
             // the same companionToDelete state.
@@ -3811,7 +3931,28 @@ private struct DiscoverScreen: View {
         .onChange(of: isVisible) { _, isVisible in
             if !isVisible { isSearchFocused = false }
         }
-        .background(VeloraRedesign.background)
+        // Ambient base (fix 2026-12-10 #7): deep purple-black gradient +
+        // fixed top violet light + mid violet wash, on the ScrollView
+        // itself so the light stays put while cards scroll over it and
+        // pick up purple edge light. Never flat black.
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
+        // Bottom fade (fix 2026-12-10 #4): cards sliding under the
+        // floating tab bar fade out instead of being hard-sliced.
+        .overlay(alignment: .bottom) {
+            LinearGradient(
+                colors: [Color(hex: 0x120818), Color(hex: 0x120818).opacity(0.0)],
+                startPoint: .bottom, endPoint: .top
+            )
+            .frame(height: 116)
+            .allowsHitTesting(false)
+        }
         .dismissKeyboardOnTap()
     }
 
@@ -3864,7 +4005,9 @@ private struct DiscoverScreen: View {
                     .padding(.horizontal, 12)
                     .frame(height: 30)
                     .background(VeloraRedesign.upgradeGradient, in: Capsule())
-                    .shadow(color: VeloraPalette.primary.opacity(0.25), radius: 8)
+                    .background(Capsule().fill(VeloraRedesign.topGloss))
+                    .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 12, x: 0, y: 4)
                 }
             } else if energyBalance > 0 {
                 Button { onNavigate(.creditsStore) } label: {
@@ -3878,7 +4021,9 @@ private struct DiscoverScreen: View {
                     .padding(.horizontal, 12)
                     .frame(height: 30)
                     .background(VeloraRedesign.energyGradient, in: Capsule())
-                    .shadow(color: Color(hex: 0xdda653).opacity(0.35), radius: 8)
+                    .background(Capsule().fill(VeloraRedesign.topGloss))
+                    .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: Color(hex: 0xdda653).opacity(0.5), radius: 12, x: 0, y: 4)
                 }
             } else {
                 Button { onNavigate(.creditsStore) } label: {
@@ -3894,11 +4039,13 @@ private struct DiscoverScreen: View {
                     .padding(.horizontal, 12)
                     .frame(height: 30)
                     .background(VeloraRedesign.energyGradient, in: Capsule())
-                    .shadow(color: Color(hex: 0xdda653).opacity(0.35), radius: 8)
+                    .background(Capsule().fill(VeloraRedesign.topGloss))
+                    .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: Color(hex: 0xdda653).opacity(0.5), radius: 12, x: 0, y: 4)
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
     }
 
     /// 42pt round glass search button — opens the search field below the
@@ -3918,10 +4065,10 @@ private struct DiscoverScreen: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.text)
                 .frame(width: 42, height: 42)
-                .background(VeloraRedesign.glass, in: Circle())
-                .overlay(Circle().stroke(VeloraRedesign.border))
+                .veloraGlass(in: Circle())
+                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
         .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
     }
 
@@ -3970,8 +4117,8 @@ private struct DiscoverScreen: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(VeloraRedesign.glass, in: Capsule())
-        .overlay(Capsule().stroke(VeloraRedesign.border))
+        .veloraGlass(in: Capsule())
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 16, x: 0, y: 6)
         .onAppear { isSearchFocused = true }
     }
 
@@ -3990,11 +4137,32 @@ private struct DiscoverScreen: View {
                     } label: {
                         Text(category.label)
                             .font(VeloraRedesign.sans(13, .medium))
-                            .foregroundStyle(activeFilter == category.name ? VeloraRedesign.ctaText : Color.white.opacity(0.45))
+                            .foregroundStyle(activeFilter == category.name ? VeloraRedesign.ctaText : Color.white.opacity(0.75))
                             .padding(.horizontal, 14)
                             .frame(height: 30)
-                            .background(activeFilter == category.name ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(Color.clear), in: Capsule())
-                            .overlay(Capsule().stroke(activeFilter == category.name ? Color.clear : Color.white.opacity(0.14)))
+                            .background(
+                                activeFilter == category.name
+                                    ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss)
+                                    : AnyShapeStyle(.ultraThinMaterial),
+                                in: Capsule()
+                            )
+                            .background {
+                                if activeFilter == category.name {
+                                    Capsule().fill(VeloraRedesign.topGloss)
+                                }
+                            }
+                            .overlay(
+                                Capsule().stroke(
+                                    activeFilter == category.name
+                                        ? LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                                        : VeloraRedesign.glassRim,
+                                    lineWidth: 1
+                                )
+                            )
+                            .shadow(
+                                color: activeFilter == category.name ? VeloraRedesign.shadowRose.opacity(0.45) : .clear,
+                                radius: 12, x: 0, y: 4
+                            )
                     }
                     .buttonStyle(.plain)
                 }
@@ -4055,9 +4223,15 @@ private struct DiscoverScreen: View {
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                     .clipped()
                 LinearGradient(
-                    colors: [.black.opacity(0.85), .black.opacity(0.30), .clear],
+                    colors: [.black.opacity(0.88), .black.opacity(0.45), .clear],
                     startPoint: .bottom,
                     endPoint: .top
+                )
+                // Violet bottom glow (fix #7): keeps the name/tags legible
+                // on any photo and adds the design's purple edge light.
+                LinearGradient(
+                    colors: [Color(hex: 0x8B3FD9).opacity(0.30), .clear],
+                    startPoint: .bottom, endPoint: .top
                 )
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -4068,6 +4242,8 @@ private struct DiscoverScreen: View {
                             .padding(.horizontal, 10)
                             .frame(height: 22)
                             .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                            .background(Capsule().fill(VeloraRedesign.topGloss))
+                            .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 0.75))
                         Spacer()
                         if companion.isPremium {
                             Text("Pro")
@@ -4076,6 +4252,8 @@ private struct DiscoverScreen: View {
                                 .padding(.horizontal, 10)
                                 .frame(height: 22)
                                 .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                                .background(Capsule().fill(VeloraRedesign.topGloss))
+                                .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 0.75))
                         }
                     }
                     Spacer()
@@ -4097,8 +4275,7 @@ private struct DiscoverScreen: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 10)
                                 .frame(height: 24)
-                                .background(Color.black.opacity(0.45), in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.18)))
+                                .veloraGlass(in: Capsule())
                         }
                     }
                     HStack(spacing: 10) {
@@ -4112,17 +4289,19 @@ private struct DiscoverScreen: View {
                             .foregroundStyle(VeloraRedesign.ctaText)
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
-                            .background(VeloraRedesign.ctaGradient, in: Capsule())
+                            .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                            .background(Capsule().fill(VeloraRedesign.topGloss))
                             .overlay(
                                 Capsule()
                                     .stroke(
-                                        LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                                        LinearGradient(colors: [.white.opacity(0.7), Color(hex: 0x8E2A5C).opacity(0.55)], startPoint: .top, endPoint: .bottom),
                                         lineWidth: 1
                                     )
                             )
-                            .shadow(color: Color(hex: 0xe4699b).opacity(0.42), radius: 30, x: 0, y: 16)
+                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 24, x: 0, y: 10)
+                            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 32, x: 0, y: 18)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(VeloraPressButtonStyle())
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
                 }
@@ -4132,8 +4311,15 @@ private struct DiscoverScreen: View {
         .aspectRatio(1.0, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.6), radius: 60, x: 0, y: 34)
-        .shadow(color: .black.opacity(0.4), radius: 16, x: 0, y: 8)
+        // Purple halo behind the card (fix #7): blurred violet rounded
+        // rect attached after clipShape so the glow spills past the edges.
+        .background {
+            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius + 6, style: .continuous)
+                .fill(Color(hex: 0x8B3FD9).opacity(0.35))
+                .blur(radius: 28)
+        }
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.55), radius: 60, x: 0, y: 34)
+        .shadow(color: VeloraRedesign.shadowDeep.opacity(0.8), radius: 16, x: 0, y: 8)
         .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
         .onTapGesture { onSelect(card, .detail) }
         .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
@@ -4308,10 +4494,10 @@ private struct HeroLikeButton: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(liked ? VeloraRedesign.rose : .white)
                 .frame(width: 48, height: 48)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.25)))
+                .veloraGlass(in: Circle())
+                .shadow(color: liked ? VeloraRedesign.shadowRose.opacity(0.5) : VeloraRedesign.shadowViolet.opacity(0.4), radius: 12, x: 0, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
         .onAppear { liked = isSaved(profile) }
     }
 }
@@ -4344,9 +4530,9 @@ private struct PublicFeedPageFooter: View {
                     .foregroundStyle(VeloraRedesign.rose)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
-                    .background(VeloraRedesign.card, in: Capsule())
-                    .overlay(Capsule().stroke(VeloraRedesign.border))
-                    .buttonStyle(.plain)
+                    .veloraGlass(in: Capsule())
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 14, x: 0, y: 6)
+                    .buttonStyle(VeloraPressButtonStyle())
             } else {
                 Button { Task { await load(cursor) } } label: {
                     Text("Load more")
@@ -4354,10 +4540,10 @@ private struct PublicFeedPageFooter: View {
                         .foregroundStyle(VeloraRedesign.text)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
-                        .background(VeloraRedesign.card, in: Capsule())
-                        .overlay(Capsule().stroke(VeloraRedesign.border))
+                        .veloraGlass(in: Capsule())
+                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 14, x: 0, y: 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
             }
         }
         .padding(.vertical, 16)
@@ -4555,8 +4741,17 @@ private struct CompanionGridCard: View {
         .aspectRatio(aspectRatio, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.5), radius: 34, x: 0, y: 18)
-        .shadow(color: .black.opacity(0.4), radius: 10, x: 0, y: 4)
+        // Violet top rim light (fix #7): the card edge catches purple
+        // light while scrolling, instead of a flat dark edge.
+        .overlay(
+            RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous)
+                .stroke(
+                    LinearGradient(colors: [Color(hex: 0xB678F0).opacity(0.35), .clear], startPoint: .top, endPoint: .center),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 34, x: 0, y: 18)
+        .shadow(color: VeloraRedesign.shadowDeep.opacity(0.7), radius: 12, x: 0, y: 4)
     }
 
     private static func compactCount(_ n: Int) -> String {
@@ -4588,7 +4783,7 @@ private struct CompanionGridCard: View {
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 24, height: 24)
-                                .background(Color.black.opacity(0.45), in: Circle())
+                                .veloraGlass(in: Circle())
                             Text(Self.compactCount(usageCount))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -4606,7 +4801,7 @@ private struct CompanionGridCard: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 5)
-                                .background(.black.opacity(0.65), in: Capsule())
+                                .veloraGlass(in: Capsule())
                         } else if let badge = companion.companionBadges.first(where: {
                             showsLegacyRankingBadges || ($0 != .hot && $0 != .staffPick)
                         }) {
@@ -4628,12 +4823,23 @@ private struct CompanionGridCard: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                badge == .hot ? AnyShapeStyle(VeloraRedesign.ctaGradient)
+                badge == .hot ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss)
                     : badge == .curated ? AnyShapeStyle(VeloraRedesign.upgradeGradient)
-                    : AnyShapeStyle(VeloraRedesign.violet.opacity(0.25)),
+                    : AnyShapeStyle(.ultraThinMaterial),
                 in: Capsule()
             )
-            .overlay(Capsule().stroke(badge == .new ? VeloraRedesign.violet.opacity(0.5) : Color.clear))
+            .background {
+                if badge != .new {
+                    Capsule().fill(VeloraRedesign.topGloss)
+                }
+            }
+            .overlay(
+                Capsule().stroke(
+                    badge == .new ? VeloraRedesign.violet.opacity(0.5) : VeloraRedesign.glassRim,
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: badge == .hot ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.35), radius: 10, x: 0, y: 3)
     }
 }
 
