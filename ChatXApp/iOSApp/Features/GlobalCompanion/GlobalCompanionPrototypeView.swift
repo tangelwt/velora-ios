@@ -5841,16 +5841,36 @@ private struct CreateCompanionScreen: View {
                     // Visual-only progress (derived from step, no state/logic).
                     progressBar
                     if step != .profile && step != .advanced {
-                        Text(step.title)
-                            .font(.system(size: 40, weight: .bold))
-                            .foregroundStyle(VeloraRedesign.text)
-                            .minimumScaleFactor(0.70)
-                            .lineLimit(1)
-                            .padding(.horizontal, 20)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(step.title)
+                                .font(VeloraRedesign.display(36, .semibold))
+                                .foregroundStyle(VeloraRedesign.text)
+                                .minimumScaleFactor(0.70)
+                                .lineLimit(1)
+                            if let subtitle = step.subtitle {
+                                Text(subtitle)
+                                    .font(VeloraRedesign.sans(13.5, .regular))
+                                    .foregroundStyle(VeloraRedesign.textSecondary)
+                                    .lineSpacing(13.5 * 0.65)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.horizontal, 20)
                     }
 
                     stepContent
                         .padding(.horizontal, 18)
+
+                    // Draft bottom hint (checklist §4.1). Option steps
+                    // navigate by auto-advance; Advanced and Finish have
+                    // their own buttons and copy.
+                    if step != .profile && step != .advanced {
+                        Text("Pick one and you'll move on automatically")
+                            .font(VeloraRedesign.sans(11.5, .bold))
+                            .foregroundStyle(VeloraRedesign.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .multilineTextAlignment(.center)
+                    }
 
                     bottomAction
                         .padding(.horizontal, 18)
@@ -5948,13 +5968,13 @@ private struct CreateCompanionScreen: View {
             if step == .profile {
                 // A step-title label, not the submit action — "Create Companion" below is the real CTA.
                 Text("Finish")
-                    .font(.system(size: 35, weight: .bold))
+                    .font(VeloraRedesign.display(35, .semibold))
                     .foregroundStyle(VeloraRedesign.text)
 
                 Spacer()
             } else if step == .advanced {
                 Text("Advanced")
-                    .font(.system(size: 35, weight: .bold))
+                    .font(VeloraRedesign.display(35, .semibold))
                     .foregroundStyle(VeloraRedesign.text)
 
                 Spacer()
@@ -5973,23 +5993,39 @@ private struct CreateCompanionScreen: View {
         .padding(.horizontal, 20)
     }
 
-    /// Visual-only progress: rose-gold fill over a faint track, plus a
-    /// "Step n of 15" caption. Derived from `step` — no state, no logic.
+    /// Visual-only progress (derived from `step`, no state/logic):
+    /// "STEP n OF 15" + step name, 7pt track, gold→rose→violet fill
+    /// with top gloss and rose glow (checklist §4.1).
+    private static let progressFillGradient = LinearGradient(
+        colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
+        startPoint: .leading, endPoint: .trailing
+    )
+
     private var progressBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("STEP \(step.rawValue + 1) OF \(CreationStep.allCases.count)")
+                    .font(VeloraRedesign.sans(12, .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(VeloraRedesign.textMuted)
+                Spacer()
+                Text(step.title.uppercased())
+                    .font(VeloraRedesign.sans(12, .bold))
+                    .tracking(0.72)
+                    .foregroundStyle(VeloraRedesign.rose)
+            }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.white.opacity(0.10))
+                        .fill(Color.black.opacity(0.32))
                     Capsule()
-                        .fill(VeloraRedesign.ctaGradient)
+                        .fill(Self.progressFillGradient)
                         .frame(width: proxy.size.width * progressFraction)
+                        .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                        .shadow(color: Color(hex: 0xEF9DBD).opacity(0.6), radius: 6, x: 0, y: 0)
                 }
             }
-            .frame(height: 6)
-            Text("Step \(step.rawValue + 1) of \(CreationStep.allCases.count)")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.textSecondary)
+            .frame(height: 7)
         }
         .padding(.horizontal, 20)
     }
@@ -6203,7 +6239,7 @@ private struct CreateCompanionScreen: View {
     private func voiceGrid(title: LocalizedStringKey, presets: [VeloraTTSService.VoicePreset]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(VeloraRedesign.display(23, .semibold))
                 .foregroundStyle(VeloraRedesign.text)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(presets) { preset in
@@ -6283,7 +6319,7 @@ private struct CreateCompanionScreen: View {
                 .tint(VeloraRedesign.rose)
                 .padding(.horizontal, 18)
                 .frame(height: 60)
-                .veloraGlass(in: RoundedRectangle(cornerRadius: 18))
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
         }
     }
 
@@ -6309,7 +6345,7 @@ private struct CreateCompanionScreen: View {
                     .padding(.vertical, 8)
             }
             .frame(minHeight: minHeight)
-            .veloraGlass(in: RoundedRectangle(cornerRadius: 18))
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
 
             if let footnote {
                 Text(footnote)
@@ -6353,7 +6389,7 @@ private struct CreateCompanionScreen: View {
             )
         }
         .padding(16)
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
@@ -6397,6 +6433,37 @@ private struct CreateCompanionScreen: View {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .stroke(VeloraRedesign.glassRim, lineWidth: 1)
             )
+            .overlay(alignment: .bottomLeading) {
+                // Finish hero caption (checklist §4.7): name + the three
+                // defining picks over the portrait, real values only.
+                // Hidden while generating or on error; hit-testing stays
+                // off so the fullscreen tap and the X button keep working.
+                if hasViewableAvatar, !isGeneratingAvatars, avatarGenerationError == nil {
+                    ZStack(alignment: .bottomLeading) {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.4),
+                                .init(color: Color(hex: 0x0C0410).opacity(0.88), location: 1.0)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(finishHeroName)
+                                .font(VeloraRedesign.display(34, .semibold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.55), radius: 12, x: 0, y: 4)
+                            Text("\(archetype) · \(relationshipDynamic) · \(spiceLevel)")
+                                .font(VeloraRedesign.sans(12.5, .bold))
+                                .foregroundStyle(Color(hex: 0xFFD9E6))
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 15)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if !isGeneratingAvatars, avatarCandidates.first != nil || selectedAvatarImage != nil {
                     Button(action: clearTopAvatarLayer) {
@@ -6461,6 +6528,13 @@ private struct CreateCompanionScreen: View {
         CGSize(width: UIScreen.main.bounds.width - 64, height: UIScreen.main.bounds.height * 0.5)
     }
 
+    /// Name over the Finish portrait (checklist §4.7); falls back to a
+    /// neutral label while the generated name is still loading.
+    private var finishHeroName: String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? "Your companion" : clean
+    }
+
     private var avatarLoadingStack: some View {
         RoundedRectangle(cornerRadius: 26, style: .continuous)
             .fill(VeloraRedesign.glass)
@@ -6503,12 +6577,12 @@ private struct CreateCompanionScreen: View {
                             name = suggestion
                         } label: {
                             Text(suggestion)
-                                .font(.system(size: 13, weight: .bold))
+                                .font(VeloraRedesign.sans(13.5, .bold))
                                 .foregroundStyle(name == suggestion ? VeloraRedesign.ctaText : VeloraRedesign.text)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                                .padding(.horizontal, 12)
-                                .frame(height: 34)
+                                .padding(.horizontal, 15)
+                                .frame(height: 38)
                                 .background(name == suggestion ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint, in: Capsule())
                                 .overlay(Capsule().stroke(name == suggestion ? AnyShapeStyle(VeloraRedesign.glassRim) : AnyShapeStyle(VeloraRedesign.border), lineWidth: 1))
                         }
@@ -6532,12 +6606,12 @@ private struct CreateCompanionScreen: View {
             }
 
             TextField("Type a custom name", text: $name)
-                .font(.system(size: 15, weight: .semibold))
+                .font(VeloraRedesign.sans(19, .bold))
                 .foregroundStyle(VeloraRedesign.text)
                 .tint(VeloraRedesign.rose)
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .veloraGlass(in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 19)
+                .frame(height: 56)
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
         }
         .padding(12)
         .veloraGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -6603,7 +6677,7 @@ private struct CreateCompanionScreen: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let title = section.title {
                         Text(LocalizedStringKey(title))
-                            .font(.system(size: 22, weight: .bold))
+                            .font(VeloraRedesign.display(23, .semibold))
                             .foregroundStyle(VeloraRedesign.text)
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -6621,7 +6695,7 @@ private struct CreateCompanionScreen: View {
     private func vibeSection(title: LocalizedStringKey, options: [CreationOption]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(VeloraRedesign.display(23, .semibold))
                 .foregroundStyle(VeloraRedesign.text)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(options) { option in
@@ -7043,6 +7117,29 @@ private enum CreationStep: Int, CaseIterable {
         }
     }
 
+    /// Draft step sub-copy (checklist §4.1/§4.2), only where it matches
+    /// this app's step. Identity is gender here, not the draft's name
+    /// step, so it gets a neutral line; Advanced and Finish carry their
+    /// own subtitles in their sections.
+    var subtitle: String? {
+        switch self {
+        case .archetype: return String(localized: "Pick her archetype — this sets how she carries herself.")
+        case .visualStyle: return String(localized: "Her visual style for photos and moments.")
+        case .genderIdentity: return String(localized: "How she presents herself.")
+        case .heritage: return String(localized: "Where her features and roots come from.")
+        case .ageRange: return String(localized: "She is an adult — pick her age range.")
+        case .bodyType: return String(localized: "How she looks in photos.")
+        case .vibeTags: return String(localized: "The feeling she gives you, day to day.")
+        case .relationshipDynamic: return String(localized: "What the two of you are to each other.")
+        case .spiceLevel: return String(localized: "You can adjust this any time in her settings.")
+        case .voice: return String(localized: "Tap one — she will say hello in that voice.")
+        case .role: return String(localized: "Who she is in her own life, when she is not with you.")
+        case .fantasyOrigin: return String(localized: "Where your story starts.")
+        case .visibility: return String(localized: "Private by default. Public companions go through review before they appear for everyone.")
+        case .advanced, .profile: return nil
+        }
+    }
+
     var next: CreationStep {
         CreationStep(rawValue: min(rawValue + 1, CreationStep.profile.rawValue)) ?? .profile
     }
@@ -7077,6 +7174,14 @@ private struct OptionSection: Identifiable {
     }
 }
 
+/// Voice play button gradient (checklist §4.5 `.play-mini`: 36px circle,
+/// #FFB9D2 → #E56B9C, white 13px icon). Also used for the voice medallion
+/// that replaces the preset emoji.
+private let voicePlayGradient = LinearGradient(
+    colors: [Color(hex: 0xFFB9D2), Color(hex: 0xE56B9C)],
+    startPoint: .top, endPoint: .bottom
+)
+
 private struct VoicePresetTile: View {
     let preset: VeloraTTSService.VoicePreset
     let isSelected: Bool
@@ -7086,39 +7191,56 @@ private struct VoicePresetTile: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(preset.emoji)
-                        .font(.system(size: 26))
+                    // Gradient waveform medallion instead of the preset
+                    // emoji — no emoji is rendered in the wizard anymore.
+                    ZStack {
+                        Circle().fill(voicePlayGradient)
+                        Image(systemName: "waveform")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 40, height: 40)
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.4), radius: 8, x: 0, y: 3)
                     Spacer()
                     Button(action: onTogglePlay) {
-                        Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(isSelected ? VeloraRedesign.ctaText.opacity(0.8) : VeloraRedesign.textSecondary)
+                        ZStack {
+                            Circle().fill(voicePlayGradient)
+                            Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 36, height: 36)
+                        .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 8, x: 0, y: 3)
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 4)
                 Text(preset.name)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(VeloraRedesign.sans(15, .bold))
                     .foregroundStyle(isSelected ? VeloraRedesign.ctaText : VeloraRedesign.text)
                     .lineLimit(1)
                 Text(LocalizedStringKey(preset.description))
-                    .font(.system(size: 11))
+                    .font(VeloraRedesign.sans(11, .regular))
                     .foregroundStyle(isSelected ? VeloraRedesign.ctaText.opacity(0.75) : VeloraRedesign.textSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 92)
-            .padding(.horizontal, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(isSelected ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint)
             )
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VeloraRedesign.topGloss))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1.2))
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(
+                    isSelected ? AnyShapeStyle(VeloraRedesign.rose) : AnyShapeStyle(VeloraRedesign.glassRim),
+                    lineWidth: isSelected ? 2.5 : 1.2
+                )
+            )
             .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.25), radius: isSelected ? 14 : 10, x: 0, y: 4)
+            .offset(y: isSelected ? -3 : 0)
         }
         .buttonStyle(VeloraPressButtonStyle())
     }
@@ -7138,37 +7260,206 @@ private struct VoicePresetTile: View {
     }
 }
 
+/// Photo art + fallback symbol for Create option tiles (Midnight Rose
+/// reskin 2026-12-10, checklist §4.3/§4.4). Option titles are the stable
+/// English match values, so the tile looks its visual up by title — the
+/// CreationOption model and every call site are untouched, and no emoji is
+/// rendered anywhere in the wizard anymore.
+/// Photos are bundled character art (Assets.xcassets `velora_*`), picked
+/// from the actual pictures: Seraphine is the Femme Fatale flagship,
+/// Chloe the girl next door, Elise the Ice Queen, Nina the shy piano
+/// student; Valentina's night-office power suit is the Dominant Boss (and
+/// the draft's Photoreal tile), Vivienne's candlelit wine bar is the
+/// Elegant Stranger (and the Bartender), Ruby's red hair + casual tee is
+/// the Rebel, Felix's sunny porch smile is the Golden Retriever
+/// Boyfriend, Kael's tattoos + biker leather is the Bad Boy (and the
+/// Tattoo Artist), Sua on stage is the Rockstar, Dante's red eyes +
+/// gothic library is the Vampire, Morgana's black lace + moon choker is
+/// the Witch / Fantasy, Yuki's anime school uniform is the Anime tile
+/// (the draft maps Anime to ivy-live.webp, which is not in the app
+/// bundle) and the Bratty tsundere, Aria's moody studio portrait is the
+/// Writer. Options with no fitting person — gender, heritage, age, body,
+/// dynamic, spice, and the generic Custom — get a refined gradient +
+/// SF Symbol placeholder instead of a photo (a specific character's face
+/// must not stand in for a gender, a heritage, or an age range).
+private struct CreationOptionArt {
+    let imageName: String?
+    let symbol: String
+}
+
+private func creationOptionArt(for title: String) -> CreationOptionArt {
+    switch title {
+    // Archetype — a seed character embodies each one.
+    case "Girl Next Door": return CreationOptionArt(imageName: "velora_chloe", symbol: "person.fill")
+    case "Ice Queen": return CreationOptionArt(imageName: "velora_elise", symbol: "snowflake")
+    case "Femme Fatale": return CreationOptionArt(imageName: "velora_seraphine", symbol: "moon.stars.fill")
+    case "Dominant Boss": return CreationOptionArt(imageName: "velora_valentina", symbol: "briefcase.fill")
+    case "Shy Nerd": return CreationOptionArt(imageName: "velora_nina", symbol: "book.fill")
+    case "Rebel": return CreationOptionArt(imageName: "velora_ruby", symbol: "bolt.fill")
+    case "Golden Retriever Boyfriend": return CreationOptionArt(imageName: "velora_felix", symbol: "sun.max.fill")
+    case "Bad Boy": return CreationOptionArt(imageName: "velora_kael", symbol: "flame.fill")
+    case "Elegant Stranger": return CreationOptionArt(imageName: "velora_vivienne", symbol: "wineglass.fill")
+    // Visual style — the draft's own mapping, with Yuki standing in for
+    // the draft's ivy-live.webp (not bundled in the app).
+    case "Photoreal": return CreationOptionArt(imageName: "velora_valentina", symbol: "camera.fill")
+    case "Anime": return CreationOptionArt(imageName: "velora_yuki", symbol: "sparkles")
+    case "3D Cinematic": return CreationOptionArt(imageName: "velora_elise", symbol: "film.fill")
+    case "Fantasy": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
+    // Vibe — characters whose picture carries the feeling.
+    case "Confident & Bossy": return CreationOptionArt(imageName: "velora_valentina", symbol: "crown.fill")
+    case "Shy & Sweet": return CreationOptionArt(imageName: "velora_nina", symbol: "heart.fill")
+    case "Bratty": return CreationOptionArt(imageName: "velora_yuki", symbol: "star.fill")
+    case "Cold but Caring": return CreationOptionArt(imageName: "velora_elise", symbol: "snowflake")
+    case "Dominant": return CreationOptionArt(imageName: "velora_seraphine", symbol: "crown.fill")
+    case "Nurturing": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
+    // Role — characters whose picture is the job.
+    case "Writer": return CreationOptionArt(imageName: "velora_aria", symbol: "square.and.pencil")
+    case "CEO": return CreationOptionArt(imageName: "velora_valentina", symbol: "briefcase.fill")
+    case "Rockstar": return CreationOptionArt(imageName: "velora_sua", symbol: "music.note")
+    case "Tattoo Artist": return CreationOptionArt(imageName: "velora_kael", symbol: "paintbrush.fill")
+    case "Bartender": return CreationOptionArt(imageName: "velora_vivienne", symbol: "wineglass.fill")
+    // Origin — fantasy origins with a matching portrait.
+    case "Vampire": return CreationOptionArt(imageName: "velora_dante", symbol: "moon.fill")
+    case "Witch": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
+    // Everything else: gradient + SF Symbol, never emoji.
+    case "Comic": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
+    case "Female", "Male", "Trans Femme", "Trans Masc", "Human": return CreationOptionArt(imageName: nil, symbol: "person.fill")
+    case "Non-binary": return CreationOptionArt(imageName: nil, symbol: "person.2.fill")
+    case "White", "East Asian", "Black", "Latina", "South Asian": return CreationOptionArt(imageName: nil, symbol: "globe")
+    case "Middle Eastern": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
+    case "18-21", "22-27", "28-35", "36-45", "45+": return CreationOptionArt(imageName: nil, symbol: "hourglass")
+    case "Petite", "Slim", "Athletic", "Curvy", "Pear", "Hourglass", "Full-figured", "Tall & Lean": return CreationOptionArt(imageName: nil, symbol: "figure.walk")
+    case "Clingy", "Touch-Starved": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
+    case "Switch": return CreationOptionArt(imageName: nil, symbol: "arrow.left.arrow.right")
+    case "Sarcastic": return CreationOptionArt(imageName: nil, symbol: "quote.bubble.fill")
+    case "Chaotic Wild Card": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
+    case "Secret Romance": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
+    case "Girlfriend Experience": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
+    case "Slow Burn": return CreationOptionArt(imageName: nil, symbol: "flame.fill")
+    case "Friends to Lovers": return CreationOptionArt(imageName: nil, symbol: "person.2.fill")
+    case "Possessive Partner": return CreationOptionArt(imageName: nil, symbol: "lock.fill")
+    case "Comfort & Cuddles": return CreationOptionArt(imageName: nil, symbol: "moon.fill")
+    case "Messy Chemistry": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
+    case "Soulmate": return CreationOptionArt(imageName: nil, symbol: "infinity")
+    case "Rival Crush": return CreationOptionArt(imageName: nil, symbol: "star.fill")
+    case "Innocent": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
+    case "Sweet": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
+    case "Flirty": return CreationOptionArt(imageName: nil, symbol: "star.fill")
+    case "Spicy": return CreationOptionArt(imageName: nil, symbol: "flame.fill")
+    case "Yoga Instructor": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
+    case "Personal Trainer": return CreationOptionArt(imageName: nil, symbol: "dumbbell.fill")
+    case "Detective": return CreationOptionArt(imageName: nil, symbol: "magnifyingglass")
+    case "Elf": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
+    case "Android Body": return CreationOptionArt(imageName: nil, symbol: "cpu")
+    case "Digital AI": return CreationOptionArt(imageName: nil, symbol: "network")
+    case "Space Royalty": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
+    case "Public": return CreationOptionArt(imageName: nil, symbol: "globe")
+    case "Private": return CreationOptionArt(imageName: nil, symbol: "lock.fill")
+    default: return CreationOptionArt(imageName: nil, symbol: "sparkles")
+    }
+}
+
+/// Refined gradient placeholders for options with no photo (checklist
+/// §4.4 — "no suitable picture" steps). Rotated by a stable
+/// unicode-scalar sum, never by `hashValue` (which is randomised per
+/// launch), so a tile keeps its colour between runs.
+private let creationFallbackGradients: [LinearGradient] = [
+    LinearGradient(colors: [Color(hex: 0xF6A8C6), Color(hex: 0xDD6D9E), Color(hex: 0x9A4A72)], startPoint: .topLeading, endPoint: .bottomTrailing),
+    LinearGradient(colors: [Color(hex: 0xC792E8), Color(hex: 0x7B2FBE), Color(hex: 0x3A1A5E)], startPoint: .topLeading, endPoint: .bottomTrailing),
+    LinearGradient(colors: [Color(hex: 0xFFE9BB), Color(hex: 0xDDA653), Color(hex: 0x8A5A1A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+]
+
+private func creationFallbackGradientIndex(for title: String) -> Int {
+    title.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 3 }
+}
+
+/// 22pt rose-gold check badge for a selected photo tile (checklist §4.4:
+/// 22px circle, 12px/900 check, rose-gold gradient, rose glow).
+private struct VeloraCheckBadge: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 12, weight: .black))
+            .foregroundStyle(VeloraRedesign.ctaText)
+            .frame(width: 22, height: 22)
+            .background(VeloraRedesign.ctaGradientGloss, in: Circle())
+            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 6, x: 0, y: 3)
+    }
+}
+
 private struct CreateOptionTile: View {
     let option: CreationOption
     let isSelected: Bool
     let action: () -> Void
 
+    /// Rose/violet selected tint (checklist §4.3 `.opt.on`).
+    private static let selectedTint = LinearGradient(
+        colors: [Color(hex: 0xF092B8).opacity(0.24), Color(hex: 0xC792E8).opacity(0.14)],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 9) {
-                Text(option.emoji)
-                    .font(.system(size: 28))
-                    .frame(height: 30)
+            VStack(spacing: 0) {
+                optionArt
                 Text(LocalizedStringKey(option.title))
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(isSelected ? VeloraRedesign.ctaText : VeloraRedesign.text)
+                    .font(VeloraRedesign.sans(13.5, .bold))
+                    .foregroundStyle(VeloraRedesign.text)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.72)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 92)
-            .padding(.horizontal, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isSelected ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(isSelected ? Self.selectedTint : VeloraRedesign.glassTint)
             )
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VeloraRedesign.topGloss))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1.2))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(
+                    isSelected ? AnyShapeStyle(VeloraRedesign.rose) : AnyShapeStyle(VeloraRedesign.glassRim),
+                    lineWidth: isSelected ? 2.5 : 1.2
+                )
+            )
             .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.25), radius: isSelected ? 14 : 10, x: 0, y: 4)
+            .offset(y: isSelected ? -3 : 0)
         }
         .buttonStyle(VeloraPressButtonStyle())
+        .overlay(alignment: .topTrailing) {
+            if isSelected {
+                VeloraCheckBadge()
+                    .padding(8)
+            }
+        }
+    }
+
+    /// Photo top (real character art, top-cropped so faces stay in
+    /// frame) or a refined gradient + SF Symbol when no photo fits.
+    /// The old 28pt emoji icon is gone — no emoji is rendered here.
+    private var optionArt: some View {
+        let art = creationOptionArt(for: option.title)
+        return Group {
+            if let imageName = art.imageName {
+                Image(imageName)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(height: 76, alignment: .top)
+                    .clipped()
+            } else {
+                ZStack {
+                    creationFallbackGradients[creationFallbackGradientIndex(for: option.title)]
+                    Image(systemName: art.symbol)
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 2)
+                }
+                .frame(height: 76)
+            }
+        }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
     }
 }
 
@@ -8840,7 +9131,18 @@ private struct LiveRoomScreen: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(VeloraPalette.background)
+        .background {
+            // Ambient base (Midnight Rose reskin 2026-12-10, same as the
+            // root view): the opaque grey 0x1c1c1f showed through whenever
+            // the stage image was late or missing. Stage, host, bubbles,
+            // gifts and Leave logic are untouched.
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
         .onAppear {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
                 Task { @MainActor in
