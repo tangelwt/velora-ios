@@ -2401,13 +2401,10 @@ private enum EmotionTags {
 }
 
 private enum VeloraPalette {
-    // Gray dark family (owner decision 2026-07-15): unified on the Create-flow
-    // grays (bg 0x1c1c1f / panels up to 0x3a3a3d) instead of the old near-black
-    // 0x07070f family. Background stays the darkest layer; card/popover/secondary
-    // step up from it so surfaces read as distinct layers.
-    static let background = Color(hex: 0x1c1c1f)
+    static let background = Color(hex: 0x07070f)
+    static let darkControlForeground = Color(hex: 0x1c1c1f)
     static let appBackdrop = LinearGradient(
-        colors: [Color(hex: 0x212125), Color(hex: 0x1c1c1f), Color(hex: 0x1c1c1f)],
+        colors: [background, background, background],
         startPoint: .top,
         endPoint: .bottom
     )
@@ -2792,7 +2789,7 @@ private struct VeloraTabBar: View {
         }
         .padding(.horizontal, 4)
         .frame(height: 50)
-        .background(Color(hex: 0x1c1c1f))
+        .background(VeloraPalette.background)
         .overlay(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
         }
@@ -4111,7 +4108,7 @@ private struct VisibilitySwitch: View {
         Button { onSelect(wantsPublic) } label: {
             Text(title)
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(isActive ? (wantsPublic ? VeloraPalette.background : .white) : VeloraPalette.muted)
+                .foregroundStyle(isActive ? (wantsPublic ? VeloraPalette.darkControlForeground : .white) : VeloraPalette.muted)
                 .padding(.horizontal, 14)
                 .frame(height: 30)
                 .background {
@@ -5029,7 +5026,7 @@ private struct CreateCompanionScreen: View {
 
     var body: some View {
         ZStack {
-            Color(hex: 0x1c1c1f).ignoresSafeArea()
+            VeloraPalette.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
                     topControls
@@ -9573,7 +9570,7 @@ private struct PaywallScreen: View {
                     Button(action: onTopUp) {
                         Text("Top up")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(VeloraPalette.background)
+                            .foregroundStyle(VeloraPalette.darkControlForeground)
                             .padding(.horizontal, 12)
                             .frame(height: 30)
                             .background(VeloraPalette.cyanGradient, in: Capsule())
@@ -9839,7 +9836,7 @@ private struct OutfitsScreen: View {
                                 } label: {
                                     Text(product.displayPrice)
                                         .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(VeloraPalette.background)
+                                        .foregroundStyle(VeloraPalette.darkControlForeground)
                                         .padding(.horizontal, 10)
                                         .frame(height: 30)
                                         .background(VeloraPalette.cyanGradient, in: Capsule())
@@ -9918,7 +9915,7 @@ private struct CreditPackCard: View {
             HStack {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(VeloraPalette.background)
+                    .foregroundStyle(VeloraPalette.darkControlForeground)
                     .frame(width: 30, height: 30)
                     .background(VeloraPalette.cyanGradient, in: Circle())
                 Spacer()
@@ -9942,7 +9939,7 @@ private struct CreditPackCard: View {
                 .foregroundStyle(VeloraPalette.cyan)
             Text(isPurchasing ? "Processing..." : (isProductAvailable ? "Buy" : "Loading App Store…"))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(VeloraPalette.background)
+                .foregroundStyle(VeloraPalette.darkControlForeground)
                 .frame(maxWidth: .infinity)
                 .frame(height: 34)
                 .background(VeloraPalette.cyanGradient, in: Capsule())
@@ -11538,7 +11535,7 @@ private struct MeScreen: View {
                         .foregroundStyle(.white)
                         .frame(width: 28, height: 28)
                         .background(VeloraPalette.primary, in: Circle())
-                        .overlay(Circle().stroke(VeloraPalette.background, lineWidth: 2.5))
+                        .overlay(Circle().stroke(Color(hex: 0x1c1c1f), lineWidth: 2.5))
                 }
             }
             .buttonStyle(.plain)
