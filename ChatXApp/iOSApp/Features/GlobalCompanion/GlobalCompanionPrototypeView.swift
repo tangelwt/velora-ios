@@ -5804,14 +5804,23 @@ private struct CreateCompanionScreen: View {
 
     var body: some View {
         ZStack {
-            Color(hex: 0x1c1c1f).ignoresSafeArea()
+            // Ambient base (Midnight Rose, same as Companions home / Chats):
+            // deep purple-black gradient + fixed top violet light + mid wash.
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
                     topControls
+                    // Visual-only progress (derived from step, no state/logic).
+                    progressBar
                     if step != .profile && step != .advanced {
                         Text(step.title)
                             .font(.system(size: 40, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeloraRedesign.text)
                             .minimumScaleFactor(0.70)
                             .lineLimit(1)
                             .padding(.horizontal, 20)
@@ -5886,11 +5895,12 @@ private struct CreateCompanionScreen: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeloraRedesign.text)
                             .frame(width: 42, height: 42)
-                            .background(Color.white.opacity(0.15), in: Circle())
+                            .veloraGlass(in: Circle())
+                            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(VeloraPressButtonStyle())
                 }
                 Spacer()
             }
@@ -5903,19 +5913,12 @@ private struct CreateCompanionScreen: View {
             Button(action: goBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                     .frame(width: 42, height: 42)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.17), Color.white.opacity(0.09)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: Circle()
-                    )
-                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .veloraGlass(in: Circle())
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
 
             Spacer()
 
@@ -5923,13 +5926,13 @@ private struct CreateCompanionScreen: View {
                 // A step-title label, not the submit action — "Create Companion" below is the real CTA.
                 Text("Finish")
                     .font(.system(size: 35, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
 
                 Spacer()
             } else if step == .advanced {
                 Text("Advanced")
                     .font(.system(size: 35, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
 
                 Spacer()
             }
@@ -5937,21 +5940,39 @@ private struct CreateCompanionScreen: View {
             Button(action: onBack) {
                 Image(systemName: "xmark")
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
                     .frame(width: 42, height: 42)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.17), Color.white.opacity(0.09)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: Circle()
-                    )
-                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .veloraGlass(in: Circle())
+                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
         }
         .padding(.horizontal, 20)
+    }
+
+    /// Visual-only progress: rose-gold fill over a faint track, plus a
+    /// "Step n of 15" caption. Derived from `step` — no state, no logic.
+    private var progressBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.10))
+                    Capsule()
+                        .fill(VeloraRedesign.ctaGradient)
+                        .frame(width: proxy.size.width * progressFraction)
+                }
+            }
+            .frame(height: 6)
+            Text("Step \(step.rawValue + 1) of \(CreationStep.allCases.count)")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(VeloraRedesign.textSecondary)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var progressFraction: Double {
+        Double(step.rawValue + 1) / Double(CreationStep.allCases.count)
     }
 
     @ViewBuilder
@@ -6160,7 +6181,7 @@ private struct CreateCompanionScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(presets) { preset in
                     VoicePresetTile(
@@ -6200,46 +6221,46 @@ private struct CreateCompanionScreen: View {
                 }
                 .frame(width: 74, height: 74)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.18), lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(VeloraRedesign.glassRim, lineWidth: 1.5))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Avatar")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeloraRedesign.text)
                     Text(avatarStatus ?? "Choose a private image for this companion.")
                         .font(.system(size: 14))
-                        .foregroundStyle(Color.white.opacity(0.56))
+                        .foregroundStyle(VeloraRedesign.textSecondary)
                         .lineLimit(2)
                     PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                         Label("Choose Photo", systemImage: "photo")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeloraRedesign.text)
                             .padding(.horizontal, 12)
                             .frame(height: 30)
-                            .background(Color.white.opacity(0.13), in: Capsule())
+                            .veloraGlass(in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(VeloraPressButtonStyle())
                 }
                 Spacer()
             }
             .padding(14)
         }
-        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
     private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label)
                 .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
             TextField(placeholder, text: text)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .tint(VeloraPalette.primary)
+                .foregroundStyle(VeloraRedesign.text)
+                .tint(VeloraRedesign.rose)
                 .padding(.horizontal, 18)
                 .frame(height: 60)
-                .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 18))
         }
     }
 
@@ -6247,31 +6268,30 @@ private struct CreateCompanionScreen: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label)
                 .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
             ZStack(alignment: .topLeading) {
                 if text.wrappedValue.isEmpty {
                     Text(placeholder)
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.34))
+                        .foregroundStyle(VeloraRedesign.textMuted)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
                 }
                 TextEditor(text: text)
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.white)
-                    .tint(VeloraPalette.primary)
+                    .foregroundStyle(VeloraRedesign.text)
+                    .tint(VeloraRedesign.rose)
                     .scrollContentBackground(.hidden)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
             }
             .frame(minHeight: minHeight)
-            .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 18))
 
             if let footnote {
                 Text(footnote)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.48))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
             }
         }
     }
@@ -6282,7 +6302,7 @@ private struct CreateCompanionScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Optional — make her truly yours")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.56))
+                .foregroundStyle(VeloraRedesign.textSecondary)
 
             // These reach the UI as String parameters (`Text(label)` etc.),
             // which render verbatim — String(localized:) at the call site is
@@ -6310,7 +6330,8 @@ private struct CreateCompanionScreen: View {
             )
         }
         .padding(16)
-        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
     private var profileStep: some View {
@@ -6351,7 +6372,7 @@ private struct CreateCompanionScreen: View {
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    .stroke(VeloraRedesign.glassRim, lineWidth: 1)
             )
             .overlay(alignment: .topTrailing) {
                 if !isGeneratingAvatars, avatarCandidates.first != nil || selectedAvatarImage != nil {
@@ -6366,7 +6387,7 @@ private struct CreateCompanionScreen: View {
                     .padding(10)
                 }
             }
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 18, y: 10)
             .onTapGesture {
                 guard hasViewableAvatar else { return }
                 isViewingAvatarFullscreen = true
@@ -6375,36 +6396,40 @@ private struct CreateCompanionScreen: View {
             if let avatarStatus, avatarGenerationError == nil, !isGeneratingAvatars {
                 Text(avatarStatus)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
             }
 
             HStack(spacing: 10) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Label("Upload Photo", systemImage: "photo")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeloraRedesign.text)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
-                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .veloraGlass(in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
 
                 Button {
                     Task { await generateAvatars(regenerate: true) }
                 } label: {
                     Label("Regenerate", systemImage: "sparkles")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeloraRedesign.ctaText)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
-                        .background(VeloraPalette.primary.opacity(0.92), in: Capsule())
+                        .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                        .background(Capsule().fill(VeloraRedesign.topGloss))
+                        .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                        .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
                 .disabled(isGeneratingAvatars)
             }
         }
         .padding(14)
-        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
     /// Fixed display box for the avatar area — locked regardless of screen size or the
@@ -6415,16 +6440,16 @@ private struct CreateCompanionScreen: View {
 
     private var avatarLoadingStack: some View {
         RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(Color.white.opacity(0.10))
+            .fill(VeloraRedesign.glass)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 VStack(spacing: 12) {
                     Circle()
-                        .fill(Color.white.opacity(loadingPulseOpacity))
+                        .fill(VeloraRedesign.rose.opacity(loadingPulseOpacity))
                         .frame(width: 46, height: 46)
                     Text("Generating your companion's photo…")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.7))
+                        .foregroundStyle(VeloraRedesign.textSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 20)
                 }
@@ -6438,7 +6463,7 @@ private struct CreateCompanionScreen: View {
             HStack(spacing: 8) {
                 Text("Name")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.text)
 
                 if isGeneratingNames {
                     ProgressView()
@@ -6456,13 +6481,13 @@ private struct CreateCompanionScreen: View {
                         } label: {
                             Text(suggestion)
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(name == suggestion ? VeloraRedesign.ctaText : VeloraRedesign.text)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .padding(.horizontal, 12)
                                 .frame(height: 34)
-                                .background(name == suggestion ? VeloraPalette.primary.opacity(0.9) : Color.white.opacity(0.08), in: Capsule())
-                                .overlay(Capsule().stroke(name == suggestion ? Color.white.opacity(0.24) : Color.white.opacity(0.10)))
+                                .background(name == suggestion ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint, in: Capsule())
+                                .overlay(Capsule().stroke(name == suggestion ? AnyShapeStyle(VeloraRedesign.glassRim) : AnyShapeStyle(VeloraRedesign.border), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -6475,25 +6500,25 @@ private struct CreateCompanionScreen: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(VeloraRedesign.text)
                         .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.12), in: Circle())
+                        .veloraGlass(in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VeloraPressButtonStyle())
                 .disabled(isGeneratingNames)
             }
 
             TextField("Type a custom name", text: $name)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .tint(VeloraPalette.primary)
+                .foregroundStyle(VeloraRedesign.text)
+                .tint(VeloraRedesign.rose)
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .background(Color(hex: 0x202023), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10)))
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 14))
         }
         .padding(12)
-        .background(Color(hex: 0x3a3a3d), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
     private func generationErrorRow(message: String, retry: @escaping () -> Void) -> some View {
@@ -6503,16 +6528,17 @@ private struct CreateCompanionScreen: View {
                 .foregroundStyle(Color(hex: 0xffc857))
             Text(message)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.72))
+                .foregroundStyle(VeloraRedesign.textSecondary)
                 .lineLimit(2)
             Spacer()
             Button("Retry", action: retry)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
                 .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -6521,24 +6547,30 @@ private struct CreateCompanionScreen: View {
             Button(action: save) {
                 Text("Create Companion")
                     .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.ctaText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 62)
-                    .background(Color(hex: 0xe0368c), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(VeloraRedesign.ctaGradientGloss, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VeloraRedesign.topGloss))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .opacity(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
         } else if step == .advanced {
             Button(action: advance) {
                 Text("Continue")
                     .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(VeloraRedesign.ctaText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 62)
-                    .background(Color(hex: 0xe0368c), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(VeloraRedesign.ctaGradientGloss, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VeloraRedesign.topGloss))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VeloraPressButtonStyle())
         }
     }
 
@@ -6549,7 +6581,7 @@ private struct CreateCompanionScreen: View {
                     if let title = section.title {
                         Text(LocalizedStringKey(title))
                             .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(VeloraRedesign.text)
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(section.options) { option in
@@ -6567,7 +6599,7 @@ private struct CreateCompanionScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(VeloraRedesign.text)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(options) { option in
                     CreateOptionTile(option: option, isSelected: selectedVibeTags.contains(option.title)) {
@@ -7039,27 +7071,33 @@ private struct VoicePresetTile: View {
                     Button(action: onTogglePlay) {
                         Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(Color.white.opacity(0.7))
+                            .foregroundStyle(isSelected ? VeloraRedesign.ctaText.opacity(0.8) : VeloraRedesign.textSecondary)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 4)
                 Text(preset.name)
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isSelected ? VeloraRedesign.ctaText : VeloraRedesign.text)
                     .lineLimit(1)
                 Text(LocalizedStringKey(preset.description))
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                    .foregroundStyle(isSelected ? VeloraRedesign.ctaText.opacity(0.75) : VeloraRedesign.textSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 92)
             .padding(.horizontal, 8)
-            .background(isSelected ? Color(hex: 0x303036) : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isSelected ? Color.white.opacity(0.34) : Color.white.opacity(0.12), lineWidth: 1.2))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(isSelected ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint)
+            )
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1.2))
+            .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.25), radius: isSelected ? 14 : 10, x: 0, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
     }
 
     private var playButton: some View {
@@ -7090,7 +7128,7 @@ private struct CreateOptionTile: View {
                     .frame(height: 30)
                 Text(LocalizedStringKey(option.title))
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isSelected ? VeloraRedesign.ctaText : VeloraRedesign.text)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.72)
@@ -7098,10 +7136,16 @@ private struct CreateOptionTile: View {
             .frame(maxWidth: .infinity)
             .frame(height: 92)
             .padding(.horizontal, 8)
-            .background(isSelected ? Color(hex: 0x303036) : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(isSelected ? Color.white.opacity(0.34) : Color.white.opacity(0.12), lineWidth: 1.2))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(isSelected ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint)
+            )
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(VeloraRedesign.glassRim, lineWidth: 1.2))
+            .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : VeloraRedesign.shadowViolet.opacity(0.25), radius: isSelected ? 14 : 10, x: 0, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VeloraPressButtonStyle())
     }
 }
 
