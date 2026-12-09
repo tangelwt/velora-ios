@@ -63,12 +63,6 @@ enum VeloraAnalytics {
         log("proactive_push_opened")
     }
 
-    static func proactiveMessageViewed(companionId: String, hasSelfie: Bool) {
-        log("proactive_message_viewed", [
-            "has_selfie": hasSelfie ? "true" : "false"
-        ])
-    }
-
     // MARK: - Media Generation
 
     static func imageGenerated(companionId: String, quality: String) {

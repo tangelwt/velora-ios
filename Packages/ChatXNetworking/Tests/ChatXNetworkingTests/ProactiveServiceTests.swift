@@ -6,13 +6,14 @@ final class ProactiveServiceTests: XCTestCase {
     func testMultiRolePreferencesKeepPausedRolesAndInboxHistoryDistinct() async throws {
         let service = service { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), "account-id")
-            return try Self.response(request, json: #"{"code":0,"data":{"status":"disabled","disabled_companion_ids":["ivy"],"eligible":true,"device_registered":true,"notifications_muted":false,"mobile_alerts_enabled":false,"enabled_companions":[{"id":"ren","name":"Ren"},{"id":"yuki","name":"Yuki"}],"inbox_companions":[{"id":"ivy","name":"Ivy","last_message_at":"2026-12-08T10:00:00.000Z"}]}}"#)
+            return try Self.response(request, json: #"{"code":0,"data":{"status":"disabled","companion_id":"legacy","companion_name":"Legacy","disabled_companion_ids":["ivy"],"eligible":true,"device_registered":true,"notifications_muted":false,"mobile_alerts_enabled":false,"enabled_companions":[{"id":"ren","name":"Ren"},{"id":"yuki","name":"Yuki"}],"inbox_companions":[{"id":"ivy","name":"Ivy","last_message_at":"2026-12-08T10:00:00.000Z"}]}}"#)
         }
         let loaded = try await service.preferences(expectedAccount: "account-id")
         let preferences = try XCTUnwrap(loaded)
 
         XCTAssertTrue(preferences.supportsMultipleCompanions)
         XCTAssertEqual(preferences.status, .disabled)
+        XCTAssertEqual(preferences.enabledCompanions.map(\.id), ["ren", "yuki"])
         XCTAssertTrue(preferences.isEnabled(for: "ren"))
         XCTAssertTrue(preferences.isEnabled(for: "yuki"))
         XCTAssertFalse(preferences.isEnabled(for: "ivy"))
@@ -165,10 +166,10 @@ final class ProactiveServiceTests: XCTestCase {
         }
     }
 
-    func testPushAndFetchedMessagesShareCanonicalIDAndDecodeLegacyPhoto() async throws {
+    func testPushAndFetchedMessagesShareCanonicalIDAndIgnoreLegacyPhoto() async throws {
         let service = service { request in
             XCTAssertEqual(request.url?.path, "/v1/proactive/messages")
-            return try Self.response(request, json: #"{"code":0,"data":{"messages":[{"id":"0B305F8E-A7AA-48A2-A713-7448D3690A73","content":"hello","media_type":"photo","sent_at":"2026-12-08T12:07:00.123Z","image_url":"https://example.test/image"}]}}"#)
+            return try Self.response(request, json: #"{"code":0,"data":{"messages":[{"id":"0B305F8E-A7AA-48A2-A713-7448D3690A73","content":"hello","media_type":"photo","sent_at":"2026-12-08T12:07:00.123Z","image_url":"https://example.test/image"},{"id":"42","content":"hi again","sent_at":"2026-12-08T12:08:00.123Z"}]}}"#)
         }
         let result = try await service.fetchProactiveMessages(userId: "user", companionId: "ren")
         let fetched = try XCTUnwrap(result.first)
@@ -177,11 +178,16 @@ final class ProactiveServiceTests: XCTestCase {
         ]))
 
         XCTAssertEqual(fetched.canonicalID, push.messageID)
-        XCTAssertEqual(fetched.image_url, "https://example.test/image")
+        XCTAssertEqual(result.map(\.content), ["hello", "hi again"])
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fetched)) as? [String: Any])
+        XCTAssertNil(encoded["image_url"])
+        XCTAssertNil(encoded["media_type"])
         XCTAssertEqual(push.companionID, "ren")
         XCTAssertNil(push.content)
         XCTAssertEqual(push.recipientID, "account-id")
-        let legacy = ProactivePushPayload(["velora": ["companion_id": "ren", "message": "hello"]])
+        let legacy = ProactivePushPayload([
+            "velora": ["companion_id": "ren", "message": "hello", "image_url": "https://example.test/image"]
+        ])
         XCTAssertEqual(legacy?.content, "hello")
         XCTAssertNil(legacy?.messageID)
         XCTAssertNil(ProactivePushPayload(["velora": ["companion_id": "ren"]]))

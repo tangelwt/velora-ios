@@ -462,8 +462,6 @@ public enum ProactiveError: Error, LocalizedError {
 public struct ProactiveMessage: Codable, Sendable {
     public let id: String
     public let content: String
-    public let media_type: String?
-    public let image_url: String?
     public let sent_at: String
     public let delivered: Bool?
     public let read_at: String?
@@ -475,7 +473,6 @@ public struct ProactivePushPayload: Sendable {
     public let companionID: String
     public let messageID: String?
     public let content: String?
-    public let imageURL: String?
     public let recipientID: String?
 
     public init?(_ userInfo: [AnyHashable: Any]) {
@@ -487,7 +484,6 @@ public struct ProactivePushPayload: Sendable {
         self.companionID = companionID
         self.content = content
         self.messageID = messageID
-        self.imageURL = payload["image_url"] as? String
         self.recipientID = payload["user_id"] as? String
     }
 }

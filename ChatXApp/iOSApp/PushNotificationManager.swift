@@ -248,8 +248,7 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         if let payload = ProactivePushPayload(notification.request.content.userInfo) {
-            let date = notification.date
-            Task { @MainActor in ProactiveInbox.shared.receive(payload, date: date) }
+            Task { @MainActor in ProactiveInbox.shared.receive(payload) }
         }
         completionHandler([.banner, .sound, .badge])
     }
@@ -261,8 +260,7 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     ) {
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let payload = ProactivePushPayload(response.notification.request.content.userInfo) {
-            let date = response.notification.date
-            Task { @MainActor in ProactiveInbox.shared.receive(payload, date: date, opened: true) }
+            Task { @MainActor in ProactiveInbox.shared.receive(payload, opened: true) }
         }
         completionHandler()
     }
@@ -284,7 +282,6 @@ final class ProactiveInbox {
 
     private struct Entry: Codable, Equatable {
         let identity: ProactiveMessageIdentity
-        let imageURL: String?
     }
 
     private struct Thread: Codable {
@@ -296,14 +293,13 @@ final class ProactiveInbox {
 
     private struct PendingPush {
         let payload: ProactivePushPayload
-        let date: Date
         let opened: Bool
     }
 
     private let service = ProactiveService()
     private var pendingPushes: [PendingPush] = []
     private var requests: Set<String> = []
-    private var queuedPushes: [String: PendingPush] = [:]
+    private var queuedPushFetches: Set<String> = []
     private(set) var pendingRoute: Route?
     private var revision = 0
 
@@ -313,18 +309,18 @@ final class ProactiveInbox {
         let pending = pendingPushes
         pendingPushes = []
         for push in pending {
-            receive(push.payload, date: push.date, opened: push.opened)
+            receive(push.payload, opened: push.opened)
         }
     }
 
-    func receive(_ payload: ProactivePushPayload, date: Date, opened: Bool = false) {
+    func receive(_ payload: ProactivePushPayload, opened: Bool = false) {
         guard let account = BackendAuth.sessionUserID else {
-            pendingPushes = Array((pendingPushes + [PendingPush(payload: payload, date: date, opened: opened)]).suffix(20))
+            pendingPushes = Array((pendingPushes + [PendingPush(payload: payload, opened: opened)]).suffix(20))
             return
         }
         if let recipient = payload.recipientID, recipient.lowercased() != account.lowercased() { return }
 
-        Task { await fetch(for: payload.companionID, expectedAccount: account, push: PendingPush(payload: payload, date: date, opened: opened)) }
+        Task { await fetch(for: payload.companionID, expectedAccount: account, requestedByPush: true) }
         if opened {
             VeloraAnalytics.proactivePushOpened(companionId: payload.companionID)
             pendingRoute = Route(account: account, companionID: payload.companionID)
@@ -334,7 +330,7 @@ final class ProactiveInbox {
     func consumeRoute() { pendingRoute = nil }
 
     func fetch(for companionID: String) async {
-        await fetch(for: companionID, expectedAccount: BackendAuth.sessionUserID, push: nil)
+        await fetch(for: companionID, expectedAccount: BackendAuth.sessionUserID)
     }
 
     func sync(_ companions: [ProactiveCompanionSummary], expectedAccount: String?) async {
@@ -346,24 +342,23 @@ final class ProactiveInbox {
                latest <= max(thread.since.flatMap(Self.serverDate) ?? .distantPast, thread.deletedAt ?? .distantPast) {
                 continue
             }
-            await fetch(for: companion.id, expectedAccount: account, push: nil)
+            await fetch(for: companion.id, expectedAccount: account)
         }
     }
 
-    private func fetch(for companionID: String, expectedAccount: String?, push: PendingPush?) async {
+    private func fetch(for companionID: String, expectedAccount: String?, requestedByPush: Bool = false) async {
         guard let account = expectedAccount, account == BackendAuth.sessionUserID else { return }
         let key = threadKey(account: account, companionID: companionID)
         guard requests.insert(key).inserted else {
-            if let push { queuedPushes[key] = push }
+            if requestedByPush { queuedPushFetches.insert(key) }
             return
         }
         defer {
             requests.remove(key)
-            if let queued = queuedPushes.removeValue(forKey: key) {
-                Task { await fetch(for: companionID, expectedAccount: account, push: queued) }
+            if queuedPushFetches.remove(key) != nil {
+                Task { await fetch(for: companionID, expectedAccount: account, requestedByPush: true) }
             }
         }
-        if let push { attachLegacyImage(from: push, account: account, companionID: companionID) }
         do {
             var since = load(key).since
             while account == BackendAuth.sessionUserID {
@@ -374,15 +369,14 @@ final class ProactiveInbox {
                 let entries: [Entry] = messages.compactMap { message in
                     guard let date = Self.serverDate(message.sent_at) else { return nil }
                     let identity = ProactiveMessageIdentity(id: message.canonicalID, content: message.content, date: date)
-                    return Entry(identity: identity, imageURL: message.image_url)
+                    return Entry(identity: identity)
                 }
                 store(entries, account: account, companionID: companionID, since: newest)
-                if let push { attachLegacyImage(from: push, account: account, companionID: companionID) }
                 if messages.count < 50 { break }
                 since = newest
             }
         } catch {
-            // Push and previously fetched messages remain available on the device.
+            // Previously fetched messages remain available on the device.
         }
     }
 
@@ -417,7 +411,13 @@ final class ProactiveInbox {
 
     func merge(_ messages: [FigmaChatMessage], for companionID: String) -> [FigmaChatMessage] {
         _ = revision
-        let cached = messages.filter { $0.isProactiveInboxMessage != true }
+        let cached = messages.filter { message in
+            guard message.isProactiveInboxMessage != true else { return false }
+            // Older app versions saved proactive selfies as separate assistant photo bubbles.
+            guard !message.fromUser,
+                  case .photo(_, let caption, _) = message.kind else { return true }
+            return caption != "📸 Selfie"
+        }
         guard let account = BackendAuth.sessionUserID else { return cached }
         let thread = load(threadKey(account: account, companionID: companionID))
         guard !thread.entries.isEmpty else { return cached }
@@ -436,10 +436,6 @@ final class ProactiveInbox {
                 return identity.matches(legacy)
             }) {
                 id = merged.remove(at: oldIndex).id
-                if entry.imageURL != nil, merged.indices.contains(oldIndex),
-                   case .photo(_, let caption, _) = merged[oldIndex].kind, caption == "📸 Selfie" {
-                    merged.remove(at: oldIndex)
-                }
             }
             while merged.contains(where: { $0.id == id }) { id += 1 }
             let time = FigmaChatMessage.currentTimeString(date: identity.date)
@@ -447,14 +443,6 @@ final class ProactiveInbox {
                 id: id, fromUser: false, kind: .text(text), time: time,
                 isProactiveInboxMessage: true, proactiveMessageID: identity.id
             ))
-            if let url = entry.imageURL {
-                var photoID = id + 1
-                while merged.contains(where: { $0.id == photoID }) { photoID += 1 }
-                merged.append(FigmaChatMessage(
-                    id: photoID, fromUser: false, kind: .photo(unlocked: true, caption: "📸 Selfie", imageUrl: url),
-                    time: time, isProactiveInboxMessage: true
-                ))
-            }
         }
         return merged.sorted { $0.id < $1.id }
     }
@@ -472,7 +460,7 @@ final class ProactiveInbox {
             defaults.removeObject(forKey: key)
         }
         pendingPushes.removeAll()
-        queuedPushes = queuedPushes.filter { !$0.key.hasPrefix(prefix) }
+        queuedPushFetches = queuedPushFetches.filter { !$0.hasPrefix(prefix) }
         if pendingRoute?.account == account { pendingRoute = nil }
         revision += 1
     }
@@ -483,8 +471,7 @@ final class ProactiveInbox {
         let olderEntries = thread.entries
         for incoming in entries where incoming.identity.date > (thread.deletedAt ?? .distantPast) {
             if let index = thread.entries.firstIndex(where: { $0.identity.matches(incoming.identity) }) {
-                let saved = thread.entries[index]
-                thread.entries[index] = Entry(identity: incoming.identity, imageURL: incoming.imageURL ?? saved.imageURL)
+                thread.entries[index] = incoming
             } else {
                 thread.entries.append(incoming)
             }
@@ -494,18 +481,6 @@ final class ProactiveInbox {
         thread.since = since
         persist(thread, key: key)
         guard thread.entries != olderEntries else { return }
-        notify(companionID)
-    }
-
-    private func attachLegacyImage(from push: PendingPush, account: String, companionID: String) {
-        guard let content = push.payload.content, let image = push.payload.imageURL else { return }
-        let key = threadKey(account: account, companionID: companionID)
-        var thread = load(key)
-        let identity = ProactiveMessageIdentity(id: push.payload.messageID, content: content, date: push.date)
-        guard let index = thread.entries.lastIndex(where: { $0.identity.matches(identity) }),
-              thread.entries[index].imageURL == nil else { return }
-        thread.entries[index] = Entry(identity: thread.entries[index].identity, imageURL: image)
-        persist(thread, key: key)
         notify(companionID)
     }
 
