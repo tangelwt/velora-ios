@@ -86,23 +86,18 @@ struct GlobalCompanionPrototypeRootView: View {
         let blockedCreators = BlockedCreatorStore.ids()
         return feed.items.enumerated().compactMap { index, item in
             let profile: CompanionProfile
-            let publishedPrompt: String?
             if item.isOfficial {
                 guard let official = officials[item.id], official.isPubliclyVisible else { return nil }
                 profile = official
-                publishedPrompt = nil
             } else {
                 guard let community = item.companion, community.id == item.id, !community.isOfficial,
                       community.status == "published", !blockedCreators.contains(community.creatorId) else { return nil }
-                let localProfile = owned[item.id]
-                profile = localProfile ?? community.asProfile
-                publishedPrompt = localProfile == nil ? nil : community.promptProfile
+                profile = owned[item.id] ?? community.asProfile
             }
             return DiscoverCardEntry(
                 profile: profile,
                 attribution: DiscoverAttribution(feedID: feed.feedID, companionID: item.id, profileID: profile.id),
-                reason: index < 4 ? item.reason : nil,
-                publishedPrompt: publishedPrompt
+                reason: index < 4 ? item.reason : nil
             )
         }
     }
@@ -261,8 +256,8 @@ struct GlobalCompanionPrototypeRootView: View {
             companions: companions,
             serverCards: serverDiscoverCards,
             companionStats: runtime.companionStats,
-            publicUsageCounts: Dictionary(
-                runtime.publicCompanions.map { ($0.id, $0.usageCount) },
+            publicCompanionsByID: Dictionary(
+                runtime.publicCompanions.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             ),
             isPro: runtime.tier == .pro && !runtime.isTrialPro,
@@ -628,7 +623,6 @@ private struct DiscoverCardEntry: Identifiable {
     let profile: CompanionProfile
     var attribution: DiscoverAttribution?
     var reason: DiscoverFeedItem.Reason?
-    var publishedPrompt: String?
 
     var id: String { profile.id }
 }
@@ -3579,7 +3573,7 @@ private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
     let serverCards: [DiscoverCardEntry]?
     let companionStats: [String: CompanionStat]
-    let publicUsageCounts: [String: Int]
+    let publicCompanionsByID: [String: PublicCompanionDTO]
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
     /// trial/legacy-plus users all still see the upsell.
     let isPro: Bool
@@ -3644,9 +3638,14 @@ private struct DiscoverScreen: View {
         }
         return cards.filter { card in
             matchesSearch(card.profile) && filters.matches(
-                card.profile, isNew: slot(of: card) == .new, publishedPrompt: card.publishedPrompt
+                card.profile, isNew: slot(of: card) == .new, publishedPrompt: publishedPrompt(for: card.profile)
             )
         }
+    }
+
+    private func publishedPrompt(for profile: CompanionProfile) -> String? {
+        guard profile.isUserCreated, case let .published(_, id, _) = profile.publishState else { return nil }
+        return publicCompanionsByID[id]?.promptProfile
     }
 
     /// Feed order before any category/search filtering — the hero and the
@@ -4255,7 +4254,7 @@ private struct DiscoverScreen: View {
 
     private func usageCount(for companion: CompanionProfile) -> Int? {
         if !companion.isOfficial, case let .published(_, publicID, _) = companion.publishState {
-            return max(publicUsageCounts[publicID] ?? 0, companionStats["pub-\(publicID)"]?.users ?? 0)
+            return max(publicCompanionsByID[publicID]?.usageCount ?? 0, companionStats["pub-\(publicID)"]?.users ?? 0)
         }
         return companionStats[companion.id]?.users
     }

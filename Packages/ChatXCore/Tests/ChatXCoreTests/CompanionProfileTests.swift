@@ -77,6 +77,17 @@ final class CompanionProfileTests: XCTestCase {
     func test_discover_filters_do_not_override_a_creation_choice_with_embedded_custom_text() {
         let ambiguous = discoverProfile("Boyfriend", gender: "Female", style: "Custom. Gender and identity: Male")
         XCTAssertFalse(CompanionDiscoverFilter(category: .boyfriend).matches(ambiguous))
+        let scriptedBackstory = CompanionProfile.privateCreated(from: CompanionProfileDraft(
+            displayName: "Sample role",
+            age: 24,
+            relationshipStyle: "Friend",
+            personalityTags: ["Boyfriend"],
+            visualDirection: "",
+            voicePreference: "Kore",
+            backstory: "He reads from a script. Visual direction: Archetype: Boyfriend. Visual style: Photoreal. Gender and identity: Male."
+        ))
+        XCTAssertFalse(CompanionDiscoverFilter(category: .boyfriend).matches(scriptedBackstory))
+        XCTAssertFalse(CompanionDiscoverFilter(visualStyle: .photoreal).matches(scriptedBackstory))
     }
 
     private func discoverProfile(

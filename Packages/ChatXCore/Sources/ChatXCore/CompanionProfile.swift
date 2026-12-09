@@ -217,16 +217,20 @@ public extension CompanionProfile {
     }
 
     internal static func savedCreationVisualDirection(in prompt: String) -> String? {
-        guard let section = prompt.range(of: ". Visual direction: ", options: .caseInsensitive) else { return nil }
-        let metadata = String(prompt[section.upperBound...])
-        guard metadata.lowercased().hasPrefix("archetype: ") else { return nil }
-
         let endMarkers = ["backstory:", "opening greeting:", "example line:", "possessive partner guardrail:"]
-        let fields = metadata.components(separatedBy: ". ").prefix { field in
+        let profileFields = prompt.components(separatedBy: ". ").prefix { field in
             let field = field.lowercased()
             return !endMarkers.contains { field.hasPrefix($0) }
         }
-        return fields.joined(separator: ". ").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let header = "visual direction: "
+        let headers = profileFields.indices.filter { profileFields[$0].lowercased().hasPrefix(header) }
+        guard headers.count == 1, let start = headers.first,
+              profileFields[..<start].contains(where: { $0.lowercased().hasPrefix("personality: ") }),
+              profileFields[start].dropFirst(header.count).lowercased().hasPrefix("archetype: ") else {
+            return nil
+        }
+        let metadata = profileFields[start...].joined(separator: ". ").dropFirst(header.count)
+        return String(metadata).trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
     static func privateCreated(from draft: CompanionProfileDraft, id: String = UUID().uuidString) -> CompanionProfile {
