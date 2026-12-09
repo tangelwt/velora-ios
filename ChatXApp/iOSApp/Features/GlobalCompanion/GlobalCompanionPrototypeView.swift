@@ -2583,15 +2583,57 @@ private enum VeloraRedesign {
     static let cardRadius: CGFloat = 24
     static let pillRadius: CGFloat = 999
 
-    /// Display serif — Cormorant Garamond in the design; system serif until
-    /// the font files are bundled (see note above).
+    /// Display serif — Cormorant Garamond, bundled 2026-12-10 (SIL OFL 1.1,
+    /// files in Resources/Fonts, registered in Info.plist UIAppFonts).
+    /// Falls back to the system serif when the font is not registered —
+    /// never crashes, just looks plainer.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+        bundledFont(named: displayPostScriptName(for: weight), size: size)
+            ?? .system(size: size, weight: weight, design: .serif)
     }
 
-    /// Sans — Manrope in the design; system sans until bundled.
+    /// True-italic display serif (CormorantGaramond-Italic / -BoldItalic).
+    /// Use this instead of `.italic()` on display(), which would shear the
+    /// upright face a second time.
+    static func displayItalic(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        let name = (weight == .bold || weight == .heavy || weight == .black)
+            ? "CormorantGaramond-BoldItalic" : "CormorantGaramond-Italic"
+        return bundledFont(named: name, size: size)
+            ?? .system(size: size, weight: weight, design: .serif).italic()
+    }
+
+    /// Sans — Manrope, bundled 2026-12-10 (SIL OFL 1.1, Resources/Fonts,
+    /// registered in Info.plist UIAppFonts). Falls back to the system sans
+    /// when the font is not registered — never crashes.
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        bundledFont(named: sansPostScriptName(for: weight), size: size)
+            ?? .system(size: size, weight: weight)
+    }
+
+    /// Cormorant Garamond ships no Light / Heavy / Black cut: light weights
+    /// use Regular, heavy weights use Bold.
+    private static func displayPostScriptName(for weight: Font.Weight) -> String {
+        if weight == .medium { return "CormorantGaramond-Medium" }
+        if weight == .semibold { return "CormorantGaramond-SemiBold" }
+        if weight == .bold || weight == .heavy || weight == .black { return "CormorantGaramond-Bold" }
+        return "CormorantGaramond-Regular"
+    }
+
+    /// Manrope ships no Light cut: light weights use Regular. ExtraBold
+    /// covers heavy / black.
+    private static func sansPostScriptName(for weight: Font.Weight) -> String {
+        if weight == .medium { return "Manrope-Medium" }
+        if weight == .semibold { return "Manrope-SemiBold" }
+        if weight == .bold { return "Manrope-Bold" }
+        if weight == .heavy || weight == .black { return "Manrope-ExtraBold" }
+        return "Manrope-Regular"
+    }
+
+    /// The bundled custom font, or nil when it is not registered (e.g. a
+    /// missing UIAppFonts entry), so callers fall back to the system font.
+    private static func bundledFont(named name: String, size: CGFloat) -> Font? {
+        guard UIFont(name: name, size: size) != nil else { return nil }
+        return .custom(name, size: size)
     }
 
     /// Thousands-separated balance ("4,595").
@@ -3724,7 +3766,8 @@ private struct DiscoverScreen: View {
     @FocusState private var isSearchFocused: Bool
 
     /// Actively filtering: expanded search with a non-empty live query.
-    /// Hero / showcase / Load more are all hidden in this state.
+    /// Hero / showcase are hidden in this state; Load more stays so
+    /// search results can still page (fix 2026-12-10 #14).
     private var isFiltering: Bool {
         isSearchExpanded && !submittedQuery.isEmpty
     }
@@ -3870,7 +3913,34 @@ private struct DiscoverScreen: View {
                         cardsGrid(visibleCards)
                             .padding(.horizontal, 16)
                     }
-                    // No Load more while searching (redesign 2026-12-10).
+                    // Load more while searching (fix 2026-12-10 #14): the
+                    // footer used to be hidden in search, so search results
+                    // could not page. Same loadPublicPage — the next page
+                    // appends to the feed and visibleCards re-filters it.
+                    if let nextPublicCursor {
+                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
+                    }
+                } else if activeFilter != "All" {
+                    // Category filter active (fix 2026-12-10 #13): the hero
+                    // and Tonight's picks are drawn from the unfiltered feed
+                    // (feedCards), so they never moved when a chip was tapped
+                    // and the screen looked unresponsive. Hide them and show
+                    // the filtered cards right under the chips, restoring
+                    // the pre-redesign behaviour. Empty state shows whenever
+                    // the filter matches nothing, even while more pages
+                    // remain to load.
+                    filtersBar
+                        .padding(.bottom, 16)
+                    if visibleCards.isEmpty {
+                        emptySearchState
+                            .padding(.horizontal, 16)
+                    } else {
+                        cardsGrid(visibleCards)
+                            .padding(.horizontal, 16)
+                    }
+                    if let nextPublicCursor, submittedQuery.isEmpty {
+                        PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
+                    }
                 } else {
                     if let hero = featuredCard {
                         featuredHero(hero)
@@ -4278,8 +4348,7 @@ private struct DiscoverScreen: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                     Text(veloraContentLocalized(companion.subtitle))
-                        .font(VeloraRedesign.display(16, .medium))
-                        .italic()
+                        .font(VeloraRedesign.displayItalic(16, .medium))
                         .foregroundStyle(Color.white.opacity(0.85))
                         .lineLimit(2)
                     HStack(spacing: 6) {

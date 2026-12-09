@@ -123,6 +123,23 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
+        # Bundled display/sans fonts (SIL OFL 1.1, files in
+        # ChatXApp/iOSApp/Resources/Fonts). Declared here as well as in
+        # Info.plist / project.pbxproj: `xcodegen generate` rebuilds both
+        # from this file, and anything declared only in the .xcodeproj or
+        # the plist would be silently dropped on regenerate.
+        UIAppFonts:
+          - CormorantGaramond-Regular.ttf
+          - CormorantGaramond-Medium.ttf
+          - CormorantGaramond-SemiBold.ttf
+          - CormorantGaramond-Bold.ttf
+          - CormorantGaramond-Italic.ttf
+          - CormorantGaramond-BoldItalic.ttf
+          - Manrope-Regular.ttf
+          - Manrope-Medium.ttf
+          - Manrope-SemiBold.ttf
+          - Manrope-Bold.ttf
+          - Manrope-ExtraBold.ttf
         VELORA_GATEWAY_URL: "https://www.velora.black"
         UILaunchScreen:
           UIImageName: ""
