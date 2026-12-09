@@ -11,6 +11,12 @@ if [[ ! "${MARKETING_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
   exit 1
 fi
 
+internal_testing_only="${TESTFLIGHT_INTERNAL_ONLY:-true}"
+if [[ "$internal_testing_only" != true && "$internal_testing_only" != false ]]; then
+  echo "::error::TESTFLIGHT_INTERNAL_ONLY must equal true or false."
+  exit 1
+fi
+
 for variable in IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD \
     ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
   if [[ -z "${!variable:-}" ]]; then
@@ -109,7 +115,7 @@ cat > "$export_options" <<EOF
 <dict>
   <key>method</key><string>app-store-connect</string>
   <key>destination</key><string>upload</string>
-  <key>testFlightInternalTestingOnly</key><true/>
+  <key>testFlightInternalTestingOnly</key><$internal_testing_only/>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>Apple Distribution</string>
