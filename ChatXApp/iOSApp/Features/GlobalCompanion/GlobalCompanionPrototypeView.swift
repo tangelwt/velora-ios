@@ -3727,7 +3727,8 @@ private struct DiscoverScreen: View {
 
     // Category taxonomy (owner-approved 2026-07-16): grounded in the character
     // creation options and the competitor-popular tags, App Store-safe wording.
-    // The whole set scrolls in one chip row under the persistent search bar.
+    // The whole set scrolls in one chip row under the hero (moved from above
+    // it on 2026-12-10 #12, so the hero is the first thing the eye sees).
     // Text-only chips (redesign fix 2026-12-10 #5): no emoji — emoji
     // prefixes read as cheap / Android-style. Keywords unchanged.
     private struct DiscoverCategory: Identifiable {
@@ -3852,9 +3853,9 @@ private struct DiscoverScreen: View {
                 }
                 // Category chips stay visible in every state (owner
                 // correction 2026-07-16) — search only hides the cards.
-                filtersBar
-                    .padding(.bottom, 16)
                 if isFiltering {
+                    filtersBar
+                        .padding(.bottom, 16)
                     sectionHeader
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
@@ -3872,6 +3873,14 @@ private struct DiscoverScreen: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, 20)
                     }
+                    // Chips moved below the hero (fix 2026-12-10 #12):
+                    // the hero is the first thing the eye sees; chips are
+                    // secondary filtering and sit under it, above Tonight's
+                    // picks. Order: top bar → hero → chips → picks → all.
+                    // Chips themselves unchanged (horizontal scroll +
+                    // selection logic), only the position moved.
+                    filtersBar
+                        .padding(.bottom, 16)
                     if !showcaseCards.isEmpty {
                         showcaseSection
                             .padding(.horizontal, 16)
