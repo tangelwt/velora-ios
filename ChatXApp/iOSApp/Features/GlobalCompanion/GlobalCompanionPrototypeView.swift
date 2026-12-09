@@ -3748,9 +3748,18 @@ private struct DiscoverScreen: View {
     @State private var showDeleteAlert = false
 
     private var grid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(visibleCards) { card in
+        let cards = visibleCards
+        let prefetchCardID = trackVisibility && !isSearchMode && activeFilter == "All" && !publicPagingFailed
+            ? cards.dropLast(8).last?.id
+            : nil
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            ForEach(cards) { card in
                 companionCell(card)
+                    .onChange(of: card.id == prefetchCardID ? nextPublicCursor : nil, initial: true) { _, cursor in
+                        guard let cursor else { return }
+                        // Let the request finish even if this card scrolls offscreen.
+                        Task { await loadPublicPage(cursor) }
+                    }
             }
         }
         .alert("Delete Companion", isPresented: $showDeleteAlert) {
