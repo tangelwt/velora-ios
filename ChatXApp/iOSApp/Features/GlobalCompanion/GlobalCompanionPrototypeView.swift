@@ -4856,7 +4856,9 @@ private struct CompanionGridCard: View {
             }
             .overlay(
                 Capsule().stroke(
-                    badge == .new ? VeloraRedesign.violet.opacity(0.5) : VeloraRedesign.glassRim,
+                    badge == .new
+                        ? AnyShapeStyle(VeloraRedesign.violet.opacity(0.5))
+                        : AnyShapeStyle(VeloraRedesign.glassRim),
                     lineWidth: 1
                 )
             )
@@ -9386,7 +9388,11 @@ private struct Live2DRoomScreen: View {
                         showGifts ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss) : AnyShapeStyle(VeloraRedesign.glass),
                         in: Circle()
                     )
-                    .overlay(Circle().fill(showGifts ? VeloraRedesign.topGloss : Color.clear))
+                    .overlay {
+                        if showGifts {
+                            Circle().fill(VeloraRedesign.topGloss)
+                        }
+                    }
                     .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
                     .shadow(color: (showGifts ? VeloraRedesign.shadowRose : VeloraRedesign.shadowViolet).opacity(0.45), radius: 10, x: 0, y: 4)
             }
@@ -9530,7 +9536,11 @@ private struct Live2DRoomScreen: View {
                             inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradientGloss),
                             in: Circle()
                         )
-                        .overlay(Circle().fill(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.clear : VeloraRedesign.topGloss))
+                        .overlay {
+                            if !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Circle().fill(VeloraRedesign.topGloss)
+                            }
+                        }
                         .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
                         .shadow(color: VeloraRedesign.shadowRose.opacity(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 0.45), radius: 10, x: 0, y: 4)
                 }
