@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const { ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, MARKETING_VERSION, BUILD_NUMBER, TESTER_SHA256 } = process.env;
+const expectedBuildAudience = process.env.EXPECTED_BUILD_AUDIENCE ?? 'APP_STORE_ELIGIBLE';
 const origin = 'https://api.appstoreconnect.apple.com';
 const bundle = 'black.velora.app';
 const deadline = Date.now() + 26 * 60_000;
@@ -100,7 +101,7 @@ async function run() {
     let state = build?.attributes?.processingState ?? 'WAITING_FOR_UPLOAD';
     if (build?.attributes?.expired || ['FAILED', 'INVALID'].includes(state)) throw Error(`Apple build state: ${state}.`);
     if (state === 'VALID') {
-      if (build.attributes.buildAudienceType !== 'APP_STORE_ELIGIBLE') throw Error('App Store Connect did not mark this build as eligible for App Store submission.');
+      if (build.attributes.buildAudienceType !== expectedBuildAudience) throw Error(`App Store Connect did not mark this build as ${expectedBuildAudience}.`);
       const detail = await api.request(`/v1/builds/${build.id}/buildBetaDetail`);
       state = detail.data.attributes.internalBuildState;
       if (terminal.has(state)) throw Error(`Apple internal testing state: ${state}.`);
@@ -108,7 +109,7 @@ async function run() {
         for (const { group } of matches) {
           const assigned = await api.list(`/v1/betaGroups/${group.id}/relationships/builds`);
           if (assigned.some(({ id }) => id === build.id)) {
-            console.log(`Velora ${MARKETING_VERSION} (${BUILD_NUMBER}) is available to the requested tester. Eligible for App Store submission, Apple internal state: ${state}.`);
+            console.log(`Velora ${MARKETING_VERSION} (${BUILD_NUMBER}) is available to the requested tester. Audience: ${expectedBuildAudience}, Apple internal state: ${state}.`);
             return;
           }
         }

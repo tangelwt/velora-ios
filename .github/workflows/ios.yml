@@ -74,7 +74,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Install Xcode project tooling
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/qa/testflight-ui-redesign-18' && !inputs.app_store_eligible && inputs.marketing_version == '1.0.1' && inputs.build_number == '18')) }}
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
       - name: Archive and upload to internal TestFlight
@@ -92,11 +92,12 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: bash ci/testflight.sh
 
-      - name: Confirm this build is eligible for App Review and available in internal TestFlight
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && inputs.app_store_eligible }}
+      - name: Confirm the build is available to the requested internal tester
+        if: ${{ !inputs.tests_only && inputs.upload_testflight }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          EXPECTED_BUILD_AUDIENCE: ${{ inputs.app_store_eligible && 'APP_STORE_ELIGIBLE' || 'INTERNAL_ONLY' }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
