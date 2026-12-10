@@ -11436,7 +11436,7 @@ private struct CreditsStoreScreen: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Use Energy for images, gifts, outfits, story chapters, and extra voice time.")
                             .font(.system(size: 13))
-                            .foregroundStyle(Color.white.opacity(0.62))
+                            .foregroundStyle(VeloraPalette.muted)
                             .lineSpacing(3)
                         HStack(spacing: 8) {
                             CreditRulePill("Play voice", "\(IAPProductCatalog.extraTTSMessageCost)")
@@ -11763,7 +11763,7 @@ private struct CreditPackCard: View {
         .padding(14)
         .frame(minHeight: 158, alignment: .top)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
     }
 }
 
@@ -12519,15 +12519,15 @@ private struct AccountSettingsScreen: View {
                 .background(VeloraPalette.orange, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             Text("Notifications")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(VeloraRedesign.text)
+                .foregroundStyle(.white)
             Spacer()
             Toggle("", isOn: notificationsToggleBinding)
                 .labelsHidden()
                 .disabled(isUpdatingNotifications)
         }
         .padding(14)
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
         .padding(.horizontal, 16)
     }
 
@@ -12591,10 +12591,10 @@ private struct AccountSettingsScreen: View {
 
             Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
                 .font(.system(size: 12))
-                .foregroundStyle(VeloraRedesign.textMuted)
+                .foregroundStyle(VeloraPalette.muted)
             if !preferences.eligible {
                 Text("Proactive messages are available with Pro, including the trial.")
-                    .foregroundStyle(VeloraRedesign.textMuted)
+                    .foregroundStyle(VeloraPalette.muted)
             }
             ForEach(preferences.enabledCompanions) { companion in
                 if let name = companions.first(where: { $0.id == companion.id })?.callName ?? companion.name {
@@ -12603,7 +12603,7 @@ private struct AccountSettingsScreen: View {
                 }
             }
 
-            Divider().overlay(Color.white.opacity(0.15))
+            Divider().overlay(Color.white.opacity(0.08))
             Toggle("Phone notifications for proactive messages", isOn: Binding(get: { preferences.mobileAlertsEnabled }, set: { on in
                 changeProactiveSettings(.setMobileAlerts(on))
             }))
@@ -12614,10 +12614,10 @@ private struct AccountSettingsScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(size: 13))
-        .foregroundStyle(VeloraRedesign.text)
+        .foregroundStyle(.white)
         .padding(14)
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
         .padding(.horizontal, 16)
     }
 
@@ -12667,10 +12667,10 @@ private struct AccountSettingsScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(size: 13))
-        .foregroundStyle(VeloraRedesign.text)
+        .foregroundStyle(.white)
         .padding(14)
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
         .padding(.horizontal, 16)
     }
 
@@ -12733,16 +12733,16 @@ private struct AccountSettingsScreen: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(runtime.isPurchasing ? "Restoring..." : "Restore Purchases")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(VeloraRedesign.text)
+                                .foregroundStyle(.white)
                             Text("Sync App Store subscriptions and purchases")
                                 .font(.system(size: 11))
-                                .foregroundStyle(VeloraRedesign.textSecondary)
+                                .foregroundStyle(VeloraPalette.muted)
                         }
                         Spacer()
                     }
                     .padding(14)
-                    .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
                 }
                 .buttonStyle(VeloraPressButtonStyle())
                 .padding(.horizontal, 16)
@@ -12751,7 +12751,7 @@ private struct AccountSettingsScreen: View {
                 if let status = runtime.statusMessage {
                     Text(status)
                         .font(.system(size: 11))
-                        .foregroundStyle(VeloraRedesign.textMuted)
+                        .foregroundStyle(VeloraPalette.muted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                 }
@@ -12789,20 +12789,20 @@ private struct AccountSettingsScreen: View {
                     .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(VeloraRedesign.text)
+                    .foregroundStyle(.white)
                 Spacer()
                 Text(value)
                     .font(.system(size: 12))
-                    .foregroundStyle(VeloraRedesign.textSecondary)
+                    .foregroundStyle(VeloraPalette.muted)
                 if action != nil {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(VeloraRedesign.rose.opacity(0.8))
+                        .foregroundStyle(VeloraPalette.muted)
                 }
             }
             .padding(14)
-            .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
             .padding(.horizontal, 16)
         }
         .buttonStyle(VeloraPressButtonStyle())
@@ -12849,7 +12849,7 @@ private struct ProactiveDeliveryStatus: View {
             }
         }
         .font(.system(size: 12))
-        .foregroundStyle(VeloraRedesign.textMuted)
+        .foregroundStyle(VeloraPalette.muted)
     }
 }
 
@@ -13257,7 +13257,6 @@ private struct MeScreen: View {
     @State private var selectedAvatarPhoto: PhotosPickerItem?
     @State private var showNameAlert = false
     @State private var nameDraft = ""
-    @State private var weekWithHer: (name: String, days: Int)?
 
     private static let avatarFileName = "me_avatar.jpg"
 
@@ -13268,11 +13267,6 @@ private struct MeScreen: View {
                 MeProCard(runtime: runtime, onNavigate: onNavigate)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
-                if weekWithHer != nil {
-                    weekCard
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 20)
-                }
                 accountMenu
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
@@ -13291,7 +13285,6 @@ private struct MeScreen: View {
         }
         .onAppear {
             loadSavedAvatar()
-            loadWeekWithHer()
         }
         .onChange(of: selectedAvatarPhoto) { _, newItem in
             Task { await applySelectedAvatar(newItem) }
@@ -13335,86 +13328,6 @@ private struct MeScreen: View {
     }
 
     // MARK: - Derived data
-
-    /// Week card (draft §6.3): distinct days with real messages in the
-    /// last 7 days, for the most recently chatted companion. Message ids
-    /// are millisecond timestamps (FigmaChatMessage.nextId), so dates are
-    /// derived from the stored history — nothing is fabricated. Nil when
-    /// the user has no conversations yet.
-    private func loadWeekWithHer() {
-        let chatted = companions.compactMap { companion in
-            runtime.lastChatMessage(for: companion).map { (companion, $0.id) }
-        }.sorted { $0.1 > $1.1 }
-        guard let top = chatted.first else { weekWithHer = nil; return }
-        let calendar = Calendar.current
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: Date())) ?? Date.distantPast
-        var days: Set<Date> = []
-        for message in runtime.loadChatMessages(for: top.0, includesGreeting: false) {
-            guard message.id > 1_000_000_000_000 else { continue }
-            let date = Date(timeIntervalSince1970: Double(message.id) / 1000)
-            guard date >= weekStart else { continue }
-            days.insert(calendar.startOfDay(for: date))
-        }
-        weekWithHer = (top.0.callName, days.count)
-    }
-
-    /// Week stat card (draft §6.3), same rose-violet treatment as the
-    /// chat affinity card. Hidden until real data exists.
-    private var weekCard: some View {
-        Group {
-            if let week = weekWithHer {
-                let progress = Double(week.days) / 7.0
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Text("THIS WEEK WITH HER")
-                            .font(VeloraRedesign.sans(12, .heavy))
-                            .tracking(0.72)
-                            .foregroundStyle(VeloraRedesign.text)
-                        Spacer()
-                        Text("\(week.days) DAYS")
-                            .font(VeloraRedesign.sans(12, .heavy))
-                            .foregroundStyle(VeloraRedesign.rose)
-                    }
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.black.opacity(0.32))
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
-                                        startPoint: .leading, endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(8, proxy.size.width * progress))
-                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
-                                .shadow(color: Color(hex: 0xEF9DBD).opacity(0.65), radius: 7, x: 0, y: 0)
-                        }
-                    }
-                    .frame(height: 8)
-                    Text(week.days == 0
-                        ? "No chats yet this week — say hi and she'll notice."
-                        : "You talked on \(week.days) of the last 7 days.")
-                        .font(VeloraRedesign.sans(12.5))
-                        .foregroundStyle(VeloraRedesign.textSecondary)
-                        .lineSpacing(12.5 * 0.6)
-                }
-                .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                .background(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color(hex: 0xF092B8).opacity(0.16), location: 0.0),
-                            .init(color: Color(hex: 0xC792E8).opacity(0.12), location: 1.0)
-                        ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-                )
-                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(VeloraRedesign.topGloss))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: 0xF0AAC8).opacity(0.3), lineWidth: 1))
-                .shadow(color: .black.opacity(0.3), radius: 14, x: 0, y: 7)
-            }
-        }
-    }
 
     private var conversationCount: Int {
         companions.filter { runtime.lastChatMessage(for: $0) != nil }.count
