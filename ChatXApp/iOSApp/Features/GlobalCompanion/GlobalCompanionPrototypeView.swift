@@ -6124,23 +6124,21 @@ private struct CreateCompanionScreen: View {
     private var wizardTitle: some View {
         Group {
             switch step {
-            case .archetype:
-                Text("Who is \(wizardEmphasis("she"))?")
-                    .accessibilityLabel(Text("Who is she?"))
-            case .visualStyle: Text("How does she \(wizardEmphasis("look"))?")
-            case .heritage: Text("Her \(wizardEmphasis("heritage"))")
-            case .ageRange: Text("Her \(wizardEmphasis("age"))")
-            case .bodyType: Text("Her \(wizardEmphasis("build"))")
-            case .vibeTags: Text("Her \(wizardEmphasis("vibe"))")
-            case .relationshipDynamic: Text("Your \(wizardEmphasis("dynamic"))")
-            case .spiceLevel: Text("How \(wizardEmphasis("spicy"))?")
-            case .voice: Text("Her \(wizardEmphasis("voice"))")
-            case .role: Text("Her \(wizardEmphasis("role"))")
-            case .fantasyOrigin: Text("Her \(wizardEmphasis("origin"))")
-            case .visibility: Text("Who can \(wizardEmphasis("see her"))?")
-            case .advanced: Text("Fine \(wizardEmphasis("tuning"))")
-            case .profile: Text("Meet \(wizardEmphasis("her"))")
-            case .genderIdentity: Text(step.title)
+            case .archetype: Text("性格原型")
+            case .visualStyle: Text("视觉风格")
+            case .heritage: Text("族裔")
+            case .ageRange: Text("年龄")
+            case .bodyType: Text("体型")
+            case .vibeTags: Text("气质")
+            case .relationshipDynamic: Text("动态")
+            case .spiceLevel: Text("火辣")
+            case .voice: Text("声音")
+            case .role: Text("角色")
+            case .fantasyOrigin: Text("起源")
+            case .visibility: Text("可见性")
+            case .advanced: Text("高级")
+            case .profile: Text("完成")
+            case .genderIdentity: Text("身份")
             }
         }
         .font(VeloraRedesign.display(36, .semibold))
@@ -6148,12 +6146,6 @@ private struct CreateCompanionScreen: View {
         .minimumScaleFactor(0.70)
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
-    }
-
-    private func wizardEmphasis(_ label: LocalizedStringKey) -> Text {
-        Text(label)
-            .font(VeloraRedesign.displayItalic(36, .semibold))
-            .foregroundStyle(VeloraRedesign.rose)
     }
 
     /// Visual-only progress (derived from `step`, no state/logic):
