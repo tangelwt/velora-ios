@@ -11060,6 +11060,7 @@ private struct VideoStatusPanel: View {
 /// it on appear and resets it to 0, so every other paywall open keeps
 /// the Yearly default. No navigation/enum/signature change — the router
 /// still only sees `.subscription`.
+@MainActor
 private enum PaywallPlanHandoff {
     static var initialSelectedPlan = 0
 }
