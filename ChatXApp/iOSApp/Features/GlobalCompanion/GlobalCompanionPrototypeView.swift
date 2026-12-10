@@ -110,7 +110,11 @@ struct GlobalCompanionPrototypeRootView: View {
 
     var body: some View {
         ZStack {
+            // App-wide fallback base (checklist §0.1): deep velvet, same
+            // ambient trio every screen paints for itself.
             VeloraRedesign.ambientBackground.ignoresSafeArea()
+            VeloraRedesign.ambientTopGlow.ignoresSafeArea()
+            VeloraRedesign.ambientMidGlow.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 ZStack {
@@ -2479,21 +2483,24 @@ private enum VeloraPalette {
 
 /// Shared Velora colours and effects for the redesigned screens.
 private enum VeloraRedesign {
-    static let background = Color(hex: 0x190B21)
-    static let background2 = Color(hex: 0x251431)
+    static let background = Color(hex: 0x120818)
+    static let background2 = Color(hex: 0x1D0D28)
     static let text = Color(hex: 0xF8EEF4)
-    static let textSecondary = Color(hex: 0xBFC4DF)
-    static let textMuted = Color(hex: 0xA1AACB)
-    static let textTimestamp = Color(hex: 0xADB5D5)
+    static let textSecondary = Color(hex: 0xC3A9C4)
+    static let textMuted = Color(hex: 0x977E9E)
+    /// Timestamp / faint text, one step lighter than the draft's #977E9E:
+    /// the draft value measures ~4.4:1 on the chat-row glass (below
+    /// 4.5:1 for 11.5pt text), this one ~6.4:1 (checklist §9 — legibility
+    /// wins over the draft value).
+    static let textTimestamp = Color(hex: 0xB49AB8)
     static let card = Color.white.opacity(0.055)
     static let border = Color.white.opacity(0.11)
-    static let glass = Color(hex: 0x291C35).opacity(0.60)
-    static let navigationGlassTint = Color(hex: 0x41334B).opacity(0.38)
+    static let glass = Color(hex: 0x22112E).opacity(0.62)
     static let rose = Color(hex: 0xF092B8)
     static let roseLight = Color(hex: 0xFFC2D6)
     static let roseMid = Color(hex: 0xF28BB4)
     static let roseDeep = Color(hex: 0xDD6D9E)
-    static let violet = Color(hex: 0xA0A5FF)
+    static let violet = Color(hex: 0xC792E8)
     static let champagne = Color(hex: 0xE9C488)
 
     /// The three rose stops and their relative positions from the design draft.
@@ -2541,14 +2548,55 @@ private enum VeloraRedesign {
         endAngle: .degrees(570)
     )
 
-    /// Three unlit samples from the draft header and the gap above Featured.
+    // MARK: - Ambient light (checklist §0.1, draft `.screen::before`)
+    // Deep velvet base; purple is only environmental light, never a
+    // full-screen bright violet. The two radial glows sit on top of the
+    // base gradient. Screens apply all three as a fixed `.background`
+    // (they do not scroll with content), same as the draft's ::before.
+
+    /// Base velvet: #1D0D28 → #120818, reaching #120818 at 46% height.
     static let ambientBackground = LinearGradient(
         stops: [
-            .init(color: background2, location: 0.0),
-            .init(color: Color(hex: 0x1F1029), location: 0.52),
-            .init(color: background, location: 1.0)
+            .init(color: Color(hex: 0x1D0D28), location: 0.0),
+            .init(color: Color(hex: 0x120818), location: 0.46),
+            .init(color: Color(hex: 0x120818), location: 1.0)
         ],
         startPoint: .top, endPoint: .bottom
+    )
+    /// Top-right rose light: 420×300 at 88% -6%, rose #F092B8 at 34%,
+    /// fading to transparent at 64%. SwiftUI radial gradients are
+    /// circular, so the 420px side sets the radius.
+    static let ambientTopGlow = RadialGradient(
+        gradient: Gradient(stops: [
+            .init(color: Color(hex: 0xF092B8).opacity(0.34), location: 0.0),
+            .init(color: .clear, location: 0.64),
+            .init(color: .clear, location: 1.0)
+        ]),
+        center: UnitPoint(x: 0.88, y: -0.06), startRadius: 0, endRadius: 420
+    )
+    /// Left violet wash: 380×340 at -18% 30%, violet #C792E8 at 26%,
+    /// fading to transparent at 62%.
+    static let ambientMidGlow = RadialGradient(
+        gradient: Gradient(stops: [
+            .init(color: Color(hex: 0xC792E8).opacity(0.26), location: 0.0),
+            .init(color: .clear, location: 0.62),
+            .init(color: .clear, location: 1.0)
+        ]),
+        center: UnitPoint(x: -0.18, y: 0.30), startRadius: 0, endRadius: 380
+    )
+    /// CTA gloss: 5-stop rose gradient, brightest at the top.
+    static let ctaGradientGloss = LinearGradient(
+        colors: [Color(hex: 0xffd7e6), Color(hex: 0xffc2d6), Color(hex: 0xf28bb4), Color(hex: 0xdd6d9e), Color(hex: 0xc95a8c)],
+        startPoint: .top, endPoint: .bottom
+    )
+    /// Rose/violet selected tint (checklist §4.3 `.opt.on`): 150deg
+    /// diagonal, rose 24% → violet 14%.
+    static let optionSelectedTint = LinearGradient(
+        stops: [
+            .init(color: Color(hex: 0xF092B8).opacity(0.24), location: 0.0),
+            .init(color: Color(hex: 0xC792E8).opacity(0.14), location: 1.0)
+        ],
+        startPoint: UnitPoint(x: 0.25, y: 0.07), endPoint: UnitPoint(x: 0.75, y: 0.93)
     )
 
     /// Top inner highlight: white, fading out by mid-height. Layered
@@ -2571,9 +2619,10 @@ private enum VeloraRedesign {
         colors: [.white.opacity(0.16), .white.opacity(0.05)],
         startPoint: .top, endPoint: .bottom
     )
-    static let shadowViolet = Color(hex: 0x596AE3)
-    static let shadowDeep = Color(hex: 0x131B47)
-    static let shadowRose = roseDeep
+    /// Purple-toned shadows — never pure black (fix #6/#7).
+    static let shadowViolet = Color(hex: 0x7B2FBE)
+    static let shadowDeep = Color(hex: 0x2A0A4A)
+    static let shadowRose = Color(hex: 0xE4699B)
 
     // Radii
     static let heroRadius: CGFloat = 30
@@ -2651,10 +2700,10 @@ private struct VeloraEnergyPill: View {
     var body: some View {
         Button { onNavigate(showsUpgrade ? .paywall : .creditsStore) } label: {
             HStack(spacing: 6) {
-                Image(systemName: showsUpgrade ? "crown" : "bolt.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: showsUpgrade ? "crown.fill" : "bolt.fill")
+                    .font(.system(size: 14, weight: .semibold))
                 if showsUpgrade {
-                    Text("Upgrade")
+                    Text("升级")
                         .tracking(1)
                 } else {
                     Text(VeloraRedesign.thousands(max(0, balance)))
@@ -2664,19 +2713,29 @@ private struct VeloraEnergyPill: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Color(hex: 0xFFE9BB))
                             .frame(width: 18, height: 18)
-                            .background(VeloraRedesign.energyText, in: Circle())
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(hex: 0x5C3D10), Color(hex: 0x3A2405)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                in: Circle()
+                            )
                     }
                 }
             }
             .font(VeloraRedesign.sans(13, .heavy))
             .foregroundStyle(VeloraRedesign.energyText)
-            .padding(.horizontal, showsUpgrade ? 18 : 14)
-            .frame(minWidth: showsUpgrade ? 96 : 70, minHeight: 42)
+            .padding(.horizontal, showsUpgrade ? 16 : 13)
+            .frame(minWidth: showsUpgrade ? 96 : 70, minHeight: 32)
             .background {
                 Capsule()
                     .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
+                    .overlay(Capsule().fill(VeloraRedesign.topGloss))
                     .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: Color(hex: 0xDDA653).opacity(showsUpgrade ? 0.55 : 0.32), radius: 13, x: 0, y: 8)
+                    .shadow(
+                        color: Color(hex: 0xDDA653).opacity(showsUpgrade ? 0.45 : 0.35),
+                        radius: showsUpgrade ? 22 : 18, x: 0, y: showsUpgrade ? 10 : 8
+                    )
             }
         }
         .buttonStyle(VeloraPressButtonStyle())
@@ -2699,20 +2758,6 @@ private struct VeloraGlass<S: Shape>: ViewModifier {
 }
 
 private extension View {
-    @ViewBuilder
-    func veloraNativeGlass<S: Shape>(in shape: S, tint: Color, respondsToTouch: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            let glass = Glass.regular.tint(tint)
-            glassEffect(respondsToTouch ? glass.interactive() : glass, in: shape)
-        } else {
-            background {
-                shape.fill(tint)
-                    .background(.ultraThinMaterial, in: shape)
-            }
-            .overlay(shape.stroke(VeloraRedesign.glassRim, lineWidth: 1))
-        }
-    }
-
     func veloraGlass<S: Shape>(in shape: S) -> some View {
         modifier(VeloraGlass(shape: shape))
     }
@@ -3092,14 +3137,6 @@ private struct VeloraTabBar: View {
     let unreadCount: Int
     let onChange: (VeloraTab) -> Void
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private let selectedTabRim = LinearGradient(
-        colors: [Color(hex: 0xD0DEFF), Color(hex: 0x9FA7FF), Color(hex: 0x717CE9).opacity(0.7)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(VeloraTab.allCases) { tab in
@@ -3109,25 +3146,24 @@ private struct VeloraTabBar: View {
                     let isActive = active == tab
                     VStack(spacing: 2) {
                         Image(systemName: tab.systemImage)
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                         Text(tab.label)
                             .font(VeloraRedesign.sans(9.8, .bold))
                             .tracking(-0.1)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.72)
                     }
-                    .foregroundStyle(isActive ? Color(hex: 0xF1F4FF) : VeloraRedesign.textSecondary)
-                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 52)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(isActive ? VeloraRedesign.ctaText : VeloraRedesign.textSecondary)
+                    .padding(.top, 7)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity)
                     .background {
                         if isActive {
                             Capsule()
-                                .fill(Color(hex: 0x687BDA).opacity(reduceTransparency ? 0.44 : 0.22))
-                                .overlay(Capsule().strokeBorder(selectedTabRim, lineWidth: 1.25))
-                                .shadow(color: Color(hex: 0x8297FF).opacity(0.48), radius: 7)
-                                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.28), radius: 13)
+                                .fill(VeloraRedesign.ctaGradient)
+                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 12, x: 0, y: 12)
                         }
                     }
+                    .offset(y: isActive ? -3 : 0)
                     .overlay(alignment: .topTrailing) {
                         if tab == .chatlist, unreadCount > 0 {
                             unreadBadge
@@ -3139,9 +3175,17 @@ private struct VeloraTabBar: View {
                 .accessibilityAddTraits(active == tab ? .isSelected : [])
             }
         }
-        .padding(6)
-        .veloraNativeGlass(in: Capsule(), tint: VeloraRedesign.navigationGlassTint)
+        .padding(7)
+        // The shadow lives on the bar's background shape, not the whole
+        // view, so it never shades the tabs themselves.
+        .background {
+            Capsule()
+                .fill(VeloraRedesign.glass)
+                .shadow(color: .black.opacity(0.55), radius: 22, x: 0, y: 24)
+        }
+        .veloraGlass(in: Capsule())
         .padding(.horizontal, 16)
+        .padding(.bottom, 16)
         .zIndex(30)
     }
 
@@ -3909,15 +3953,11 @@ private struct DiscoverScreen: View {
         return nil
     }
 
-    /// Featured hero rule (redesign 2026-12-10, fixed 2026-12-10 #1):
-    /// Vesper (Seraphine, id "seraphine") first — the design draft's hero;
-    /// else first `curated` slot in feed order; else the first official
-    /// card. The hero is never repeated in showcase or grid.
+    /// Featured hero rule: the feed's natural first card — never a
+    /// hardcoded character (owner decision: hero identity is not forced).
+    /// The hero is never repeated in showcase or grid.
     private var featuredCard: DiscoverCardEntry? {
-        let cards = feedCards
-        if let vesper = cards.first(where: { $0.profile.id == "seraphine" }) { return vesper }
-        if let curated = cards.first(where: { slot(of: $0) == .curated }) { return curated }
-        return cards.first(where: { $0.profile.isOfficial })
+        feedCards.first
     }
 
     /// Tonight's picks: first 2 `hot` + first 2 `new` in feed order, hero
@@ -3969,20 +4009,20 @@ private struct DiscoverScreen: View {
                 } else {
                     if let hero = featuredCard {
                         VStack(alignment: .leading, spacing: 11) {
-                            sectionHeading("Featured")
+                            sectionHeading("Featured", trailing: "推荐位 · 方形大图")
                             featuredHero(hero)
                         }
                         .padding(.horizontal, 18)
                         .padding(.bottom, 20)
                     }
+                    filtersBar
+                        .padding(.bottom, 12)
                     if !showcaseCards.isEmpty {
                         showcaseSection
                             .padding(.horizontal, 18)
                             .padding(.bottom, 20)
                     }
-                    filtersBar
-                        .padding(.bottom, 12)
-                    sectionHeading("All companions")
+                    sectionHeading("All companions", trailing: "全部公开角色 · 继续下滑")
                         .padding(.horizontal, 18)
                         .padding(.bottom, 12)
                     if gridCards.isEmpty && nextPublicCursor == nil {
@@ -4042,7 +4082,22 @@ private struct DiscoverScreen: View {
             if !hasServerFeed && filters.category == .new { filters.category = .all }
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
+        // Bottom fade (fix 2026-12-10 #4): cards sliding under the
+        // floating tab bar fade out instead of being hard-sliced.
+        .overlay(alignment: .bottom) {
+            LinearGradient(
+                colors: [VeloraRedesign.background, VeloraRedesign.background.opacity(0.0)],
+                startPoint: .bottom, endPoint: .top
+            )
+            .frame(height: 116)
+            .allowsHitTesting(false)
         }
         .dismissKeyboardOnTap()
     }
@@ -4093,9 +4148,9 @@ private struct DiscoverScreen: View {
             Image(systemName: isSearchExpanded ? "xmark" : "magnifyingglass")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.text)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .veloraNativeGlass(in: Circle(), tint: VeloraRedesign.navigationGlassTint, respondsToTouch: true)
+                .frame(width: 42, height: 42)
+                .veloraGlass(in: Circle())
+                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
         }
         .buttonStyle(VeloraPressButtonStyle())
         .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
@@ -4224,7 +4279,7 @@ private struct DiscoverScreen: View {
         .padding(.horizontal, 14)
         .frame(height: 30)
         .background(
-            selected ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(.ultraThinMaterial),
+            selected ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss) : AnyShapeStyle(.ultraThinMaterial),
             in: Capsule()
         )
         .background {
@@ -4271,21 +4326,29 @@ private struct DiscoverScreen: View {
         }
     }
 
-    private func sectionHeading(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(VeloraRedesign.display(23, .semibold))
-            .tracking(0.92)
-            .foregroundStyle(VeloraRedesign.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
-            .accessibilityAddTraits(.isHeader)
+    private func sectionHeading(_ title: LocalizedStringKey, trailing: LocalizedStringKey? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(VeloraRedesign.display(23, .semibold))
+                .tracking(0.92)
+                .foregroundStyle(VeloraRedesign.text)
+            Spacer()
+            if let trailing {
+                Text(trailing)
+                    .font(VeloraRedesign.sans(11.5, .heavy))
+                    .tracking(1.15)
+                    .foregroundStyle(VeloraRedesign.champagne)
+            }
+        }
+        .padding(.horizontal, 2)
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// Tonight's picks: 2 hot + 2 new from the server ranking, two-column
     /// grid, 3:3.8 cards, 14pt spacing (redesign 2026-12-10).
     private var showcaseSection: some View {
         VStack(alignment: .leading, spacing: 11) {
-            sectionHeading("Tonight's picks")
+            sectionHeading("Tonight's picks", trailing: "展示位 × 4 · HOT / NEW")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(showcaseCards) { card in
                     companionCell(card, aspectRatio: 3.0 / 3.8, badge: showcaseBadge(for: card))
@@ -4294,87 +4357,130 @@ private struct DiscoverScreen: View {
         }
     }
 
-    /// The featured placement keeps the usual detail, chat and favorite actions.
+    /// Featured hero: square 1:1 photo card (redesign 2026-12-10). Tapping the
+    /// card opens the detail; Start chatting opens the chat; the glass
+    /// heart toggles the real favorite (same store as the detail screen).
     private func featuredHero(_ card: DiscoverCardEntry) -> some View {
         let companion = card.profile
-        let shape = RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous)
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("RECOMMENDED")
-                .font(VeloraRedesign.sans(11, .heavy))
-                .tracking(1.54)
-                .foregroundStyle(VeloraRedesign.textSecondary)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(VeloraRedesign.card, in: Capsule())
-
-            featuredHeading(for: companion)
-            ViewThatFits(in: .horizontal) {
-                heroTags(companion, limit: 2)
-                heroTags(companion, limit: 1)
-            }
-            HStack(spacing: 10) {
-                Button { onSelect(card, .chatconvo) } label: {
-                    Label("Start chatting", systemImage: "bubble.left")
-                        .font(VeloraRedesign.sans(15.5, .heavy))
-                        .foregroundStyle(VeloraRedesign.ctaText)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(VeloraRedesign.ctaGradient, in: Capsule())
+        return GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                CompanionImage(companion: companion, publicAvatarResolution: .thumbnail)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                    .clipped()
+                // Bottom scrim (draft §1.3): 28% at top, clear 34–52%,
+                // 88% at 92%.
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(hex: 0x0A040E).opacity(0.28), location: 0.0),
+                        .init(color: .clear, location: 0.34),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: Color(hex: 0x0C0410).opacity(0.88), location: 0.92)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                // Violet bottom glow (fix #7): keeps the name/tags legible
+                // on any photo and adds the design's purple edge light.
+                LinearGradient(
+                    colors: [Color(hex: 0x8B3FD9).opacity(0.30), .clear],
+                    startPoint: .bottom, endPoint: .top
+                )
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("RECOMMENDED")
+                            .font(VeloraRedesign.sans(11, .heavy))
+                            .tracking(1.54)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
+                            .background(VeloraRedesign.hotGradient, in: Capsule())
+                            .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                            .overlay(Capsule().stroke(Color(hex: 0xFFDCDC).opacity(0.6), lineWidth: 1))
+                        Spacer()
+                        if companion.isPremium {
+                            Text("Pro")
+                                .font(VeloraRedesign.sans(11, .bold))
+                                .foregroundStyle(VeloraRedesign.energyText)
+                                .padding(.horizontal, 10)
+                                .frame(height: 22)
+                                .background(VeloraRedesign.upgradeGradient, in: Capsule())
+                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                                .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 0.75))
+                        }
+                    }
+                    Spacer()
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(companion.callName)
+                            .font(VeloraRedesign.display(44, .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text("\(companion.age)")
+                            .font(VeloraRedesign.sans(15, .bold))
+                            .foregroundStyle(Color(hex: 0xFFD9E6))
+                    }
+                    Text(veloraContentLocalized(companion.subtitle))
+                        .font(VeloraRedesign.displayItalic(18.5, .medium))
+                        .foregroundStyle(Color(hex: 0xF3DFE9))
+                        .lineLimit(2)
+                    HStack(spacing: 7) {
+                        ForEach(Array(companion.personalityTags.prefix(2)), id: \.self) { tag in
+                            Text(veloraContentLocalized(tag))
+                                .font(VeloraRedesign.sans(11.5, .bold))
+                                .foregroundStyle(Color(hex: 0xFFEEF5))
+                                .lineLimit(1)
+                                .padding(.horizontal, 11)
+                                .frame(height: 28)
+                                .veloraGlass(in: Capsule())
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button { onSelect(card, .chatconvo) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bubble.left.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                                Text("Start chatting")
+                                    .font(VeloraRedesign.sans(15.5, .heavy))
+                            }
+                            .foregroundStyle(VeloraRedesign.ctaText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                            .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        LinearGradient(colors: [.white.opacity(0.7), Color(hex: 0x8E2A5C).opacity(0.55)], startPoint: .top, endPoint: .bottom),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 24, x: 0, y: 10)
+                            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 32, x: 0, y: 18)
+                        }
+                        .buttonStyle(VeloraPressButtonStyle())
+                        HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
+                    }
                 }
-                .buttonStyle(VeloraPressButtonStyle())
-                HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
+                .padding(20)
             }
         }
-        .padding(20)
-        .background(VeloraRedesign.background2, in: shape)
-        .overlay { shape.strokeBorder(VeloraRedesign.border).allowsHitTesting(false) }
-        .contentShape(shape)
+        .aspectRatio(1.0, contentMode: .fit)
+        .background(VeloraRedesign.card)
+        .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
+        // Purple halo behind the card (fix #7): blurred violet rounded
+        // rect attached after clipShape so the glow spills past the edges.
+        .background {
+            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius + 6, style: .continuous)
+                .fill(Color(hex: 0x8B3FD9).opacity(0.35))
+                .blur(radius: 28)
+        }
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.55), radius: 60, x: 0, y: 34)
+        .shadow(color: VeloraRedesign.shadowDeep.opacity(0.8), radius: 16, x: 0, y: 8)
+        .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
         .onTapGesture { onSelect(card, .detail) }
         .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
             guard let attribution = card.attribution else { return [:] }
             return [attribution: anchor]
         }
-    }
-
-    private func featuredHeading(for companion: CompanionProfile) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(companion.callName)
-                    .font(VeloraRedesign.display(44, .semibold))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .layoutPriority(1)
-                Text("\(companion.age) · \(veloraContentLocalized(companion.relationshipStyle))")
-                    .font(VeloraRedesign.sans(14, .bold))
-                    .foregroundStyle(VeloraRedesign.textSecondary)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.70)
-            Text(veloraContentLocalized(companion.subtitle))
-                .font(VeloraRedesign.displayItalic(18.5, .medium))
-                .foregroundStyle(VeloraRedesign.textSecondary)
-                .lineLimit(2)
-        }
-    }
-
-    private func heroTags(_ companion: CompanionProfile, limit: Int) -> some View {
-        HStack(spacing: 7) {
-            ForEach(Array(companion.personalityTags.prefix(limit)), id: \.self) { tag in
-                heroTag(Text(veloraContentLocalized(tag)))
-            }
-            if companion.isPremium {
-                heroTag(Text("Pro"))
-            }
-        }
-    }
-
-    private func heroTag(_ label: Text) -> some View {
-        label
-            .font(VeloraRedesign.sans(11.5, .bold))
-            .foregroundStyle(Color(hex: 0xFFEEF5))
-            .lineLimit(1)
-            .padding(.horizontal, 11)
-            .frame(height: 28)
-            .background(.white.opacity(0.14), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
     }
 
     @State private var companionToDelete: CompanionProfile?
@@ -4500,10 +4606,10 @@ private struct HeroLikeButton: View {
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(liked ? VeloraRedesign.rose : .white)
+                .foregroundStyle(liked ? Color(hex: 0xFF7BA4) : .white)
                 .frame(width: 52, height: 52)
-                .background(VeloraRedesign.card, in: Circle())
-                .overlay(Circle().strokeBorder(VeloraRedesign.border))
+                .veloraGlass(in: Circle())
+                .shadow(color: liked ? VeloraRedesign.shadowRose.opacity(0.5) : VeloraRedesign.shadowViolet.opacity(0.4), radius: 12, x: 0, y: 4)
         }
         .buttonStyle(VeloraPressButtonStyle())
         .onAppear { liked = isSaved(profile) }
@@ -4750,12 +4856,17 @@ private struct CompanionGridCard: View {
         .aspectRatio(aspectRatio, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous))
+        // Violet top rim light (fix #7): the card edge catches purple
+        // light while scrolling, instead of a flat dark edge.
         .overlay(
             RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous)
-                .strokeBorder(.white.opacity(0.13), lineWidth: 1)
+                .stroke(
+                    LinearGradient(colors: [Color(hex: 0xB678F0).opacity(0.35), .clear], startPoint: .top, endPoint: .center),
+                    lineWidth: 1
+                )
         )
-        .shadow(color: .black.opacity(0.50), radius: 17, x: 0, y: 11)
-        .shadow(color: .black.opacity(0.40), radius: 5, x: 0, y: 4)
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 34, x: 0, y: 18)
+        .shadow(color: VeloraRedesign.shadowDeep.opacity(0.7), radius: 12, x: 0, y: 4)
     }
 
     private static func compactCount(_ n: Int) -> String {
@@ -4929,7 +5040,12 @@ private struct CharacterDetailScreen: View {
             }
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .ignoresSafeArea(edges: .top)
         .onAppear {
@@ -5241,9 +5357,10 @@ private struct CharacterDetailScreen: View {
                     .foregroundStyle(VeloraRedesign.ctaText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(VeloraRedesign.ctaGradient, in: Capsule())
+                    .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                    .overlay(Capsule().fill(VeloraRedesign.topGloss))
                     .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 15, x: 0, y: 10)
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
             }
             .buttonStyle(VeloraPressButtonStyle())
             Button { onNavigate(.voiceCall) } label: {
@@ -5665,7 +5782,12 @@ private struct PublicCompanionMarketScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .task {
             await runtime.loadPublicCompanions()
@@ -5768,6 +5890,7 @@ private struct CreateCompanionScreen: View {
     @Environment(\.dependencyContainer) private var dependencies
 
     @State private var step: CreationStep = .archetype
+    @State private var autoAdvanceTask: Task<Void, Never>?
     @State private var name = ""
     @State private var archetype = "Girl Next Door"
     @State private var visualStyle = "Photoreal"
@@ -5809,6 +5932,7 @@ private struct CreateCompanionScreen: View {
     @State private var loadingPulseOpacity: Double = 0.32
     @State private var isViewingAvatarFullscreen = false
     @State private var storeDestination: StoreDestination?
+    @FocusState private var isNameFieldFocused: Bool
 
     private enum StoreDestination: String, Identifiable {
         case plans, energy
@@ -5822,7 +5946,14 @@ private struct CreateCompanionScreen: View {
 
     var body: some View {
         ZStack {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            // Ambient base (Midnight Rose, same as Companions home / Chats):
+            // deep purple-black gradient + fixed top violet light + mid wash.
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     topControls
@@ -5834,7 +5965,7 @@ private struct CreateCompanionScreen: View {
                             Text(subtitle)
                                 .font(VeloraRedesign.sans(13.5, .regular))
                                 .foregroundStyle(VeloraRedesign.textSecondary)
-                                .lineSpacing(4)
+                                .lineSpacing(13.5 * 0.65)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -5843,8 +5974,15 @@ private struct CreateCompanionScreen: View {
                     stepContent
                         .padding(.horizontal, 18)
 
-                    bottomAction
-                        .padding(.horizontal, 18)
+                    VStack(spacing: 12) {
+                        bottomAction
+                        Text(bottomHint)
+                            .font(VeloraRedesign.sans(11.5, .bold))
+                            .foregroundStyle(VeloraRedesign.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 18)
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 104)
@@ -6215,7 +6353,7 @@ private struct CreateCompanionScreen: View {
                 ])
             ], selected: visibility) { value in
                 visibility = value
-                advance()
+                scheduleAutoAdvance()
             }
         case .advanced:
             advancedSection
@@ -6249,7 +6387,7 @@ private struct CreateCompanionScreen: View {
                         isPlaying: playingVoiceSample == preset.sampleFile,
                         onSelect: {
                             voiceLabel = preset.name
-                            advance()
+                            scheduleAutoAdvance()
                         },
                         onTogglePlay: {
                             if playingVoiceSample == preset.sampleFile {
@@ -6569,8 +6707,8 @@ private struct CreateCompanionScreen: View {
                         .foregroundStyle(VeloraRedesign.ctaText)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
-                        .background(VeloraRedesign.ctaGradient, in: Capsule())
-                        .background(Capsule().fill(VeloraRedesign.topGloss))
+                        .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                        .overlay(Capsule().fill(VeloraRedesign.topGloss))
                         .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
                         .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
                 }
@@ -6632,23 +6770,6 @@ private struct CreateCompanionScreen: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color(hex: 0xffc857))
                         .lineLimit(1)
-                } else {
-                    ForEach(nameSuggestions, id: \.self) { suggestion in
-                        Button {
-                            name = suggestion
-                        } label: {
-                            Text(suggestion)
-                                .font(VeloraRedesign.sans(13.5, .bold))
-                                .foregroundStyle(name == suggestion ? VeloraRedesign.ctaText : VeloraRedesign.text)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .padding(.horizontal, 15)
-                                .frame(height: 38)
-                                .background(name == suggestion ? VeloraRedesign.ctaGradient : VeloraRedesign.glassTint, in: Capsule())
-                                .overlay(Capsule().stroke(name == suggestion ? AnyShapeStyle(VeloraRedesign.glassRim) : AnyShapeStyle(VeloraRedesign.border), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
 
                 Spacer(minLength: 0)
@@ -6666,13 +6787,53 @@ private struct CreateCompanionScreen: View {
                 .disabled(isGeneratingNames)
             }
 
-            TextField("Type a custom name", text: $name)
+            TextField(text: $name, prompt: Text("Her name…")
+                .font(VeloraRedesign.sans(19, .semibold))
+                .foregroundStyle(VeloraRedesign.textMuted)) {
+                Text("Her name")
+            }
                 .font(VeloraRedesign.sans(19, .bold))
                 .foregroundStyle(VeloraRedesign.text)
                 .tint(VeloraRedesign.rose)
+                .focused($isNameFieldFocused)
+                .onChange(of: name) { _, newValue in
+                    if newValue.count > 24 { name = String(newValue.prefix(24)) }
+                }
                 .padding(.horizontal, 19)
                 .frame(height: 56)
                 .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(isNameFieldFocused ? VeloraRedesign.rose : .clear, lineWidth: 1)
+                )
+
+            if !nameSuggestions.isEmpty {
+                Text("OR PICK ONE")
+                    .font(VeloraRedesign.sans(12, .heavy))
+                    .tracking(12 * 0.16)
+                    .foregroundStyle(VeloraRedesign.textMuted)
+                    .padding(.top, 22)
+                    .padding(.bottom, 11)
+
+                HStack(spacing: 8) {
+                    ForEach(nameSuggestions, id: \.self) { suggestion in
+                        Button {
+                            name = suggestion
+                        } label: {
+                            Text(suggestion)
+                                .font(VeloraRedesign.sans(13.5, .bold))
+                                .foregroundStyle(name == suggestion ? VeloraRedesign.ctaText : VeloraRedesign.text)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.horizontal, 15)
+                                .frame(height: 38)
+                                .background(name == suggestion ? VeloraRedesign.ctaGradientGloss : VeloraRedesign.glassTint, in: Capsule())
+                                .overlay(Capsule().stroke(name == suggestion ? AnyShapeStyle(VeloraRedesign.glassRim) : AnyShapeStyle(VeloraRedesign.border), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
         .padding(12)
         .veloraGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -6697,6 +6858,25 @@ private struct CreateCompanionScreen: View {
         .padding(12)
         .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+    }
+
+    /// Draft §4.1 bottom hint, five variants by step (checklist §4.2):
+    /// the default "pick one, auto-advance" line, optional steps add
+    /// "· 也可以 Skip", Advanced points at Next, Finish depends on
+    /// whether a name is set yet.
+    private var bottomHint: String {
+        switch step {
+        case .heritage, .bodyType, .fantasyOrigin:
+            return String(localized: "选好一个，自动进入下一步 · 也可以 Skip")
+        case .advanced:
+            return String(localized: "调好后点 Next，也可以 Skip")
+        case .profile:
+            return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? String(localized: "起好名字后点 Next")
+                : String(localized: "确认无误，就让她来到你身边")
+        default:
+            return String(localized: "选好一个，自动进入下一步")
+        }
     }
 
     private var bottomAction: some View {
@@ -6724,7 +6904,7 @@ private struct CreateCompanionScreen: View {
     }
 
     private var wizardSkipButton: some View {
-        Button("Skip") { advance() }
+        Button("Skip") { cancelAutoAdvance(); advance() }
             .font(VeloraRedesign.sans(14, .heavy))
             .foregroundStyle(VeloraRedesign.textMuted)
             .frame(minWidth: 44, minHeight: 44)
@@ -6733,10 +6913,11 @@ private struct CreateCompanionScreen: View {
 
     private var wizardContinueButton: some View {
         let isFinish = step == .profile
-        let title: LocalizedStringKey = isFinish ? "Create Companion" : "Next"
+        let title: LocalizedStringKey = isFinish ? "Bring her to life" : "Next"
         let needsName = isFinish && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return Button {
+            cancelAutoAdvance()
             if isFinish {
                 save()
             } else {
@@ -6748,13 +6929,14 @@ private struct CreateCompanionScreen: View {
                 .foregroundStyle(VeloraRedesign.ctaText)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .background(VeloraRedesign.ctaGradient, in: Capsule())
+                .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                .overlay(Capsule().fill(VeloraRedesign.topGloss))
                 .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 16, x: 0, y: 6)
+                .shadow(color: needsName ? .clear : VeloraRedesign.shadowRose.opacity(0.45), radius: needsName ? 0 : 34, x: 0, y: needsName ? 0 : 18)
         }
         .buttonStyle(VeloraPressButtonStyle())
         .disabled(needsName)
-        .opacity(needsName ? 0.45 : 1)
+        .opacity(needsName ? 0.38 : 1)
     }
 
     private func optionSections(_ sections: [OptionSection], selected: String, onSelect: @escaping (String) -> Void) -> some View {
@@ -6797,7 +6979,7 @@ private struct CreateCompanionScreen: View {
                         customStepTarget = .vibeTags
                     } else {
                         selectedVibeTags = [option.title]
-                        advance()
+                        scheduleAutoAdvance()
                     }
                 }
             }
@@ -6829,7 +7011,7 @@ private struct CreateCompanionScreen: View {
     private func selectArchetype(_ value: String) {
         guard value == "Custom" else {
             archetype = value
-            advance()
+            scheduleAutoAdvance()
             return
         }
         customArchetypeText = isCustomArchetype(archetype) ? archetype : ""
@@ -6841,7 +7023,7 @@ private struct CreateCompanionScreen: View {
         guard !cleanValue.isEmpty else { return }
         archetype = cleanValue
         customArchetypeText = ""
-        advance()
+        scheduleAutoAdvance()
     }
 
     private func selectCustomOrApply(_ value: String, for targetStep: CreationStep, apply: @escaping (String) -> Void) {
@@ -6850,7 +7032,7 @@ private struct CreateCompanionScreen: View {
             customStepTarget = targetStep
         } else {
             apply(value)
-            advance()
+            scheduleAutoAdvance()
         }
     }
 
@@ -6875,7 +7057,7 @@ private struct CreateCompanionScreen: View {
         }
         customStepText = ""
         customStepTarget = nil
-        advance()
+        scheduleAutoAdvance()
     }
 
     private var customStepAlertTitle: String {
@@ -6951,6 +7133,7 @@ private struct CreateCompanionScreen: View {
     }
 
     private func goBack() {
+        cancelAutoAdvance()
         guard step != .archetype else {
             onBack()
             return
@@ -6971,6 +7154,23 @@ private struct CreateCompanionScreen: View {
         if nextStep == .profile && avatarCandidates.isEmpty && nameSuggestions.isEmpty {
             Task { await generateProfilePreview() }
         }
+    }
+
+    /// Draft §4.2: picking an option advances after 300ms, so the
+    /// selection state is visible before the step changes. Any explicit
+    /// navigation (Back / Skip / Next) cancels the pending advance.
+    private func scheduleAutoAdvance() {
+        cancelAutoAdvance()
+        autoAdvanceTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { advance() }
+        }
+    }
+
+    private func cancelAutoAdvance() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
     }
 
     private func save() {
@@ -7227,7 +7427,8 @@ private enum CreationStep: Int, CaseIterable {
         case .role: return String(localized: "Who she is in her own life, when she is not with you.")
         case .fantasyOrigin: return String(localized: "Where your story starts.")
         case .visibility: return String(localized: "Private by default. Public companions go through review before they appear for everyone.")
-        case .advanced, .profile: return nil
+        case .advanced: return nil
+        case .profile: return String(localized: "Check everything. Tap any row to change that step.")
         }
     }
 
@@ -7288,7 +7489,7 @@ private struct VoicePresetRow: View {
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(voicePlayGradient, in: Circle())
-                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 8, x: 0, y: 3)
+                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.5), radius: 16, x: 0, y: 8)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -7315,11 +7516,20 @@ private struct VoicePresetRow: View {
         }
         .padding(.horizontal, 17)
         .padding(.vertical, 10)
-        .veloraPanel(
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-            top: isSelected ? VeloraRedesign.rose.opacity(0.24) : .white.opacity(0.08),
-            bottom: isSelected ? VeloraRedesign.violet.opacity(0.14) : .white.opacity(0.03)
+        .background(
+            isSelected ? VeloraRedesign.optionSelectedTint : LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )
+        .shadow(color: .black.opacity(0.28), radius: 24, x: 0, y: 12)
+        .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : .clear, radius: 14, x: 0, y: 4)
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.11)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1
+                )
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -7442,8 +7652,8 @@ private struct VeloraCheckBadge: View {
             .font(.system(size: 12, weight: .black))
             .foregroundStyle(VeloraRedesign.ctaText)
             .frame(width: 22, height: 22)
-            .background(VeloraRedesign.ctaGradient, in: Circle())
-            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 6, x: 0, y: 3)
+            .background(VeloraRedesign.ctaGradientGloss, in: Circle())
+            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 14, x: 0, y: 6)
     }
 }
 
@@ -7453,15 +7663,16 @@ private struct CreateSelectionIndicator: View {
     var body: some View {
         ZStack {
             if isSelected {
-                Circle().fill(VeloraRedesign.ctaGradient)
+                Circle().fill(VeloraRedesign.ctaGradientGloss)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12, weight: .black))
                     .foregroundStyle(VeloraRedesign.ctaText)
             } else {
                 Circle().strokeBorder(VeloraRedesign.textMuted, lineWidth: 2)
             }
         }
         .frame(width: 24, height: 24)
+        .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.5) : .clear, radius: 14, x: 0, y: 6)
         .accessibilityHidden(true)
     }
 }
@@ -7490,11 +7701,20 @@ private struct CreateOptionRow: View {
             }
             .padding(.horizontal, 17)
             .padding(.vertical, 14)
-            .veloraPanel(
-                in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                top: isSelected ? VeloraRedesign.rose.opacity(0.24) : .white.opacity(0.08),
-                bottom: isSelected ? VeloraRedesign.violet.opacity(0.14) : .white.opacity(0.03)
+            .background(
+                isSelected ? VeloraRedesign.optionSelectedTint : LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
             )
+            .shadow(color: .black.opacity(0.28), radius: 24, x: 0, y: 12)
+            .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : .clear, radius: 14, x: 0, y: 4)
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.11)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            }
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -7539,8 +7759,14 @@ private struct CreateOptionTile: View {
             .aspectRatio(3.0 / 3.9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(isSelected ? VeloraRedesign.rose : VeloraRedesign.border, lineWidth: isSelected ? 2.5 : 1)
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(VeloraRedesign.rose, lineWidth: 2.5)
+                        .padding(-2)
+                } else {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(VeloraRedesign.border, lineWidth: 1)
+                }
             }
             .shadow(color: .black.opacity(0.38), radius: 12, x: 0, y: 8)
         }
@@ -7555,6 +7781,14 @@ private struct CreateOptionTile: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// Draft `object-position: 50% 15%`: the visible crop window sits
+    /// 15% down the image, so the overflow is shifted up by
+    /// 0.35 = 0.5 − 0.15 of the overflow (same hand math as before,
+    /// now named so the draft equivalence is visible).
+    private func topCropOffset(imageHeight: CGFloat, frameHeight: CGFloat) -> CGFloat {
+        (imageHeight - frameHeight) * 0.35
+    }
+
     private func optionArt(size: CGSize) -> some View {
         let art = creationOptionArt(for: option.title)
         return Group {
@@ -7565,7 +7799,7 @@ private struct CreateOptionTile: View {
                 Image(uiImage: image)
                     .resizable()
                     .frame(width: image.size.width * scale, height: height)
-                    .offset(y: (height - size.height) * 0.35)
+                    .offset(y: topCropOffset(imageHeight: height, frameHeight: size.height))
                     .frame(width: size.width, height: size.height)
             } else {
                 ZStack {
@@ -7655,7 +7889,12 @@ private struct ChatListScreen: View {
             }
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .task(id: [proactive.account ?? "", proactive.isLegacy ? "legacy" : ""] + (proactive.preferences?.inboxCompanions.map {
             $0.id + ($0.lastMessageAt ?? "")
@@ -7818,11 +8057,39 @@ private struct ChatListScreen: View {
             HStack(spacing: 13) {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 52, height: 52))
                     .veloraAvatar(size: 56)
+                    .overlay(alignment: .bottomTrailing) {
+                        // AI companions are always reachable — no presence
+                        // backend exists, so the draft's online dot is shown
+                        // for every row.
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(hex: 0x8FE6B8), Color(hex: 0x35B873)],
+                                    startPoint: .top, endPoint: .bottom
+                                )
+                            )
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().strokeBorder(VeloraRedesign.background, lineWidth: 2.5))
+                            .offset(x: 3, y: 3)
+                    }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(companion.callName)
                             .font(VeloraRedesign.sans(15.5, .heavy))
                             .foregroundStyle(VeloraRedesign.text)
+                        // No pin store exists in the app: PINNED is driven by
+                        // the existing favorites store (runtime.isSaved) so
+                        // the tag only ever marks a companion the user
+                        // explicitly saved — never fabricated.
+                        if runtime.isSaved(companion) {
+                            Text("PINNED")
+                                .font(VeloraRedesign.sans(10, .heavy))
+                                .tracking(1)
+                                .foregroundStyle(VeloraRedesign.champagne)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .overlay(Capsule().stroke(VeloraRedesign.champagne.opacity(0.55), lineWidth: 1))
+                        }
                         if proactiveInbox.hasUnreadMessages(for: companion.id) {
                             Circle()
                                 .fill(VeloraRedesign.rose)
@@ -7845,7 +8112,7 @@ private struct ChatListScreen: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 13)
-            .veloraPanel(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 // Unread rows get a rose-gold rim on top of the glass rim.
                 if proactiveInbox.hasUnreadMessages(for: companion.id) {
@@ -7853,6 +8120,8 @@ private struct ChatListScreen: View {
                         .stroke(VeloraRedesign.rose.opacity(0.45), lineWidth: 1)
                 }
             }
+            // Violet glow normally, rose glow on unread rows — never black.
+            .shadow(color: proactiveInbox.hasUnreadMessages(for: companion.id) ? VeloraRedesign.shadowRose.opacity(0.35) : VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
         }
         .buttonStyle(VeloraPressButtonStyle())
     }
@@ -8051,7 +8320,12 @@ private struct ChatConvoScreen: View {
             }
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .task(id: companion.id) {
             // `init` already loaded this companion's history for the first
@@ -8192,10 +8466,67 @@ private struct ChatConvoScreen: View {
         .buttonStyle(.plain)
     }
 
+    /// Relationship card (draft §3.2): rose-violet gradient, progress bar.
+    /// No backend affinity field exists: the level/progress derive from
+    /// this thread's real exchanged-message count (20 messages = 1 level),
+    /// and the label is the companion's real relationship style.
+    private var affinityCard: some View {
+        let count = messages.count
+        let level = max(1, count / 20 + 1)
+        let progress = Double(count % 20) / 20.0
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("\(veloraContentLocalized(companion.relationshipStyle).uppercased()) · LV.\(level)")
+                    .font(VeloraRedesign.sans(12, .heavy))
+                    .tracking(0.72)
+                    .foregroundStyle(VeloraRedesign.text)
+                Spacer()
+                Text("\(Int(progress * 100))%")
+                    .font(VeloraRedesign.sans(12, .heavy))
+                    .foregroundStyle(VeloraRedesign.rose)
+            }
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.black.opacity(0.32))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
+                                startPoint: .leading, endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(8, proxy.size.width * progress))
+                        .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                        .shadow(color: Color(hex: 0xEF9DBD).opacity(0.65), radius: 7, x: 0, y: 0)
+                }
+            }
+            .frame(height: 8)
+            Text("\(count) messages shared so far — keep talking and she'll open up more.")
+                .font(VeloraRedesign.sans(12.5))
+                .foregroundStyle(VeloraRedesign.textSecondary)
+                .lineSpacing(12.5 * 0.6)
+        }
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+        .background(
+            LinearGradient(
+                stops: [
+                    .init(color: Color(hex: 0xF092B8).opacity(0.16), location: 0.0),
+                    .init(color: Color(hex: 0xC792E8).opacity(0.12), location: 1.0)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(VeloraRedesign.topGloss))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: 0xF0AAC8).opacity(0.3), lineWidth: 1))
+        .shadow(color: .black.opacity(0.3), radius: 14, x: 0, y: 7)
+    }
+
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
+                    affinityCard
                     ForEach(messages) { message in
                         chatMessage(message)
                     }
@@ -8369,7 +8700,7 @@ private struct ChatConvoScreen: View {
                                     .frame(height: 30)
                                     .background(
                                         Capsule()
-                                            .fill(VeloraRedesign.ctaGradient)
+                                            .fill(VeloraRedesign.ctaGradientGloss)
                                             .overlay(Capsule().fill(VeloraRedesign.topGloss))
                                     )
                                     .shadow(color: VeloraRedesign.shadowRose.opacity(0.4), radius: 8, x: 0, y: 3)
@@ -8418,7 +8749,7 @@ private struct ChatConvoScreen: View {
                                 .frame(width: 32, height: 32)
                                 .background(
                                     Circle()
-                                        .fill(VeloraRedesign.ctaGradient)
+                                        .fill(VeloraRedesign.ctaGradientGloss)
                                         .overlay(Circle().fill(VeloraRedesign.topGloss))
                                 )
                                 .shadow(color: VeloraRedesign.shadowRose.opacity(0.4), radius: 8, x: 0, y: 3)
@@ -8675,7 +9006,7 @@ private struct ChatConvoScreen: View {
                             .background {
                                 if isSendActive {
                                     Circle()
-                                        .fill(VeloraRedesign.ctaGradient)
+                                        .fill(VeloraRedesign.ctaGradientGloss)
                                         .overlay(Circle().fill(VeloraRedesign.topGloss))
                                         .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
                                 } else {
@@ -9149,25 +9480,27 @@ struct FigmaChatMessage: Identifiable, Codable {
 
 private struct VeloraChatBubbleSurface: View {
     let fromUser: Bool
-    static let userText = Color(hex: 0x160D1C)
+    static let userText = Color(hex: 0x33101F)
 
     var body: some View {
         let shape = FigmaChatBubbleShape(fromUser: fromUser)
         if fromUser {
+            // Own bubble: rose-gold gloss gradient + top highlight +
+            // rose glow (Midnight Rose CTA treatment, dark text).
+            // The gloss is an overlay on the gradient INSIDE the
+            // background so it stays visible above the opaque
+            // gradient and below the text.
             shape
-                .fill(VeloraRedesign.ctaGradient)
-                .opacity(0.82)
-                .overlay(shape.stroke(VeloraRedesign.roseLight.opacity(0.56), lineWidth: 1))
+                .fill(VeloraRedesign.ctaGradientGloss)
+                .overlay(shape.fill(VeloraRedesign.topGloss))
+                .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 14, x: 0, y: 6)
         } else {
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0xA4B6F2).opacity(0.15), Color(hex: 0x8D9EDB).opacity(0.065)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(shape.stroke(VeloraRedesign.border, lineWidth: 1))
+            // Companion bubble: liquid glass — same layers as
+            // VeloraGlass, inlined here because the bubble shape
+            // differs per side — plus a violet glow.
+            Color.clear
+                .veloraGlass(in: shape)
+                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
         }
     }
 }
@@ -9238,11 +9571,12 @@ private struct LiveRoomScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            // Ambient base (Midnight Rose reskin 2026-12-10, same as the
-            // root view): the opaque grey 0x1c1c1f showed through whenever
-            // the stage image was late or missing. Stage, host, bubbles,
-            // gifts and Leave logic are untouched.
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .onAppear {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
@@ -9744,7 +10078,12 @@ private struct Live2DRoomScreen: View {
             }
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         // Tapping away closes the keyboard here like it does everywhere else
         // in the app — the Live composer was the one text field that never got
@@ -9796,7 +10135,7 @@ private struct Live2DRoomScreen: View {
                     .foregroundStyle(showGifts ? VeloraRedesign.ctaText : VeloraRedesign.text)
                     .frame(width: 36, height: 36)
                     .background(
-                        showGifts ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(VeloraRedesign.glass),
+                        showGifts ? AnyShapeStyle(VeloraRedesign.ctaGradientGloss) : AnyShapeStyle(VeloraRedesign.glass),
                         in: Circle()
                     )
                     .overlay {
@@ -9926,7 +10265,7 @@ private struct Live2DRoomScreen: View {
                         .foregroundStyle(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? VeloraRedesign.textMuted : VeloraRedesign.ctaText)
                         .frame(width: 36, height: 36)
                         .background(
-                            inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradient),
+                            inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradientGloss),
                             in: Circle()
                         )
                         .overlay {
@@ -10734,7 +11073,12 @@ private struct PaywallScreen: View {
         // Ambient base (Midnight Rose reskin 2026-12-10, same as
         // Companions home / Chats / Create / Live).
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 
@@ -11090,7 +11434,12 @@ private struct CreditsStoreScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -11145,7 +11494,12 @@ private struct SavedCompanionsScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -11186,7 +11540,12 @@ private struct MyCreationsScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -11267,7 +11626,12 @@ private struct OutfitsScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -11839,7 +12203,12 @@ private struct MemoryCenterScreen: View {
             VeloraMemoryList(companionId: companion.id, namespace: companion.memoryNamespace)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -12349,7 +12718,12 @@ private struct AccountSettingsScreen: View {
         // Ambient base (Midnight Rose reskin 2026-12-10, same as
         // Companions home / Chats / Create / Live).
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .task {
             await refreshNotificationStatus()
@@ -12531,7 +12905,12 @@ private struct ProfileScreen: View {
             .padding(.bottom, 32)
         }
         .background {
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
         .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
             Button("Delete Everything", role: .destructive) {
@@ -12662,6 +13041,8 @@ private struct MeProCard: View {
     let runtime: VeloraRuntimeState
     let onNavigate: (VeloraScreen) -> Void
 
+    @State private var selectedYearly = true
+
     /// Draft gold (150deg): #FFF3D6, #F2CF92 34%, #DFA94F 62%,
     /// #C98D33 85%, #EEC27E.
     private static let goldGradient = LinearGradient(
@@ -12683,7 +13064,7 @@ private struct MeProCard: View {
             .init(color: .white.opacity(0.55), location: 0.46),
             .init(color: .clear, location: 0.60)
         ],
-        startPoint: .topLeading, endPoint: .bottomTrailing
+        startPoint: UnitPoint(x: 0.15, y: 0.0), endPoint: UnitPoint(x: 0.85, y: 1.0)
     )
 
     /// Top gloss (inset 0 2px 0 white .95, softened into a short fade)
@@ -12719,6 +13100,7 @@ private struct MeProCard: View {
                 .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(VeloraPressButtonStyle())
+        .shadow(color: Color(hex: 0xC98D33).opacity(0.42), radius: 54, x: 0, y: 30)
         .accessibilityHint("Opens My Subscription")
     }
 
@@ -12743,14 +13125,14 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                Text("Unlimited companions, her voice, her photos, and she messages first.")
+                Text("Unlimited companions, her voice, her photos, and she messages first. Seven days free — cancel anytime.")
                     .font(VeloraRedesign.sans(13.5, .semibold))
                     .foregroundStyle(Color(hex: 0x5C3D10))
-                    .lineSpacing(4)
+                    .lineSpacing(8.8)
                     .padding(.top, 9)
                 HStack(spacing: 10) {
-                    priceOption(price: monthlyPrice, note: "per month")
-                    priceOption(price: yearlyPrice, note: "per year")
+                    priceOption(price: monthlyPrice, note: "per month", isYearly: false)
+                    priceOption(price: yearlyPrice, note: "per year · save 33%", isYearly: true)
                 }
                 .padding(.top, 18)
             }
@@ -12764,29 +13146,48 @@ private struct MeProCard: View {
             shape.fill(Self.cardTopGloss)
             shape.fill(Self.cardBottomShade)
             shape.fill(Self.sheenGradient)
-            shape.strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.95), .clear], startPoint: .top, endPoint: .center),
-                lineWidth: 2
-            )
+            // Draft `inset 0 2px 0 rgba(255,255,255,.95)`: solid 2pt top
+            // highlight (SwiftUI has no inset box-shadow; a short solid
+            // line across the top is the closest native shape).
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(.white.opacity(0.95))
+                .frame(height: 2)
+                .padding(.horizontal, 30)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 1)
         }
     }
 
-    private func priceOption(price: String, note: LocalizedStringKey) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(price)
-                .font(VeloraRedesign.sans(19, .bold))
-                .foregroundStyle(Color(hex: 0x3D2708))
-            Text(note)
-                .font(VeloraRedesign.sans(11.5, .bold))
-                .foregroundStyle(Color(hex: 0x6D4A14))
+    private func priceOption(price: String, note: String, isYearly: Bool) -> some View {
+        let isSelected = selectedYearly == isYearly
+        return Button { selectedYearly = isYearly } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(price)
+                    .font(VeloraRedesign.sans(19, .bold))
+                    .foregroundStyle(Color(hex: 0x3D2708))
+                Text(note)
+                    .font(VeloraRedesign.sans(11.5, .bold))
+                    .foregroundStyle(Color(hex: 0x6D4A14))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(EdgeInsets(top: 14, leading: 15, bottom: 14, trailing: 15))
+            .background(
+                LinearGradient(
+                    colors: [.white.opacity(0.62), .white.opacity(0.28)],
+                    startPoint: .top, endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 19, style: .continuous)
+            )
+            .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(VeloraRedesign.topGloss))
+            .overlay(
+                RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(
+                    isSelected ? AnyShapeStyle(Color(hex: 0x7A5210)) : AnyShapeStyle(Color.white.opacity(0.75)),
+                    lineWidth: isSelected ? 2.5 : 1
+                )
+            )
+            .shadow(color: Color(hex: 0x82550F).opacity(0.3), radius: 24, x: 0, y: 12)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(EdgeInsets(top: 14, leading: 15, bottom: 14, trailing: 15))
-        .background(
-            LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.28)], startPoint: .top, endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: 19, style: .continuous)
-        )
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.87), lineWidth: 1.5))
+        .buttonStyle(.plain)
     }
 }
 
@@ -12803,6 +13204,7 @@ private struct MeScreen: View {
     @State private var selectedAvatarPhoto: PhotosPickerItem?
     @State private var showNameAlert = false
     @State private var nameDraft = ""
+    @State private var weekWithHer: (name: String, days: Int)?
 
     private static let avatarFileName = "me_avatar.jpg"
 
@@ -12813,6 +13215,11 @@ private struct MeScreen: View {
                 MeProCard(runtime: runtime, onNavigate: onNavigate)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
+                if weekWithHer != nil {
+                    weekCard
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 20)
+                }
                 accountMenu
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
@@ -12822,11 +13229,17 @@ private struct MeScreen: View {
             .padding(.bottom, 100)
         }
         .background {
-            // Ambient base (Midnight Rose reskin 2026-12-10, same as
-            // Companions home / Chats / Create / Live).
-            VeloraRedesign.ambientBackground.ignoresSafeArea()
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
         }
-        .onAppear(perform: loadSavedAvatar)
+        .onAppear {
+            loadSavedAvatar()
+            loadWeekWithHer()
+        }
         .onChange(of: selectedAvatarPhoto) { _, newItem in
             Task { await applySelectedAvatar(newItem) }
         }
@@ -12869,6 +13282,86 @@ private struct MeScreen: View {
     }
 
     // MARK: - Derived data
+
+    /// Week card (draft §6.3): distinct days with real messages in the
+    /// last 7 days, for the most recently chatted companion. Message ids
+    /// are millisecond timestamps (FigmaChatMessage.nextId), so dates are
+    /// derived from the stored history — nothing is fabricated. Nil when
+    /// the user has no conversations yet.
+    private func loadWeekWithHer() {
+        let chatted = companions.compactMap { companion in
+            runtime.lastChatMessage(for: companion).map { (companion, $0.id) }
+        }.sorted { $0.1 > $1.1 }
+        guard let top = chatted.first else { weekWithHer = nil; return }
+        let calendar = Calendar.current
+        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: Date())) ?? Date.distantPast
+        var days: Set<Date> = []
+        for message in runtime.loadChatMessages(for: top.0, includesGreeting: false) {
+            guard message.id > 1_000_000_000_000 else { continue }
+            let date = Date(timeIntervalSince1970: Double(message.id) / 1000)
+            guard date >= weekStart else { continue }
+            days.insert(calendar.startOfDay(for: date))
+        }
+        weekWithHer = (top.0.callName, days.count)
+    }
+
+    /// Week stat card (draft §6.3), same rose-violet treatment as the
+    /// chat affinity card. Hidden until real data exists.
+    private var weekCard: some View {
+        Group {
+            if let week = weekWithHer {
+                let progress = Double(week.days) / 7.0
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Text("THIS WEEK WITH HER")
+                            .font(VeloraRedesign.sans(12, .heavy))
+                            .tracking(0.72)
+                            .foregroundStyle(VeloraRedesign.text)
+                        Spacer()
+                        Text("\(week.days) DAYS")
+                            .font(VeloraRedesign.sans(12, .heavy))
+                            .foregroundStyle(VeloraRedesign.rose)
+                    }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.black.opacity(0.32))
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
+                                        startPoint: .leading, endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(8, proxy.size.width * progress))
+                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                                .shadow(color: Color(hex: 0xEF9DBD).opacity(0.65), radius: 7, x: 0, y: 0)
+                        }
+                    }
+                    .frame(height: 8)
+                    Text(week.days == 0
+                        ? "No chats yet this week — say hi and she'll notice."
+                        : "You talked on \(week.days) of the last 7 days.")
+                        .font(VeloraRedesign.sans(12.5))
+                        .foregroundStyle(VeloraRedesign.textSecondary)
+                        .lineSpacing(12.5 * 0.6)
+                }
+                .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                .background(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color(hex: 0xF092B8).opacity(0.16), location: 0.0),
+                            .init(color: Color(hex: 0xC792E8).opacity(0.12), location: 1.0)
+                        ],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(VeloraRedesign.topGloss))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: 0xF0AAC8).opacity(0.3), lineWidth: 1))
+                .shadow(color: .black.opacity(0.3), radius: 14, x: 0, y: 7)
+            }
+        }
+    }
 
     private var conversationCount: Int {
         companions.filter { runtime.lastChatMessage(for: $0) != nil }.count
@@ -12971,8 +13464,10 @@ private struct MeScreen: View {
             menuDivider
             accountManagement
         }
-        .veloraPanel(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
-                     top: VeloraRedesign.card, bottom: VeloraRedesign.card)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VeloraRedesign.topGloss))
+        .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
     }
 
     private var accountShortcuts: some View {
@@ -12980,7 +13475,7 @@ private struct MeScreen: View {
             accountMenuRow("Energy", icon: "bolt.fill", tint: Color(hex: 0xF0C98D),
                            value: VeloraRedesign.thousands(runtime.coinBalance)) { onNavigate(.creditsStore) }
             menuDivider
-            accountMenuRow("Notifications", icon: "bell.fill", tint: VeloraRedesign.rose,
+            accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
                            value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
                            highlighted: unreadCount > 0) {
                 onNavigate(unreadCount > 0 ? .chatlist : .accountSettings)
@@ -12993,7 +13488,7 @@ private struct MeScreen: View {
             $0.masterIsOn ? String(localized: "Proactive on") : String(localized: "Proactive off")
         }
         return VStack(spacing: 0) {
-            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: VeloraRedesign.violet,
+            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2),
                            value: proactiveLabel) { onNavigate(.accountSettings) }
             menuDivider
             profileAccountRow
@@ -13002,7 +13497,7 @@ private struct MeScreen: View {
                 openLegalPage("https://www.velora.black/privacy.html")
             }
             menuDivider
-            accountMenuRow("Terms of Service", icon: "doc.text.fill", tint: VeloraRedesign.violet) {
+            accountMenuRow("Terms of Service", icon: "doc.text.fill", tint: Color(hex: 0xC9A6F2)) {
                 openLegalPage("https://www.velora.black/terms.html")
             }
         }
@@ -13011,7 +13506,7 @@ private struct MeScreen: View {
     @ViewBuilder
     private var profileAccountRow: some View {
         if auth.isLoggedIn {
-            accountMenuRow("Profile", icon: "person.crop.circle.fill", tint: VeloraRedesign.rose,
+            accountMenuRow("Profile", icon: "person.crop.circle.fill", tint: Color(hex: 0xF2A7C3),
                            value: auth.displayLabel) { onNavigate(.profile) }
         } else {
             SignInWithAppleButton(.signIn,
@@ -13046,16 +13541,22 @@ private struct MeScreen: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(width: 32, height: 32)
                     .veloraPanel(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(alignment: .topTrailing) {
                         if highlighted {
                             Circle()
-                                .fill(VeloraRedesign.hotGradient)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0xFF8FAE), Color(hex: 0xE63E6E)],
+                                        startPoint: .top, endPoint: .bottom
+                                    )
+                                )
                                 .frame(width: 11, height: 11)
                                 .overlay(Circle().strokeBorder(VeloraRedesign.background, lineWidth: 2))
+                                .shadow(color: Color(hex: 0xE63E6E).opacity(0.55), radius: 8, x: 0, y: 3)
                                 .offset(x: 3, y: -3)
                         }
                     }
