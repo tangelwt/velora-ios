@@ -2500,6 +2500,11 @@ private enum VeloraRedesign {
     static let card = Color.white.opacity(0.055)
     static let border = Color.white.opacity(0.11)
     static let glass = Color(hex: 0x22112E).opacity(0.62)
+    /// Input-field fill (2026-12-11 #12): black 0.60, the same dark
+    /// translucent value as the approved AI bubbles — white typed text
+    /// stays readable over bright photos, where veloraGlass
+    /// (ultraThinMaterial + white tint) washed out.
+    static let inputFill = Color.black.opacity(0.60)
     static let rose = Color(hex: 0xF092B8)
     static let roseLight = Color(hex: 0xFFC2D6)
     static let roseMid = Color(hex: 0xF28BB4)
@@ -2775,6 +2780,15 @@ private struct VeloraGlass<S: Shape>: ViewModifier {
 private extension View {
     func veloraGlass<S: Shape>(in shape: S) -> some View {
         modifier(VeloraGlass(shape: shape))
+    }
+
+    /// Dark input field (2026-12-11 #12): flat inputFill + 1px rim, no
+    /// ultraThinMaterial, no white tint — matches the owner's "YOUR OWN
+    /// REPLY" reference shot. Text inputs only; all other glass surfaces
+    /// keep veloraGlass.
+    func veloraInput<S: Shape>(in shape: S) -> some View {
+        background(VeloraRedesign.inputFill, in: shape)
+            .overlay(shape.stroke(VeloraRedesign.glassRim, lineWidth: 1))
     }
 
     func veloraPanel<S: InsettableShape>(in shape: S, top: Color = .white.opacity(0.075), bottom: Color = .white.opacity(0.028)) -> some View {
@@ -3968,11 +3982,18 @@ private struct DiscoverScreen: View {
         return nil
     }
 
-    /// Featured hero rule: the feed's natural first card — never a
-    /// hardcoded character (owner decision: hero identity is not forced).
-    /// The hero is never repeated in showcase or grid.
+    /// Featured hero rule (2026-12-11 #12): rotates daily among the top 5
+    /// feed cards — days since epoch modulo pool size, so everyone sees
+    /// the same hero on a given day and it changes every morning. Before
+    /// this the hero was always feedCards.first, so the top scorer
+    /// (Zuriela) sat there all day with no rotation. Never a hardcoded
+    /// character (owner decision: hero identity is not forced). The hero
+    /// is never repeated in showcase or grid.
     private var featuredCard: DiscoverCardEntry? {
-        feedCards.first
+        guard !feedCards.isEmpty else { return nil }
+        let pool = Array(feedCards.prefix(5))
+        let dayNumber = Int(Date().timeIntervalSince1970 / 86400)
+        return pool[dayNumber % pool.count]
     }
 
     /// Tonight's picks: first 2 `hot` + first 2 `new` in feed order, hero
@@ -4216,7 +4237,7 @@ private struct DiscoverScreen: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .veloraGlass(in: Capsule())
+        .veloraInput(in: Capsule())
         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 16, x: 0, y: 6)
         .onAppear { isSearchFocused = true }
     }
@@ -7103,7 +7124,7 @@ private struct CreateCompanionScreen: View {
                         .padding(.vertical, 8)
                 }
                 .frame(minHeight: 160)
-                .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
+                .veloraInput(in: RoundedRectangle(cornerRadius: 22))
                 HStack {
                     Spacer()
                     Text("\(text.count)")
@@ -9098,7 +9119,7 @@ private struct ChatConvoScreen: View {
                 .padding(.leading, 17)
                 .padding(.trailing, 6)
                 .padding(.vertical, 6)
-                .veloraGlass(in: Capsule())
+                .veloraInput(in: Capsule())
             }
             .padding(.horizontal, 16)
         }
