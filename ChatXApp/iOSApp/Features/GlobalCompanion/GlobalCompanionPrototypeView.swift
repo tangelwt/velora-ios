@@ -7561,11 +7561,13 @@ private struct VoicePresetRow: View {
 /// gothic library is the Vampire, Morgana's black lace + moon choker is
 /// the Witch / Fantasy, Yuki's anime school uniform is the Anime tile
 /// (the draft maps Anime to ivy-live.webp, which is not in the app
-/// bundle) and the Bratty tsundere, Aria's moody studio portrait is the
-/// Writer. Options with no fitting person — gender, heritage, age, body,
-/// dynamic, spice, and the generic Custom — get a refined gradient +
-/// SF Symbol placeholder instead of a photo (a specific character's face
-/// must not stand in for a gender, a heritage, or an age range).
+/// bundle), Aria's moody studio portrait is the Writer. Comic, Trans
+/// Masc, South Asian, every Age, every Build, Clingy / Bratty / Sarcastic
+/// and Innocent / Spicy use purpose-generated `redesign_create_*` portraits
+/// (2026-12-11, all 3:4 900x1200). Options with no fitting person —
+/// gender, heritage, dynamic, and the generic Custom — get a refined
+/// gradient + SF Symbol placeholder instead of a photo (a specific
+/// character's face must not stand in for a gender or a heritage).
 private struct CreationOptionArt {
     let imageName: String?
     let symbol: String
@@ -7590,7 +7592,7 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     // Vibe — characters whose picture carries the feeling.
     case "Confident & Bossy": return CreationOptionArt(imageName: "velora_valentina", symbol: "crown.fill")
     case "Shy & Sweet": return CreationOptionArt(imageName: "velora_nina", symbol: "heart.fill")
-    case "Bratty": return CreationOptionArt(imageName: "velora_yuki", symbol: "star.fill")
+    case "Bratty": return CreationOptionArt(imageName: "redesign_create_vibe_tsundere", symbol: "star.fill")
     case "Cold but Caring": return CreationOptionArt(imageName: "velora_elise", symbol: "snowflake")
     case "Dominant": return CreationOptionArt(imageName: "velora_seraphine", symbol: "crown.fill")
     case "Nurturing": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
@@ -7607,7 +7609,7 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "Female": return CreationOptionArt(imageName: "velora_chloe", symbol: "person.fill")
     case "Male": return CreationOptionArt(imageName: "velora_rowan", symbol: "person.fill")
     case "Trans Femme": return CreationOptionArt(imageName: "velora_aria", symbol: "person.fill")
-    case "Trans Masc": return CreationOptionArt(imageName: "velora_ren", symbol: "person.fill")
+    case "Trans Masc": return CreationOptionArt(imageName: "redesign_create_trans_masc", symbol: "person.fill")
     case "Non-binary": return CreationOptionArt(imageName: "velora_lyra", symbol: "person.2.fill")
     // Heritage — best-fit bundled portrait for each (owner 2026-12-10:
     // every option gets its photo; correct the table if a face reads wrong).
@@ -7615,29 +7617,29 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "East Asian": return CreationOptionArt(imageName: "velora_sua", symbol: "globe")
     case "Black": return CreationOptionArt(imageName: "velora_jovana", symbol: "globe")
     case "Latina": return CreationOptionArt(imageName: "velora_carmen", symbol: "globe")
-    case "South Asian": return CreationOptionArt(imageName: "velora_amira", symbol: "globe")
+    case "South Asian": return CreationOptionArt(imageName: "redesign_create_south_asian", symbol: "globe")
     case "Middle Eastern": return CreationOptionArt(imageName: "velora_laurel", symbol: "moon.stars.fill")
-    // Age — youngest face to most mature face in the bundle.
-    case "18-21": return CreationOptionArt(imageName: "velora_dahlia", symbol: "hourglass")
-    case "22-27": return CreationOptionArt(imageName: "velora_sua", symbol: "hourglass")
-    case "28-35": return CreationOptionArt(imageName: "velora_valentina", symbol: "hourglass")
-    case "36-45": return CreationOptionArt(imageName: "velora_carmen", symbol: "hourglass")
-    case "45+": return CreationOptionArt(imageName: "velora_vivienne", symbol: "hourglass")
-    // Build — faces whose picture carries the build (all tiles are
-    // head-and-shoulders crops; these are best-fit, not measurements).
-    case "Petite": return CreationOptionArt(imageName: "velora_nina", symbol: "figure.walk")
-    case "Slim": return CreationOptionArt(imageName: "velora_chloe", symbol: "figure.walk")
-    case "Athletic": return CreationOptionArt(imageName: "velora_haru", symbol: "figure.walk")
-    case "Curvy": return CreationOptionArt(imageName: "velora_emilia", symbol: "figure.walk")
-    case "Pear": return CreationOptionArt(imageName: "velora_jovana", symbol: "figure.walk")
-    case "Hourglass": return CreationOptionArt(imageName: "velora_seraphine", symbol: "figure.walk")
-    case "Full-figured": return CreationOptionArt(imageName: "velora_renata", symbol: "figure.walk")
-    case "Tall & Lean": return CreationOptionArt(imageName: "velora_elise", symbol: "figure.walk")
+    // Age — generated portraits matched to each age range (2026-12-11).
+    case "18-21": return CreationOptionArt(imageName: "redesign_create_age_18_21", symbol: "hourglass")
+    case "22-27": return CreationOptionArt(imageName: "redesign_create_age_22_27", symbol: "hourglass")
+    case "28-35": return CreationOptionArt(imageName: "redesign_create_age_28_35", symbol: "hourglass")
+    case "36-45": return CreationOptionArt(imageName: "redesign_create_age_36_45", symbol: "hourglass")
+    case "45+": return CreationOptionArt(imageName: "redesign_create_age_45_plus", symbol: "hourglass")
+    // Build — generated three-quarter shots matched to each build
+    // (2026-12-11; the tile top-crop keeps face and waist).
+    case "Petite": return CreationOptionArt(imageName: "redesign_create_body_petite", symbol: "figure.walk")
+    case "Slim": return CreationOptionArt(imageName: "redesign_create_body_slim", symbol: "figure.walk")
+    case "Athletic": return CreationOptionArt(imageName: "redesign_create_body_athletic", symbol: "figure.walk")
+    case "Curvy": return CreationOptionArt(imageName: "redesign_create_body_curvy", symbol: "figure.walk")
+    case "Pear": return CreationOptionArt(imageName: "redesign_create_body_pear", symbol: "figure.walk")
+    case "Hourglass": return CreationOptionArt(imageName: "redesign_create_body_hourglass", symbol: "figure.walk")
+    case "Full-figured": return CreationOptionArt(imageName: "redesign_create_body_full_figured", symbol: "figure.walk")
+    case "Tall & Lean": return CreationOptionArt(imageName: "redesign_create_body_tall_lean", symbol: "figure.walk")
     // Vibe / Dynamic — the character whose picture carries the feeling.
-    case "Clingy": return CreationOptionArt(imageName: "velora_yuki", symbol: "heart.fill")
+    case "Clingy": return CreationOptionArt(imageName: "redesign_create_vibe_clingy", symbol: "heart.fill")
     case "Touch-Starved": return CreationOptionArt(imageName: "velora_nina", symbol: "heart.fill")
     case "Switch": return CreationOptionArt(imageName: "velora_morgana", symbol: "arrow.left.arrow.right")
-    case "Sarcastic": return CreationOptionArt(imageName: "velora_ruby", symbol: "quote.bubble.fill")
+    case "Sarcastic": return CreationOptionArt(imageName: "redesign_create_vibe_sarcastic", symbol: "quote.bubble.fill")
     case "Chaotic Wild Card": return CreationOptionArt(imageName: "velora_kael", symbol: "bolt.fill")
     case "Secret Romance": return CreationOptionArt(imageName: "velora_seraphine", symbol: "moon.stars.fill")
     case "Girlfriend Experience": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
@@ -7648,11 +7650,11 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "Messy Chemistry": return CreationOptionArt(imageName: "velora_hadria", symbol: "bolt.fill")
     case "Soulmate": return CreationOptionArt(imageName: "velora_lyra", symbol: "infinity")
     case "Rival Crush": return CreationOptionArt(imageName: "velora_dante", symbol: "star.fill")
-    // Spice — innocent face to femme fatale.
-    case "Innocent": return CreationOptionArt(imageName: "velora_dahlia", symbol: "leaf.fill")
+    // Spice — generated portraits, innocent to spicy (2026-12-11).
+    case "Innocent": return CreationOptionArt(imageName: "redesign_create_spice_innocent", symbol: "leaf.fill")
     case "Sweet": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
     case "Flirty": return CreationOptionArt(imageName: "velora_ruby", symbol: "star.fill")
-    case "Spicy": return CreationOptionArt(imageName: "velora_seraphine", symbol: "flame.fill")
+    case "Spicy": return CreationOptionArt(imageName: "redesign_create_spice_spicy", symbol: "flame.fill")
     // Role — the job, pictured.
     case "Yoga Instructor": return CreationOptionArt(imageName: "velora_yuki", symbol: "leaf.fill")
     case "Personal Trainer": return CreationOptionArt(imageName: "velora_minjun", symbol: "dumbbell.fill")
@@ -7665,8 +7667,8 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "Public": return CreationOptionArt(imageName: "velora_sua", symbol: "globe")
     case "Private": return CreationOptionArt(imageName: "velora_elise", symbol: "lock.fill")
     // No fitting photo in the bundle — gradient + SF Symbol, never emoji.
-    // (Comic: no comic-style art; Android Body / Digital AI: no robot/AI art.)
-    case "Comic": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
+    // (Android Body / Digital AI: no robot/AI art.)
+    case "Comic": return CreationOptionArt(imageName: "redesign_create_comic", symbol: "bolt.fill")
     case "Android Body": return CreationOptionArt(imageName: nil, symbol: "cpu")
     case "Digital AI": return CreationOptionArt(imageName: nil, symbol: "network")
     default: return CreationOptionArt(imageName: nil, symbol: "sparkles")
