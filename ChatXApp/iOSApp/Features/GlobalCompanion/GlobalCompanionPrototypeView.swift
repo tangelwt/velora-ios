@@ -4393,13 +4393,18 @@ private struct DiscoverScreen: View {
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
-                // Violet bottom glow (fix #7, dimmed 2026-12-11 #8 to
-                // match Chats: 0.30 -> 0.15; the dark scrim below does
-                // the legibility work, the violet was washing the page).
-                LinearGradient(
-                    colors: [Color(hex: 0x8B3FD9).opacity(0.15), .clear],
-                    startPoint: .bottom, endPoint: .top
+                // Single top glare (draft .glare, fix 2026-12-11 #9):
+                // one radial light in the top area, screen blend,
+                // 0.55 opacity. The violet bottom wash is gone — the
+                // draft hero has no violet light at all.
+                RadialGradient(
+                    colors: [Color(hex: 0xFFE1EE).opacity(0.5), .clear],
+                    center: UnitPoint(x: 0.3, y: 0.12),
+                    startRadius: 0,
+                    endRadius: 180
                 )
+                .blendMode(.screen)
+                .opacity(0.55)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("RECOMMENDED")
@@ -4482,15 +4487,14 @@ private struct DiscoverScreen: View {
         .aspectRatio(1.0, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
-        // Purple halo behind the card (fix #7, dimmed 2026-12-11 #8
-        // to match Chats: 0.35 -> 0.15, blur 28 -> 20; it was the
-        // single biggest violet bloom on the Companions page).
-        .background {
-            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius + 6, style: .continuous)
-                .fill(Color(hex: 0x8B3FD9).opacity(0.15))
-                .blur(radius: 20)
-        }
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 36, x: 0, y: 20)
+        // No purple halo behind the card (fix 2026-12-11 #9): the
+        // draft hero has no all-around glow — only the single top
+        // glare inside the photo. 1px white 16% inset border +
+        // deep shadow per draft .hero-card.
+        .overlay(
+            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+        )
         .shadow(color: VeloraRedesign.shadowDeep.opacity(0.8), radius: 16, x: 0, y: 8)
         .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
         .onTapGesture { onSelect(card, .detail) }
@@ -4875,18 +4879,14 @@ private struct CompanionGridCard: View {
         .aspectRatio(aspectRatio, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous))
-        // Violet top rim light (fix #7, dimmed 2026-12-11 #8 to match
-        // Chats: rim 0.35 -> 0.15, shadow 0.45/r34 -> 0.25/r12, the
-        // chat-row value) — so every grid card stops bathing the page
-        // in violet. Deep shadow untouched.
+        // No violet rim or violet shadow (fix 2026-12-11 #9): the
+        // draft .card has only the dark drop shadow + a 1px white
+        // 13% inset border. The per-card violet rim was what made
+        // the whole Companions page read bright violet and childish.
         .overlay(
             RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous)
-                .stroke(
-                    LinearGradient(colors: [Color(hex: 0xB678F0).opacity(0.15), .clear], startPoint: .top, endPoint: .center),
-                    lineWidth: 1
-                )
+                .strokeBorder(Color.white.opacity(0.13), lineWidth: 1)
         )
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
         .shadow(color: VeloraRedesign.shadowDeep.opacity(0.7), radius: 12, x: 0, y: 4)
     }
 
