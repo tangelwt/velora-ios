@@ -4049,7 +4049,7 @@ private struct DiscoverScreen: View {
                     }
                 }
                 if let nextPublicCursor {
-                    PublicFeedPageFooter(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
+                    PublicFeedAutoLoader(cursor: nextPublicCursor, failed: publicPagingFailed, load: loadPublicPage)
                 }
             }
             .padding(.bottom, 120)
@@ -4642,11 +4642,15 @@ private struct DiscoverVisibilityKey: PreferenceKey {
     }
 }
 
-/// "Load more" button (redesign 2026-12-10): pages load only on tap now —
-/// the old auto-load (.task on appear) is gone. The Retry branch is kept.
-/// The footer disappears while a page is loading because the root passes
-/// nextPublicCursor == nil until the load finishes.
-private struct PublicFeedPageFooter: View {
+/// Auto-loads every remaining page on appear (owner 2026-12-10: no more
+/// "Load more" tap — the whole public list shows at once). The `.task(id:)`
+/// chain fires once per cursor value: each loaded page updates
+/// `nextPublicCursor`, which re-fires the task for the next page until the
+/// cursor is nil. A failed page stops the chain (cursor unchanged, task does
+/// not re-fire) and leaves a Retry button in place. The root passes
+/// nextPublicCursor == nil while the first page is loading, so the loader
+/// never mounts mid-load and cannot stall on an in-flight guard.
+private struct PublicFeedAutoLoader: View {
     let cursor: String
     let failed: Bool
     let load: @MainActor (String) async -> Void
@@ -4663,19 +4667,17 @@ private struct PublicFeedPageFooter: View {
                     .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 14, x: 0, y: 6)
                     .buttonStyle(VeloraPressButtonStyle())
             } else {
-                Button { Task { await load(cursor) } } label: {
-                    Text("Load more")
-                        .font(VeloraRedesign.sans(15, .semibold))
-                        .foregroundStyle(VeloraRedesign.text)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .veloraGlass(in: Capsule())
-                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 14, x: 0, y: 6)
-                }
-                .buttonStyle(VeloraPressButtonStyle())
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .tint(VeloraRedesign.textSecondary)
             }
         }
         .padding(.vertical, 16)
+        .task(id: cursor) {
+            guard !failed else { return }
+            await load(cursor)
+        }
     }
 }
 
@@ -5781,7 +5783,7 @@ private struct PublicCompanionMarketScreen: View {
                 }
 
                 if let cursor = runtime.nextPublicCursor, !runtime.isLoadingPublicCompanions {
-                    PublicFeedPageFooter(cursor: cursor, failed: runtime.publicPagingFailed) { cursor in
+                    PublicFeedAutoLoader(cursor: cursor, failed: runtime.publicPagingFailed) { cursor in
                         await runtime.loadNextPublicPage(cursor)
                     }
                 }
@@ -6963,20 +6965,14 @@ private struct CreateCompanionScreen: View {
                             .font(VeloraRedesign.display(23, .semibold))
                             .foregroundStyle(VeloraRedesign.text)
                     }
-                    if step == .visualStyle {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: 3), spacing: 11) {
-                            ForEach(section.options) { option in
-                                CreateOptionTile(option: option, isSelected: isSelected(option, selected: selected)) {
-                                    onSelect(option.title)
-                                }
-                            }
-                        }
-                    } else {
-                        VStack(spacing: 11) {
-                            ForEach(section.options) { option in
-                                CreateOptionRow(option: option, isSelected: isSelected(option, selected: selected)) {
-                                    onSelect(option.title)
-                                }
+                    // Owner 2026-12-10: every step picks by photo — the
+                    // text-row menu ("一级菜单") is gone. All option steps
+                    // render the same 3-column photo-tile grid the Visual
+                    // Style step used to have alone.
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: 3), spacing: 11) {
+                        ForEach(section.options) { option in
+                            CreateOptionTile(option: option, isSelected: isSelected(option, selected: selected)) {
+                                onSelect(option.title)
                             }
                         }
                     }
@@ -6986,9 +6982,9 @@ private struct CreateCompanionScreen: View {
     }
 
     private func vibeSection(options: [CreationOption]) -> some View {
-        VStack(spacing: 11) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: 3), spacing: 11) {
             ForEach(options) { option in
-                CreateOptionRow(option: option, isSelected: selectedVibeTags.contains(option.title)) {
+                CreateOptionTile(option: option, isSelected: selectedVibeTags.contains(option.title)) {
                     if option.title == "Custom" {
                         customStepText = ""
                         customStepTarget = .vibeTags
@@ -7602,45 +7598,77 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "Writer": return CreationOptionArt(imageName: "velora_aria", symbol: "square.and.pencil")
     case "CEO": return CreationOptionArt(imageName: "velora_valentina", symbol: "briefcase.fill")
     case "Rockstar": return CreationOptionArt(imageName: "velora_sua", symbol: "music.note")
-    case "Tattoo Artist": return CreationOptionArt(imageName: "velora_kael", symbol: "paintbrush.fill")
-    case "Bartender": return CreationOptionArt(imageName: "velora_vivienne", symbol: "wineglass.fill")
+    case "Tattoo Artist": return CreationOptionArt(imageName: "velora_hadria", symbol: "paintbrush.fill")
+    case "Bartender": return CreationOptionArt(imageName: "velora_jovana", symbol: "wineglass.fill")
     // Origin — fantasy origins with a matching portrait.
     case "Vampire": return CreationOptionArt(imageName: "velora_dante", symbol: "moon.fill")
     case "Witch": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
-    // Everything else: gradient + SF Symbol, never emoji.
+    // Gender — a face that presents that way.
+    case "Female": return CreationOptionArt(imageName: "velora_chloe", symbol: "person.fill")
+    case "Male": return CreationOptionArt(imageName: "velora_rowan", symbol: "person.fill")
+    case "Trans Femme": return CreationOptionArt(imageName: "velora_aria", symbol: "person.fill")
+    case "Trans Masc": return CreationOptionArt(imageName: "velora_ren", symbol: "person.fill")
+    case "Non-binary": return CreationOptionArt(imageName: "velora_lyra", symbol: "person.2.fill")
+    // Heritage — best-fit bundled portrait for each (owner 2026-12-10:
+    // every option gets its photo; correct the table if a face reads wrong).
+    case "White": return CreationOptionArt(imageName: "velora_elise", symbol: "globe")
+    case "East Asian": return CreationOptionArt(imageName: "velora_sua", symbol: "globe")
+    case "Black": return CreationOptionArt(imageName: "velora_jovana", symbol: "globe")
+    case "Latina": return CreationOptionArt(imageName: "velora_carmen", symbol: "globe")
+    case "South Asian": return CreationOptionArt(imageName: "velora_amira", symbol: "globe")
+    case "Middle Eastern": return CreationOptionArt(imageName: "velora_laurel", symbol: "moon.stars.fill")
+    // Age — youngest face to most mature face in the bundle.
+    case "18-21": return CreationOptionArt(imageName: "velora_dahlia", symbol: "hourglass")
+    case "22-27": return CreationOptionArt(imageName: "velora_sua", symbol: "hourglass")
+    case "28-35": return CreationOptionArt(imageName: "velora_valentina", symbol: "hourglass")
+    case "36-45": return CreationOptionArt(imageName: "velora_carmen", symbol: "hourglass")
+    case "45+": return CreationOptionArt(imageName: "velora_vivienne", symbol: "hourglass")
+    // Build — faces whose picture carries the build (all tiles are
+    // head-and-shoulders crops; these are best-fit, not measurements).
+    case "Petite": return CreationOptionArt(imageName: "velora_nina", symbol: "figure.walk")
+    case "Slim": return CreationOptionArt(imageName: "velora_chloe", symbol: "figure.walk")
+    case "Athletic": return CreationOptionArt(imageName: "velora_haru", symbol: "figure.walk")
+    case "Curvy": return CreationOptionArt(imageName: "velora_emilia", symbol: "figure.walk")
+    case "Pear": return CreationOptionArt(imageName: "velora_jovana", symbol: "figure.walk")
+    case "Hourglass": return CreationOptionArt(imageName: "velora_seraphine", symbol: "figure.walk")
+    case "Full-figured": return CreationOptionArt(imageName: "velora_renata", symbol: "figure.walk")
+    case "Tall & Lean": return CreationOptionArt(imageName: "velora_elise", symbol: "figure.walk")
+    // Vibe / Dynamic — the character whose picture carries the feeling.
+    case "Clingy": return CreationOptionArt(imageName: "velora_yuki", symbol: "heart.fill")
+    case "Touch-Starved": return CreationOptionArt(imageName: "velora_nina", symbol: "heart.fill")
+    case "Switch": return CreationOptionArt(imageName: "velora_morgana", symbol: "arrow.left.arrow.right")
+    case "Sarcastic": return CreationOptionArt(imageName: "velora_ruby", symbol: "quote.bubble.fill")
+    case "Chaotic Wild Card": return CreationOptionArt(imageName: "velora_kael", symbol: "bolt.fill")
+    case "Secret Romance": return CreationOptionArt(imageName: "velora_seraphine", symbol: "moon.stars.fill")
+    case "Girlfriend Experience": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
+    case "Slow Burn": return CreationOptionArt(imageName: "velora_aria", symbol: "flame.fill")
+    case "Friends to Lovers": return CreationOptionArt(imageName: "velora_haru", symbol: "person.2.fill")
+    case "Possessive Partner": return CreationOptionArt(imageName: "velora_valentina", symbol: "lock.fill")
+    case "Comfort & Cuddles": return CreationOptionArt(imageName: "velora_mei", symbol: "moon.fill")
+    case "Messy Chemistry": return CreationOptionArt(imageName: "velora_hadria", symbol: "bolt.fill")
+    case "Soulmate": return CreationOptionArt(imageName: "velora_lyra", symbol: "infinity")
+    case "Rival Crush": return CreationOptionArt(imageName: "velora_dante", symbol: "star.fill")
+    // Spice — innocent face to femme fatale.
+    case "Innocent": return CreationOptionArt(imageName: "velora_dahlia", symbol: "leaf.fill")
+    case "Sweet": return CreationOptionArt(imageName: "velora_chloe", symbol: "heart.fill")
+    case "Flirty": return CreationOptionArt(imageName: "velora_ruby", symbol: "star.fill")
+    case "Spicy": return CreationOptionArt(imageName: "velora_seraphine", symbol: "flame.fill")
+    // Role — the job, pictured.
+    case "Yoga Instructor": return CreationOptionArt(imageName: "velora_yuki", symbol: "leaf.fill")
+    case "Personal Trainer": return CreationOptionArt(imageName: "velora_minjun", symbol: "dumbbell.fill")
+    case "Detective": return CreationOptionArt(imageName: "velora_dorian", symbol: "magnifyingglass")
+    // Origin — fantasy origins with a matching portrait.
+    case "Human": return CreationOptionArt(imageName: "velora_renata", symbol: "person.fill")
+    case "Elf": return CreationOptionArt(imageName: "velora_lyra", symbol: "leaf.fill")
+    case "Space Royalty": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
+    // Visibility — public face vs private face.
+    case "Public": return CreationOptionArt(imageName: "velora_sua", symbol: "globe")
+    case "Private": return CreationOptionArt(imageName: "velora_elise", symbol: "lock.fill")
+    // No fitting photo in the bundle — gradient + SF Symbol, never emoji.
+    // (Comic: no comic-style art; Android Body / Digital AI: no robot/AI art.)
     case "Comic": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
-    case "Female", "Male", "Trans Femme", "Trans Masc", "Human": return CreationOptionArt(imageName: nil, symbol: "person.fill")
-    case "Non-binary": return CreationOptionArt(imageName: nil, symbol: "person.2.fill")
-    case "White", "East Asian", "Black", "Latina", "South Asian": return CreationOptionArt(imageName: nil, symbol: "globe")
-    case "Middle Eastern": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
-    case "18-21", "22-27", "28-35", "36-45", "45+": return CreationOptionArt(imageName: nil, symbol: "hourglass")
-    case "Petite", "Slim", "Athletic", "Curvy", "Pear", "Hourglass", "Full-figured", "Tall & Lean": return CreationOptionArt(imageName: nil, symbol: "figure.walk")
-    case "Clingy", "Touch-Starved": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
-    case "Switch": return CreationOptionArt(imageName: nil, symbol: "arrow.left.arrow.right")
-    case "Sarcastic": return CreationOptionArt(imageName: nil, symbol: "quote.bubble.fill")
-    case "Chaotic Wild Card": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
-    case "Secret Romance": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
-    case "Girlfriend Experience": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
-    case "Slow Burn": return CreationOptionArt(imageName: nil, symbol: "flame.fill")
-    case "Friends to Lovers": return CreationOptionArt(imageName: nil, symbol: "person.2.fill")
-    case "Possessive Partner": return CreationOptionArt(imageName: nil, symbol: "lock.fill")
-    case "Comfort & Cuddles": return CreationOptionArt(imageName: nil, symbol: "moon.fill")
-    case "Messy Chemistry": return CreationOptionArt(imageName: nil, symbol: "bolt.fill")
-    case "Soulmate": return CreationOptionArt(imageName: nil, symbol: "infinity")
-    case "Rival Crush": return CreationOptionArt(imageName: nil, symbol: "star.fill")
-    case "Innocent": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
-    case "Sweet": return CreationOptionArt(imageName: nil, symbol: "heart.fill")
-    case "Flirty": return CreationOptionArt(imageName: nil, symbol: "star.fill")
-    case "Spicy": return CreationOptionArt(imageName: nil, symbol: "flame.fill")
-    case "Yoga Instructor": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
-    case "Personal Trainer": return CreationOptionArt(imageName: nil, symbol: "dumbbell.fill")
-    case "Detective": return CreationOptionArt(imageName: nil, symbol: "magnifyingglass")
-    case "Elf": return CreationOptionArt(imageName: nil, symbol: "leaf.fill")
     case "Android Body": return CreationOptionArt(imageName: nil, symbol: "cpu")
     case "Digital AI": return CreationOptionArt(imageName: nil, symbol: "network")
-    case "Space Royalty": return CreationOptionArt(imageName: nil, symbol: "moon.stars.fill")
-    case "Public": return CreationOptionArt(imageName: nil, symbol: "globe")
-    case "Private": return CreationOptionArt(imageName: nil, symbol: "lock.fill")
     default: return CreationOptionArt(imageName: nil, symbol: "sparkles")
     }
 }
@@ -7689,57 +7717,6 @@ private struct CreateSelectionIndicator: View {
         .frame(width: 24, height: 24)
         .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.5) : .clear, radius: 14, x: 0, y: 6)
         .accessibilityHidden(true)
-    }
-}
-
-private struct CreateOptionRow: View {
-    let option: CreationOption
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 13) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(option.title))
-                        .font(VeloraRedesign.sans(15.5, .heavy))
-                        .foregroundStyle(VeloraRedesign.text)
-                    if let subtitle = option.subtitle {
-                        Text(LocalizedStringKey(subtitle))
-                            .font(VeloraRedesign.sans(12.5))
-                            .foregroundStyle(VeloraRedesign.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 0)
-                CreateSelectionIndicator(isSelected: isSelected)
-            }
-            .padding(.horizontal, 17)
-            .padding(.vertical, 14)
-            .background(
-                isSelected ? VeloraRedesign.optionSelectedTint : LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom),
-                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-            )
-            .shadow(color: .black.opacity(0.28), radius: 24, x: 0, y: 12)
-            .shadow(color: isSelected ? VeloraRedesign.shadowRose.opacity(0.45) : .clear, radius: 14, x: 0, y: 4)
-            .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.11)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(VeloraRedesign.rose.opacity(0.75), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .buttonStyle(VeloraPressButtonStyle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
