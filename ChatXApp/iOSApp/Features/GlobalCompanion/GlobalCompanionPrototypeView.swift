@@ -8803,9 +8803,10 @@ private struct ChatConvoScreen: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(VeloraRedesign.text)
                         .frame(width: 48, height: 48)
-                        .veloraGlass(in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .veloraGlass(in: Circle())
                 .accessibilityLabel("Attach photo")
                 HStack(spacing: 8) {
                     TextField("Message \(companion.callName)...", text: $inputText)
@@ -13273,31 +13274,7 @@ private struct MeScreen: View {
 
     private var identityBlock: some View {
         HStack(spacing: 15) {
-            PhotosPicker(selection: $selectedAvatarPhoto, matching: .images) {
-                ZStack(alignment: .bottomTrailing) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VeloraRedesign.card)
-                        if let avatarImage {
-                            Image(uiImage: avatarImage)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Image(systemName: "person")
-                                .font(.system(size: 26))
-                                .foregroundStyle(VeloraRedesign.textMuted)
-                        }
-                    }
-                    .veloraAvatar(size: 68)
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
-                        .background(VeloraPalette.primary, in: Circle())
-                        .overlay(Circle().stroke(VeloraRedesign.background, lineWidth: 2.5))
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Change profile photo")
+            profilePhotoButton
             VStack(alignment: .leading, spacing: 3) {
                 Button {
                     nameDraft = auth.displayName ?? ""
@@ -13335,6 +13312,40 @@ private struct MeScreen: View {
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 20)
+    }
+
+    private var profilePhotoButton: some View {
+        let photo = avatarImage
+
+        return PhotosPicker(selection: $selectedAvatarPhoto, matching: .images) {
+            ZStack {
+                VeloraRedesign.card
+                if let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "person")
+                        .font(.system(size: 26))
+                        .foregroundStyle(VeloraRedesign.textMuted)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipped()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .veloraAvatar(size: 68)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(VeloraPalette.primary, in: Circle())
+                .overlay(Circle().stroke(VeloraRedesign.background, lineWidth: 2.5))
+                .allowsHitTesting(false)
+        }
+        .accessibilityLabel("Change profile photo")
     }
 
     private var accountMenu: some View {
