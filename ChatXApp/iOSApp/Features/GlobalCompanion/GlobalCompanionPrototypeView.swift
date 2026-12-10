@@ -9559,7 +9559,7 @@ private struct VeloraChatBubbleSurface: View {
     /// shot — photo faintly shows through, white text stays
     /// readable. Defaults to false so Live keeps its approved
     /// white 0.10 surface.
-    let dark: Bool = false
+    var dark: Bool = false
     static let userText = Color(hex: 0x33101F)
 
     var body: some View {
