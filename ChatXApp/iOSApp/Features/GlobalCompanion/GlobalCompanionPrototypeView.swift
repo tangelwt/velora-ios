@@ -6016,26 +6016,37 @@ private struct CreateCompanionScreen: View {
         .onChange(of: selectedPhotoItem) { _, item in
             Task { await loadAvatar(from: item) }
         }
-        .alert("Custom Archetype", isPresented: $showingCustomArchetypeInput) {
-            TextField("Enter archetype", text: $customArchetypeText)
-            Button("Done") {
-                commitCustomArchetype()
-            }
-            Button("Cancel", role: .cancel) {
-                customArchetypeText = ""
-            }
-        } message: {
-            Text("Name the role type you want.")
+        .sheet(isPresented: $showingCustomArchetypeInput) {
+            CustomInputSheet(
+                title: String(localized: "Custom Archetype"),
+                subtitle: String(localized: "Name the role type you want."),
+                placeholder: String(localized: "Enter archetype"),
+                text: $customArchetypeText,
+                onDone: {
+                    commitCustomArchetype()
+                    showingCustomArchetypeInput = false
+                },
+                onCancel: {
+                    customArchetypeText = ""
+                    showingCustomArchetypeInput = false
+                }
+            )
         }
-        .alert(customStepAlertTitle, isPresented: Binding(
+        .sheet(isPresented: Binding(
             get: { customStepTarget != nil },
             set: { if !$0 { customStepTarget = nil } }
         )) {
-            TextField(String(localized: "Type your own"), text: $customStepText)
-            Button(String(localized: "Done")) { commitCustomStep() }
-            Button(String(localized: "Cancel"), role: .cancel) { customStepText = "" }
-        } message: {
-            Text(String(localized: "Describe it in a few words."))
+            CustomInputSheet(
+                title: customStepAlertTitle,
+                subtitle: String(localized: "Describe it in a few words."),
+                placeholder: String(localized: "Type your own"),
+                text: $customStepText,
+                onDone: { commitCustomStep() },
+                onCancel: {
+                    customStepText = ""
+                    customStepTarget = nil
+                }
+            )
         }
         .fullScreenCover(isPresented: $isViewingAvatarFullscreen) {
             avatarFullscreenViewer
@@ -7048,6 +7059,88 @@ private struct CreateCompanionScreen: View {
         customStepText = ""
         customStepTarget = nil
         scheduleAutoAdvance()
+    }
+
+    /// Bottom-sheet replacement for the two native custom-input alerts
+    /// (Custom Archetype + per-step Custom). A native `.alert` only offers
+    /// a single-line TextField in a small window, so long custom text was
+    /// unreadable; this sheet uses a scrolling multi-line TextEditor on a
+    /// dark velvet glass card, matching the redesign. Done/Cancel keep the
+    /// old behaviour: Done runs the same commit, Cancel clears the text.
+    private struct CustomInputSheet: View {
+        let title: String
+        let subtitle: String
+        let placeholder: String
+        @Binding var text: String
+        let onDone: () -> Void
+        let onCancel: () -> Void
+
+        @FocusState private var editorFocused: Bool
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title)
+                    .font(VeloraRedesign.display(28, .semibold))
+                    .foregroundStyle(VeloraRedesign.text)
+                Text(subtitle)
+                    .font(VeloraRedesign.sans(15, .medium))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
+                ZStack(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(placeholder)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(VeloraRedesign.textMuted)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+                    }
+                    TextEditor(text: $text)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .tint(VeloraRedesign.rose)
+                        .scrollContentBackground(.hidden)
+                        .focused($editorFocused)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                }
+                .frame(minHeight: 160)
+                .veloraGlass(in: RoundedRectangle(cornerRadius: 22))
+                HStack {
+                    Spacer()
+                    Text("\(text.count)")
+                        .font(VeloraRedesign.sans(12, .medium))
+                        .foregroundStyle(VeloraRedesign.textMuted)
+                }
+                HStack(spacing: 12) {
+                    Button { onCancel() } label: {
+                        Text(String(localized: "Cancel"))
+                            .font(VeloraRedesign.sans(15.5, .heavy))
+                            .foregroundStyle(VeloraRedesign.text)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .veloraPanel(in: Capsule())
+                    }
+                    .buttonStyle(VeloraPressButtonStyle())
+                    Button { onDone() } label: {
+                        Text(String(localized: "Done"))
+                            .font(VeloraRedesign.sans(15.5, .heavy))
+                            .foregroundStyle(VeloraRedesign.ctaText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(VeloraRedesign.ctaGradientGloss, in: Capsule())
+                            .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                            .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
+                    }
+                    .buttonStyle(VeloraPressButtonStyle())
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+            .presentationDetents([.medium, .large])
+            .presentationBackground(VeloraRedesign.background2)
+            .onAppear { editorFocused = true }
+        }
     }
 
     private var customStepAlertTitle: String {
