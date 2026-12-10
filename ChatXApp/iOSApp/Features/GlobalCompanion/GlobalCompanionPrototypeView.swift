@@ -4393,10 +4393,11 @@ private struct DiscoverScreen: View {
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
-                // Violet bottom glow (fix #7): keeps the name/tags legible
-                // on any photo and adds the design's purple edge light.
+                // Violet bottom glow (fix #7, dimmed 2026-12-11 #8 to
+                // match Chats: 0.30 -> 0.15; the dark scrim below does
+                // the legibility work, the violet was washing the page).
                 LinearGradient(
-                    colors: [Color(hex: 0x8B3FD9).opacity(0.30), .clear],
+                    colors: [Color(hex: 0x8B3FD9).opacity(0.15), .clear],
                     startPoint: .bottom, endPoint: .top
                 )
                 VStack(alignment: .leading, spacing: 10) {
@@ -4481,14 +4482,15 @@ private struct DiscoverScreen: View {
         .aspectRatio(1.0, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
-        // Purple halo behind the card (fix #7): blurred violet rounded
-        // rect attached after clipShape so the glow spills past the edges.
+        // Purple halo behind the card (fix #7, dimmed 2026-12-11 #8
+        // to match Chats: 0.35 -> 0.15, blur 28 -> 20; it was the
+        // single biggest violet bloom on the Companions page).
         .background {
             RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius + 6, style: .continuous)
-                .fill(Color(hex: 0x8B3FD9).opacity(0.35))
-                .blur(radius: 28)
+                .fill(Color(hex: 0x8B3FD9).opacity(0.15))
+                .blur(radius: 20)
         }
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.55), radius: 60, x: 0, y: 34)
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 36, x: 0, y: 20)
         .shadow(color: VeloraRedesign.shadowDeep.opacity(0.8), radius: 16, x: 0, y: 8)
         .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
         .onTapGesture { onSelect(card, .detail) }
@@ -4873,16 +4875,18 @@ private struct CompanionGridCard: View {
         .aspectRatio(aspectRatio, contentMode: .fit)
         .background(VeloraRedesign.card)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous))
-        // Violet top rim light (fix #7): the card edge catches purple
-        // light while scrolling, instead of a flat dark edge.
+        // Violet top rim light (fix #7, dimmed 2026-12-11 #8 to match
+        // Chats: rim 0.35 -> 0.15, shadow 0.45/r34 -> 0.25/r12, the
+        // chat-row value) — so every grid card stops bathing the page
+        // in violet. Deep shadow untouched.
         .overlay(
             RoundedRectangle(cornerRadius: VeloraRedesign.cardRadius, style: .continuous)
                 .stroke(
-                    LinearGradient(colors: [Color(hex: 0xB678F0).opacity(0.35), .clear], startPoint: .top, endPoint: .center),
+                    LinearGradient(colors: [Color(hex: 0xB678F0).opacity(0.15), .clear], startPoint: .top, endPoint: .center),
                     lineWidth: 1
                 )
         )
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 34, x: 0, y: 18)
+        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
         .shadow(color: VeloraRedesign.shadowDeep.opacity(0.7), radius: 12, x: 0, y: 4)
     }
 
@@ -4909,7 +4913,9 @@ private struct CompanionGridCard: View {
                         .lineLimit(1)
                 }
                 if let usageCount, usageCount >= usageDisplayThreshold {
-                    Label("\(Self.compactCount(usageCount)) chats", systemImage: "heart.fill")
+                    // Chats count, not likes: double-bubble icon (fix
+                    // 2026-12-11 #8). Favorite heart buttons untouched.
+                    Label("\(Self.compactCount(usageCount)) chats", systemImage: "bubble.left.and.bubble.right")
                         .font(VeloraRedesign.sans(11, .bold))
                         .foregroundStyle(Color(hex: 0xFFD9E6))
                         .padding(.top, 4)
@@ -9497,16 +9503,15 @@ private struct VeloraChatBubbleSurface: View {
                 .overlay(shape.fill(VeloraRedesign.topGloss))
                 .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 14, x: 0, y: 6)
         } else {
-            // Companion bubble (fix 2026-12-10 #6): deep translucent
-            // fill so the base colour shows through, 1px white .11
-            // border, top gloss — the chat-list row standard, inlined
-            // here because the bubble shape differs per side. Violet
-            // glow kept. Own rose bubble untouched.
+            // Companion bubble (fix 2026-12-11 #8): identical to the
+            // Live bubble surface — flat white 0.10 fill, no gloss, no
+            // border, no violet shadow. The old gradient + top gloss +
+            // white border + violet halo read purple over the ambient
+            // background; Live's flat fill over its dimmed shade reads
+            // clean, so the conversation bubble now uses the same
+            // surface. Own rose bubble untouched.
             shape
-                .fill(LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.028)], startPoint: .top, endPoint: .bottom))
-                .overlay(shape.fill(VeloraRedesign.topGloss))
-                .overlay(shape.stroke(.white.opacity(0.11), lineWidth: 1))
-                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
+                .fill(Color.white.opacity(0.10))
         }
     }
 }
