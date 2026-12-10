@@ -6121,26 +6121,12 @@ private struct CreateCompanionScreen: View {
         .padding(.horizontal, 20)
     }
 
+    // Big title follows the system language: `step.title` is already
+    // localized via String(localized:) (see CreationStep.title), so the
+    // title reads Chinese on a Chinese system and English on an English
+    // one — never hardcoded to a single language.
     private var wizardTitle: some View {
-        Group {
-            switch step {
-            case .archetype: Text("性格原型")
-            case .visualStyle: Text("视觉风格")
-            case .heritage: Text("族裔")
-            case .ageRange: Text("年龄")
-            case .bodyType: Text("体型")
-            case .vibeTags: Text("气质")
-            case .relationshipDynamic: Text("动态")
-            case .spiceLevel: Text("火辣")
-            case .voice: Text("声音")
-            case .role: Text("角色")
-            case .fantasyOrigin: Text("起源")
-            case .visibility: Text("可见性")
-            case .advanced: Text("高级")
-            case .profile: Text("完成")
-            case .genderIdentity: Text("身份")
-            }
-        }
+        Text(step.title)
         .font(VeloraRedesign.display(36, .semibold))
         .foregroundStyle(VeloraRedesign.text)
         .minimumScaleFactor(0.70)
@@ -6149,7 +6135,7 @@ private struct CreateCompanionScreen: View {
     }
 
     /// Visual-only progress (derived from `step`, no state/logic):
-    /// "STEP n OF 15" + step name, 7pt track, gold→rose→violet fill
+    /// "STEP n OF 15", 7pt track, gold→rose→violet fill
     /// with top gloss and rose glow (checklist §4.1).
     private static let progressFillGradient = LinearGradient(
         colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
@@ -6163,11 +6149,6 @@ private struct CreateCompanionScreen: View {
                     .font(VeloraRedesign.sans(12, .bold))
                     .tracking(1.2)
                     .foregroundStyle(VeloraRedesign.textMuted)
-                Spacer()
-                Text(step.title.uppercased())
-                    .font(VeloraRedesign.sans(12, .bold))
-                    .tracking(0.72)
-                    .foregroundStyle(VeloraRedesign.rose)
             }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {

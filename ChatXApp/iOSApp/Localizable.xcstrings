@@ -2446,6 +2446,12 @@
             "value" : "Avançado"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高级"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2479,6 +2485,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Idade"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "年龄"
           }
         },
         "zh-Hant" : {
@@ -2764,6 +2776,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arquétipo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "性格原型"
           }
         },
         "zh-Hant" : {
@@ -3391,6 +3409,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Corpo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "体型"
           }
         },
         "zh-Hant" : {
@@ -6299,6 +6323,12 @@
             "value" : "Dinâmico"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动态"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -7347,6 +7377,12 @@
             "value" : "Concluir"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -8255,6 +8291,12 @@
             "value" : "Origem"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "族裔"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -9058,6 +9100,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Identidade"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "身份"
           }
         },
         "zh-Hant" : {
@@ -12017,6 +12065,12 @@
             "value" : "Origem"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起源"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -14389,6 +14443,12 @@
             "value" : "Profissão"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -15854,6 +15914,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ousadia"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "火辣"
           }
         },
         "zh-Hant" : {
@@ -18113,6 +18179,12 @@
             "value" : "Vibe"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "气质"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -18286,6 +18358,12 @@
             "value" : "Visibilidade"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可见性"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -18321,6 +18399,12 @@
             "value" : "Estilo visual"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视觉风格"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -18353,6 +18437,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Voz"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "声音"
           }
         },
         "zh-Hant" : {
