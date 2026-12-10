@@ -8846,7 +8846,7 @@ private struct ChatConvoScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .frame(minWidth: 180)
-                    .background(VeloraChatBubbleSurface(fromUser: false))
+                    .background(VeloraChatBubbleSurface(fromUser: false, dark: true))
                     .contextMenu {
                         Button {
                             UIPasteboard.general.string = message.textContent
@@ -8949,7 +8949,7 @@ private struct ChatConvoScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(VeloraChatBubbleSurface(fromUser: message.fromUser))
+        .background(VeloraChatBubbleSurface(fromUser: message.fromUser, dark: !message.fromUser))
         // Energy price tag on the bubble's top-left corner (owner spec
         // 2026-07-16): always visible on voice-playable AI bubbles so the
         // playback value is communicated up front; the first actually-charged
@@ -9554,6 +9554,12 @@ struct FigmaChatMessage: Identifiable, Codable {
 
 private struct VeloraChatBubbleSurface: View {
     let fromUser: Bool
+    /// Conversation-only dark variant (2026-12-11 #10): black
+    /// semi-transparent fill matching the owner's Ruby reference
+    /// shot — photo faintly shows through, white text stays
+    /// readable. Defaults to false so Live keeps its approved
+    /// white 0.10 surface.
+    let dark: Bool = false
     static let userText = Color(hex: 0x33101F)
 
     var body: some View {
@@ -9568,6 +9574,15 @@ private struct VeloraChatBubbleSurface: View {
                 .fill(VeloraRedesign.ctaGradientGloss)
                 .overlay(shape.fill(VeloraRedesign.topGloss))
                 .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 14, x: 0, y: 6)
+        } else if dark {
+            // Conversation companion bubble (fix 2026-12-11 #10):
+            // black semi-transparent fill per the owner's Ruby
+            // reference shot — dark enough for white text, sheer
+            // enough for the photo to show through. No gloss, no
+            // border, no violet shadow. Live keeps the white 0.10
+            // surface (dark defaults to false there).
+            shape
+                .fill(Color.black.opacity(0.60))
         } else {
             // Companion bubble (fix 2026-12-11 #8): identical to the
             // Live bubble surface — flat white 0.10 fill, no gloss, no
