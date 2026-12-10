@@ -140,6 +140,10 @@ struct GlobalCompanionPrototypeRootView: View {
                     Spacer()
                     VeloraTabBar(active: activeTab, unreadCount: unreadChatCount, onChange: handleTabChange)
                 }
+                // Fix 2026-12-10 #4: bar bottom ~16pt from the screen
+                // bottom, not safe-area + 16pt (~50pt). Height, capsule
+                // style, entries and selected state are unchanged.
+                .ignoresSafeArea(.container, edges: .bottom)
             }
 
             if showWelcomeGift {
@@ -2563,26 +2567,29 @@ private enum VeloraRedesign {
         ],
         startPoint: .top, endPoint: .bottom
     )
-    /// Top-right rose light: 420×300 at 88% -6%, rose #F092B8 at 34%,
-    /// fading to transparent at 64%. SwiftUI radial gradients are
-    /// circular, so the 420px side sets the radius.
+    /// Top-right rose light: 340×300 at 88% -6%, rose #F092B8 at 20%,
+    /// fading to transparent at 58%. SwiftUI radial gradients are
+    /// circular, so the 340px side sets the radius. Dimmed + shrunk
+    /// 2026-12-10 (#1): the draft values read brighter and fuller on
+    /// device than in CSS, so the Companions page looked washed-out
+    /// violet next to Chats. Base token untouched.
     static let ambientTopGlow = RadialGradient(
         gradient: Gradient(stops: [
-            .init(color: Color(hex: 0xF092B8).opacity(0.34), location: 0.0),
-            .init(color: .clear, location: 0.64),
+            .init(color: Color(hex: 0xF092B8).opacity(0.20), location: 0.0),
+            .init(color: .clear, location: 0.58),
             .init(color: .clear, location: 1.0)
         ]),
-        center: UnitPoint(x: 0.88, y: -0.06), startRadius: 0, endRadius: 420
+        center: UnitPoint(x: 0.88, y: -0.06), startRadius: 0, endRadius: 340
     )
-    /// Left violet wash: 380×340 at -18% 30%, violet #C792E8 at 26%,
-    /// fading to transparent at 62%.
+    /// Left violet wash: 320×340 at -18% 30%, violet #C792E8 at 15%,
+    /// fading to transparent at 58% (dimmed + shrunk 2026-12-10, #1).
     static let ambientMidGlow = RadialGradient(
         gradient: Gradient(stops: [
-            .init(color: Color(hex: 0xC792E8).opacity(0.26), location: 0.0),
-            .init(color: .clear, location: 0.62),
+            .init(color: Color(hex: 0xC792E8).opacity(0.15), location: 0.0),
+            .init(color: .clear, location: 0.58),
             .init(color: .clear, location: 1.0)
         ]),
-        center: UnitPoint(x: -0.18, y: 0.30), startRadius: 0, endRadius: 380
+        center: UnitPoint(x: -0.18, y: 0.30), startRadius: 0, endRadius: 320
     )
     /// CTA gloss: 5-stop rose gradient, brightest at the top.
     static let ctaGradientGloss = LinearGradient(
@@ -2695,7 +2702,12 @@ private struct VeloraEnergyPill: View {
     let balance: Int
     let onNavigate: (VeloraScreen) -> Void
 
-    private var showsUpgrade: Bool { !isPro && balance <= 0 }
+    /// Unsubscribed users always see gold "升级" -> paywall, even when
+    /// they still hold Energy (fix 2026-12-10 #8 — the old rule showed
+    /// the balance and routed to the Energy store whenever balance > 0).
+    /// `isPro` is the caller's definition (trial Pro counts as not-Pro,
+    /// unchanged); subscribed users keep balance / "0 +" behaviour.
+    private var showsUpgrade: Bool { !isPro }
 
     var body: some View {
         Button { onNavigate(showsUpgrade ? .paywall : .creditsStore) } label: {
@@ -2725,8 +2737,11 @@ private struct VeloraEnergyPill: View {
             }
             .font(VeloraRedesign.sans(13, .heavy))
             .foregroundStyle(VeloraRedesign.energyText)
-            .padding(.horizontal, showsUpgrade ? 16 : 13)
-            .frame(minWidth: showsUpgrade ? 96 : 70, minHeight: 32)
+            // 42pt tall to match the 42pt search button beside it, and
+            // wider than before (fix 2026-12-10 #3). Gold gradient,
+            // shadow and copy are the draft `.smart-pill.is-upgrade`.
+            .padding(.horizontal, showsUpgrade ? 20 : 16)
+            .frame(minWidth: showsUpgrade ? 108 : 80, minHeight: 42)
             .background {
                 Capsule()
                     .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
@@ -4009,7 +4024,7 @@ private struct DiscoverScreen: View {
                 } else {
                     if let hero = featuredCard {
                         VStack(alignment: .leading, spacing: 11) {
-                            sectionHeading("Featured", trailing: "推荐位 · 方形大图")
+                            sectionHeading("Featured")
                             featuredHero(hero)
                         }
                         .padding(.horizontal, 18)
@@ -4022,7 +4037,7 @@ private struct DiscoverScreen: View {
                             .padding(.horizontal, 18)
                             .padding(.bottom, 20)
                     }
-                    sectionHeading("All companions", trailing: "全部公开角色 · 继续下滑")
+                    sectionHeading("All companions")
                         .padding(.horizontal, 18)
                         .padding(.bottom, 12)
                     if gridCards.isEmpty && nextPublicCursor == nil {
@@ -4348,7 +4363,7 @@ private struct DiscoverScreen: View {
     /// grid, 3:3.8 cards, 14pt spacing (redesign 2026-12-10).
     private var showcaseSection: some View {
         VStack(alignment: .leading, spacing: 11) {
-            sectionHeading("Tonight's picks", trailing: "展示位 × 4 · HOT / NEW")
+            sectionHeading("Tonight's picks")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(showcaseCards) { card in
                     companionCell(card, aspectRatio: 3.0 / 3.8, badge: showcaseBadge(for: card))
@@ -8112,9 +8127,16 @@ private struct ChatListScreen: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 13)
-            .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            // Draft `.chat-row` (fix 2026-12-10 #2): deep translucent fill
+            // + 1px grey-white border + top gloss, no milky glass fill.
+            .veloraPanel(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
-                // Unread rows get a rose-gold rim on top of the glass rim.
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(VeloraRedesign.topGloss)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                // Unread rows get a rose-gold rim on top of the panel border.
                 if proactiveInbox.hasUnreadMessages(for: companion.id) {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(VeloraRedesign.rose.opacity(0.45), lineWidth: 1)
@@ -8450,7 +8472,8 @@ private struct ChatConvoScreen: View {
     /// decorative "remembers you" line (owner decision 2026-07-16). Cyan to
     /// match the Energy branding used in the store and Me page.
     private var energyBalancePill: some View {
-        Button { onNavigate(.creditsStore) } label: {
+        // Same routing rule as the top-bar pill (fix 2026-12-10 #8).
+        Button { onNavigate(runtime.tier == .pro && !runtime.isTrialPro ? .creditsStore : .paywall) } label: {
             HStack(spacing: 4) {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 10))
@@ -9495,11 +9518,15 @@ private struct VeloraChatBubbleSurface: View {
                 .overlay(shape.fill(VeloraRedesign.topGloss))
                 .shadow(color: VeloraRedesign.shadowRose.opacity(0.35), radius: 14, x: 0, y: 6)
         } else {
-            // Companion bubble: liquid glass — same layers as
-            // VeloraGlass, inlined here because the bubble shape
-            // differs per side — plus a violet glow.
-            Color.clear
-                .veloraGlass(in: shape)
+            // Companion bubble (fix 2026-12-10 #6): deep translucent
+            // fill so the base colour shows through, 1px white .11
+            // border, top gloss — the chat-list row standard, inlined
+            // here because the bubble shape differs per side. Violet
+            // glow kept. Own rose bubble untouched.
+            shape
+                .fill(LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.028)], startPoint: .top, endPoint: .bottom))
+                .overlay(shape.fill(VeloraRedesign.topGloss))
+                .overlay(shape.stroke(.white.opacity(0.11), lineWidth: 1))
                 .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
         }
     }
@@ -10045,6 +10072,21 @@ private struct Live2DRoomScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
 
+            // Draft `.live-existing .shade` (fix 2026-12-10 #7): top
+            // scrim for the top bar, clear middle, deep bottom scrim
+            // for the composer/tray — verbatim draft gradient.
+            LinearGradient(
+                stops: [
+                    .init(color: Color(hex: 0x0A0410).opacity(0.50), location: 0.0),
+                    .init(color: .clear, location: 0.26),
+                    .init(color: .clear, location: 0.52),
+                    .init(color: Color(hex: 0x0A0410).opacity(0.92), location: 0.96)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
             VStack(spacing: 0) {
                 liveTopBar
                 Spacer()
@@ -10176,8 +10218,9 @@ private struct Live2DRoomScreen: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        // Midnight Rose reskin (2026-12-10): liquid glass + violet shadow.
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Deep translucent panel (fix 2026-12-10 #7): draft live glass
+        // rgba(24,10,34,.52) instead of milky ultraThinMaterial.
+        .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.52), bottom: Color(hex: 0x180A22).opacity(0.52))
         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
     }
 
@@ -10198,9 +10241,9 @@ private struct Live2DRoomScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    // Midnight Rose reskin (2026-12-10): liquid glass tile
-                    // + violet shadow, replacing the flat black tile.
-                    .veloraGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    // Deep translucent panel (fix 2026-12-10 #7): draft
+                    // live glass rgba(24,10,34,.52), not milky glass.
+                    .veloraPanel(in: RoundedRectangle(cornerRadius: 12, style: .continuous), top: Color(hex: 0x180A22).opacity(0.52), bottom: Color(hex: 0x180A22).opacity(0.52))
                     .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                 }
                 .buttonStyle(VeloraPressButtonStyle())
@@ -10224,7 +10267,9 @@ private struct Live2DRoomScreen: View {
                     .tint(VeloraRedesign.rose)
                     .padding(.horizontal, 14)
                     .frame(height: 40)
-                    .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // Deep translucent panel (fix 2026-12-10 #7): draft
+                    // .live-input rgba(24,10,34,.55).
+                    .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.55), bottom: Color(hex: 0x180A22).opacity(0.55))
                     .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                     .onSubmit { sendTyped() }
             } else {
@@ -10248,7 +10293,9 @@ private struct Live2DRoomScreen: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // Deep translucent panel (fix 2026-12-10 #7): draft
+                // .live-input rgba(24,10,34,.55).
+                .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.55), bottom: Color(hex: 0x180A22).opacity(0.55))
                 .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -10263,7 +10310,9 @@ private struct Live2DRoomScreen: View {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? VeloraRedesign.textMuted : VeloraRedesign.ctaText)
-                        .frame(width: 36, height: 36)
+                        // 42pt send button (fix 2026-12-10 #7): draft
+                        // `.live-input .send{width:42px;height:42px}`.
+                        .frame(width: 42, height: 42)
                         .background(
                             inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradientGloss),
                             in: Circle()
@@ -11028,6 +11077,16 @@ private struct VideoStatusPanel: View {
     }
 }
 
+/// One-shot View-layer handoff, MeProCard price tap -> PaywallScreen
+/// (fix 2026-12-10 #9): which plan the user tapped (0 = Yearly,
+/// 1 = Monthly, matching PaywallPlan.seed order). The paywall consumes
+/// it on appear and resets it to 0, so every other paywall open keeps
+/// the Yearly default. No navigation/enum/signature change — the router
+/// still only sees `.subscription`.
+private enum PaywallPlanHandoff {
+    static var initialSelectedPlan = 0
+}
+
 private struct PaywallScreen: View {
     let runtime: VeloraRuntimeState
     let onClose: () -> Void
@@ -11079,6 +11138,13 @@ private struct PaywallScreen: View {
                 VeloraRedesign.ambientMidGlow
             }
             .ignoresSafeArea()
+        }
+        // Consume the MeProCard plan handoff (fix 2026-12-10 #9): a
+        // price tap pre-selects that plan; every other open keeps the
+        // Yearly default (handoff resets to 0 after being read).
+        .onAppear {
+            selected = PaywallPlanHandoff.initialSelectedPlan
+            PaywallPlanHandoff.initialSelectedPlan = 0
         }
     }
 
@@ -13160,7 +13226,17 @@ private struct MeProCard: View {
 
     private func priceOption(price: String, note: String, isYearly: Bool) -> some View {
         let isSelected = selectedYearly == isYearly
-        return Button { selectedYearly = isYearly } label: {
+        // Nested-button fix (fix 2026-12-10 #9): the inner price button
+        // used to swallow the tap (select only, never navigated). Now a
+        // price tap selects that plan, hands it to the paywall, and opens
+        // the subscription page — tap price = select + navigate. The
+        // outer card button does not fire for taps on the price
+        // (innermost button wins), so there is no double navigation.
+        return Button {
+            selectedYearly = isYearly
+            PaywallPlanHandoff.initialSelectedPlan = isYearly ? 0 : 1
+            onNavigate(.subscription)
+        } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(price)
                     .font(VeloraRedesign.sans(19, .bold))
