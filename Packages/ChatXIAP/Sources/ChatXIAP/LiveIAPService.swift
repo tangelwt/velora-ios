@@ -52,8 +52,17 @@ public final actor LiveIAPService: IAPService {
         self.transactionUpdates = stream
         self.updatesContinuation = continuation
 
-        // 立刻启动 listener，处理后台异步交易（订阅自动续订、Ask to Buy、家庭共享）
-        Task { await self.startTransactionListener() }
+        // Listener deliberately NOT started here: no billing activity
+        // before the age gate + third-party AI consent. ChatXAppMain
+        // calls start() once both gates pass; unfinished transactions
+        // are redelivered by StoreKit, so nothing is lost by waiting.
+    }
+
+    /// Start the Transaction.updates listener (background renewals,
+    /// Ask to Buy, family sharing). Idempotent.
+    public func start() async {
+        guard updatesTask == nil else { return }
+        await startTransactionListener()
     }
 
     deinit {

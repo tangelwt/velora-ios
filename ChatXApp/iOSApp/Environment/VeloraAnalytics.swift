@@ -1,7 +1,21 @@
 import Foundation
 import FirebaseAnalytics
+import FirebaseCore
 
 enum VeloraAnalytics {
+
+    /// Firebase is configured only after the age gate and third-party AI
+    /// consent pass (batch 3 self-check): before that, no analytics SDK
+    /// is initialized and every event below is dropped. Idempotent —
+    /// safe to call on every gated bootstrap.
+    private static var isConfigured = false
+
+    static func configureIfNeeded() {
+        guard !isConfigured else { return }
+        isConfigured = true
+        FirebaseApp.configure()
+        appLaunched()
+    }
 
     // MARK: - Core Events
 
@@ -141,16 +155,19 @@ enum VeloraAnalytics {
     // MARK: - User Properties
 
     static func setUserTier(_ tier: String) {
+        guard isConfigured else { return }
         Analytics.setUserProperty(tier, forName: "user_tier")
     }
 
     static func setCompanionCount(_ count: Int) {
+        guard isConfigured else { return }
         Analytics.setUserProperty("\(count)", forName: "companion_count")
     }
 
     // MARK: - Internal
 
     private static func log(_ event: String, _ params: [String: Any]? = nil) {
+        guard isConfigured else { return }
         Analytics.logEvent(event, parameters: params)
     }
 }

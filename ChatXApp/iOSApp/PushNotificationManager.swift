@@ -269,7 +269,13 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         if let payload = ProactivePushPayload(notification.request.content.userInfo) {
             Task { @MainActor in ProactiveInbox.shared.receive(payload) }
         }
-        completionHandler([.banner, .sound, .badge])
+        // No banner content over the age/consent gates; the push is
+        // queued in ProactiveInbox and replayed after both pass.
+        if AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed {
+            completionHandler([.banner, .sound, .badge])
+        } else {
+            completionHandler([])
+        }
     }
 
     func userNotificationCenter(
@@ -333,7 +339,11 @@ final class ProactiveInbox {
     }
 
     func receive(_ payload: ProactivePushPayload, opened: Bool = false) {
-        guard let account = BackendAuth.sessionUserID else {
+        // Before the age gate + third-party AI consent: queue only — no
+        // fetch, no analytics, no route (batch 3 self-check). Queued
+        // pushes replay via authenticationChanged() after the gates.
+        guard AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed,
+              let account = BackendAuth.sessionUserID else {
             pendingPushes = Array((pendingPushes + [PendingPush(payload: payload, opened: opened)]).suffix(20))
             return
         }

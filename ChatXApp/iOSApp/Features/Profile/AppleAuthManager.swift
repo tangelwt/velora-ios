@@ -284,7 +284,7 @@ final class AppleAuthManager {
                 avatarSource = .bundledAsset(name: "avatar_placeholder")
             }
 
-            let visibility: CompanionPublishState = (rc.visibility == "Public")
+            let visibility: CompanionPublishState = (rc.visibility?.lowercased() == "public")
                 ? .published(creatorDisplayName: "You", publicSlug: rc.id.lowercased(), publishedAt: Date())
                 : .privateOnly
 

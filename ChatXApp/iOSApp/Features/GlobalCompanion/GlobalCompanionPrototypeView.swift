@@ -368,7 +368,7 @@ struct GlobalCompanionPrototypeRootView: View {
                                         personality: persisted.systemPromptProfile,
                                         voiceId: persisted.voiceId,
                                         avatarUrl: url,
-                                        visibility: "Public",
+                                        visibility: "public",
                                         expectedAccount: account
                                     )
                                 } catch {
@@ -385,6 +385,16 @@ struct GlobalCompanionPrototypeRootView: View {
                         try? AccountLocalCache.profileStore().saveUserCreatedProfiles(userCreated)
                         loadUserCreatedCompanions()
                         selectedCompanion = updated
+                        // Editing a published (or in-review) character must
+                        // write back to the public record through review —
+                        // otherwise the public pool keeps serving the old
+                        // version forever (batch 3 self-check).
+                        switch updated.publishState {
+                        case .published, .pendingReview:
+                            Task { await runtime.submitForPublication(updated) }
+                        case .privateOnly, .rejected:
+                            break
+                        }
                     }
                 },
                 onDeleteCompanion: deleteCompanion
@@ -1498,7 +1508,11 @@ private final class VeloraRuntimeState {
                 voiceId: companion.voiceId,
                 creatorDisplayName: "Velora Creator",
                 sourceId: companion.id,
-                userId: PushNotificationManager.userId
+                userId: PushNotificationManager.userId,
+                // Explicit publish intent: without this the server's
+                // default-private rule keeps the character private even
+                // though the user chose Public (batch 3 self-check).
+                visibility: "public"
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return }
             statusMessage = result.status == "published"
@@ -1535,7 +1549,8 @@ private final class VeloraRuntimeState {
         do {
             try await container.creatorCompanionService.unpublish(CompanionUnpublishRequest(
                 sourceId: companion.id,
-                userId: PushNotificationManager.userId
+                userId: PushNotificationManager.userId,
+                visibility: "private"
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return }
             if case let .published(_, publicID, _) = companion.publishState {
@@ -5000,7 +5015,7 @@ enum VeloraPhotoTone {
 
     var lightingPrompt: String {
         switch self {
-        case .bright: return "Bright fresh daylight, vibrant youthful colors, airy cheerful mood. "
+        case .bright: return "Bright fresh daylight, vibrant true-to-life colors, airy cheerful mood. "
         case .warm: return "Warm golden-hour glow, cozy inviting mood, well-lit face. "
         case .dark: return "Stylish soft studio light, face clearly lit, rich color tones. "
         }
@@ -5053,12 +5068,20 @@ enum BlockedCreatorStore {
 /// moderation to take it down; the server report still backs moderation.
 enum ReportedCompanionStore {
     private static let key = "velora.reportedCompanionIDs"
+    /// Device-level fallback: a report made with no session (signed out,
+    /// bootstrap unfinished) has no account namespace to persist into,
+    /// so the card would come back on refresh. The device list is always
+    /// unioned in, whichever account is active on this device.
+    private static let deviceKey = "velora.device.reportedCompanionIDs"
 
     static func report(_ companionId: String) {
         guard !companionId.isEmpty else { return }
         var ids = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         ids.insert(companionId)
         AccountLocalCache.set(Array(ids).sorted(), forLegacyKey: key)
+        var deviceIds = Set(UserDefaults.standard.stringArray(forKey: deviceKey) ?? [])
+        deviceIds.insert(companionId)
+        UserDefaults.standard.set(Array(deviceIds).sorted(), forKey: deviceKey)
     }
 
     static func filtered(_ companions: [PublicCompanionDTO]) -> [PublicCompanionDTO] {
@@ -5069,6 +5092,7 @@ enum ReportedCompanionStore {
 
     static func ids() -> Set<String> {
         Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
+            .union(UserDefaults.standard.stringArray(forKey: deviceKey) ?? [])
     }
 }
 
@@ -5101,7 +5125,7 @@ enum VeloraImageStyle {
     // softened "default unless asked" wording was tried and the yellow cast
     // came straight back — the model needs the explicit prohibition). The
     // only escape hatch kept: a style the user EXPLICITLY requests wins.
-    static let freshColor = "Bright neutral daylight, accurate clean white balance, vibrant true-to-life colors, youthful fresh look — absolutely no sepia, no yellow tint, no vintage or aged-photo filter (exception: only when the requested scene explicitly asks for a vintage or filtered look)."
+    static let freshColor = "Bright neutral daylight, accurate clean white balance, vibrant true-to-life colors, fresh clean look — absolutely no sepia, no yellow tint, no vintage or aged-photo filter (exception: only when the requested scene explicitly asks for a vintage or filtered look)."
 }
 
 /// JPEG base64 (≤1024px) of an avatar source for the server upload; nil for a
@@ -6778,52 +6802,6 @@ private struct CreateCompanionScreen: View {
         }
     }
 
-    private var avatarPicker: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                ZStack {
-                    if let selectedAvatarImage {
-                        Image(uiImage: selectedAvatarImage)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        NeutralAvatarPlaceholder()
-                    }
-                }
-                .frame(width: 74, height: 74)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(VeloraRedesign.glassRim, lineWidth: 1.5))
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Avatar")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(VeloraRedesign.text)
-                    Text(avatarStatus ?? "Choose a private image for this companion.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(VeloraRedesign.textSecondary)
-                        .lineLimit(2)
-                    if VeloraFeatureFlags.faceLockUploadEnabled {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Label("Choose Photo", systemImage: "photo")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(VeloraRedesign.text)
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .veloraGlass(in: Capsule())
-                    }
-                    .buttonStyle(VeloraPressButtonStyle())
-                    .disabled(!faceLockAuthorized)
-                    .opacity(faceLockAuthorized ? 1 : 0.45)
-                    }
-                }
-                Spacer()
-            }
-            .padding(14)
-        }
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
-    }
-
     private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(label)
@@ -7449,29 +7427,127 @@ private struct CreateCompanionScreen: View {
         scheduleAutoAdvance()
     }
 
-    /// True only when custom age text is unambiguously 18+: every number
-    /// in it is >= 18 and it carries no minor-coded wording. Free text
-    /// with no number at all (e.g. "mature") is rejected too — the age
-    /// must be stated, not implied.
+    /// True only when custom age text is unambiguously adult (18-120)
+    /// and carries no minor-coded wording. Free text with no stated age
+    /// (e.g. "mature") is rejected — the age must be stated, not implied.
+    /// Adult forms that must pass: "25", "28-35", "18.5", "twenty-five",
+    /// "eighteen", "十八岁", "二十五岁", and "5'6\", 25" (height is not age).
     private static func isAdultCustomAge(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        let minorWords = [
-            "teen", "underage", "minor", "child", "kid", "schoolgirl",
-            "schoolboy", "school girl", "school boy", "loli", "shota",
-            "未成年", "少年", "少女", "儿童", "小孩", "十几岁", "学生妹"
+        var normalized = text.lowercased()
+        normalized = normalized.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? normalized
+        normalized = normalized.replacingOccurrences(of: "歲", with: "岁")
+
+        // ASCII minor words match whole tokens only, so "eighteen" and
+        // "nineteen" are not blocked by containing "teen".
+        let minorTokens: Set<String> = [
+            "teen", "teenager", "teenagers", "underage", "minor", "child",
+            "children", "kid", "kids", "schoolgirl", "schoolboy",
+            "loli", "shota"
         ]
-        if minorWords.contains(where: { lower.contains($0) }) { return false }
-        let numberWords: [String: Int] = [
+        let tokens = normalized.split { !$0.isLetter }.map(String.init)
+        if tokens.contains(where: { minorTokens.contains($0) }) { return false }
+        let minorPhrases = [
+            "school girl", "school boy", "high school", "middle school",
+            "elementary school", "school uniform", "school student",
+            "未成年", "少年", "少女", "儿童", "小孩", "十几岁", "学生妹",
+            "高中", "初中", "中学生", "高中生", "校服", "未满十八", "未满18"
+        ]
+        if minorPhrases.contains(where: { normalized.contains($0) }) { return false }
+
+        // Height/weight figures are not ages: drop 5'6" / 5 ft / 165 cm /
+        // 60 kg style fragments before looking for age numbers.
+        var scrubbed = normalized
+        for pattern in [#"\d+\s*'\s*\d+\s*"?"#, #"\d+(?:\.\d+)?\s*(?:ft|feet|cm|kg|lbs?)\b"#] {
+            scrubbed = scrubbed.replacingOccurrences(
+                of: pattern, with: " ", options: .regularExpression)
+        }
+
+        func isAdult(_ ages: [Double]) -> Bool {
+            !ages.isEmpty && ages.allSatisfy { $0 >= 18 && $0 <= 120 }
+        }
+
+        // 1. Digit ages ("25", "28-35", "18.5"; "15-18" is blocked).
+        let digitAges = scrubbed
+            .components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted)
+            .compactMap { Double($0) }
+        if !digitAges.isEmpty { return isAdult(digitAges) }
+
+        // 2. Chinese numeral ages ("十八岁", "二十五"; "十七岁" is blocked).
+        if let chinese = chineseAgeValue(in: scrubbed) {
+            return isAdult([Double(chinese)])
+        }
+
+        // 3. English number words ("twenty-five", "eighteen", "seventeen").
+        return isAdult(englishNumberWordAges(in: scrubbed))
+    }
+
+    /// Parses 一-九十九 style numerals, preferring one followed by 岁.
+    private static func chineseAgeValue(in text: String) -> Int? {
+        let digits: [Character: Int] = [
+            "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+            "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        func value(of chars: [Character]) -> Int? {
+            guard !chars.isEmpty else { return nil }
+            if let tenIndex = chars.firstIndex(of: "十") {
+                let tens = tenIndex == 0 ? 1 : digits[chars[tenIndex - 1]]
+                let ones = tenIndex == chars.count - 1 ? 0 : digits[chars[tenIndex + 1]]
+                guard let tens, let ones, chars.count <= 3 else { return nil }
+                return tens * 10 + ones
+            }
+            guard chars.count == 1, let single = digits[chars[0]] else { return nil }
+            return single
+        }
+        let numeralChars = Set("一二两三四五六七八九十")
+        var run: [Character] = []
+        var fallback: Int?
+        for char in text + " " {
+            if numeralChars.contains(char) {
+                run.append(char)
+            } else {
+                if let parsed = value(of: run) {
+                    if char == "岁" { return parsed }
+                    if fallback == nil { fallback = parsed }
+                }
+                run = []
+            }
+        }
+        return fallback
+    }
+
+    /// Parses English number words, including compounds ("twenty-five").
+    private static func englishNumberWordAges(in text: String) -> [Double] {
+        let ones: [String: Int] = [
             "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
             "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
-            "fifteen": 15, "sixteen": 16, "seventeen": 17
+            "fifteen": 15, "sixteen": 16, "seventeen": 17,
+            "eighteen": 18, "nineteen": 19
         ]
-        let words = lower.split { !$0.isLetter }.map(String.init)
-        if words.contains(where: { numberWords[$0] != nil }) { return false }
-        let numbers = lower.split { !$0.isNumber }.compactMap { Int($0) }
-        guard let youngest = numbers.min() else { return false }
-        return youngest >= 18
+        let tens: [String: Int] = [
+            "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+            "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90
+        ]
+        let words = text.split { !$0.isLetter }.map(String.init)
+        var ages: [Double] = []
+        var index = 0
+        while index < words.count {
+            if let ten = tens[words[index]] {
+                if index + 1 < words.count, let one = ones[words[index + 1]], one < 10 {
+                    ages.append(Double(ten + one))
+                    index += 2
+                } else {
+                    ages.append(Double(ten))
+                    index += 1
+                }
+            } else if let value = ones[words[index]] {
+                ages.append(Double(value))
+                index += 1
+            } else {
+                index += 1
+            }
+        }
+        return ages
     }
 
     /// Bottom-sheet replacement for the two native custom-input alerts
@@ -7628,9 +7704,9 @@ private struct CreateCompanionScreen: View {
                 // Keep selectedAvatarImage: it's the live face-lock reference,
                 // shown again if the user X-es the generated result away.
                 avatarSource = .generatedImage(urlString: first.urlString, prompt: first.prompt)
-                avatarStatus = reference != nil
-                    ? String(localized: "Generated with your photo's face.")
-                    : (regenerate ? "Regenerated avatar selected." : "Generated avatar selected.")
+                avatarStatus = regenerate
+                    ? String(localized: "Regenerated avatar selected.")
+                    : String(localized: "Generated avatar selected.")
                 isRevealingAvatars = true
                 Task {
                     try? await Task.sleep(nanoseconds: 60_000_000)
@@ -7639,11 +7715,11 @@ private struct CreateCompanionScreen: View {
                     }
                 }
             } else {
-                avatarGenerationError = "No avatar candidates returned. Upload a photo or retry."
+                avatarGenerationError = String(localized: "No avatar candidates returned. Please retry.")
             }
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                avatarGenerationError = "Avatar generation failed. Upload a photo or retry."
+                avatarGenerationError = String(localized: "Avatar generation failed. Please retry.")
             }
         }
         isGeneratingAvatars = false
@@ -10594,6 +10670,7 @@ private struct Live2DRoomScreen: View {
     // Gift tray is visible by default (owner decision 2026-07-16); the
     // gift button in the header collapses/expands it.
     @State private var showGifts = true
+    @State private var showMicExplanation = false
     @State private var sentGift: LiveGift?
     @FocusState private var inputFocused: Bool
 
@@ -10640,6 +10717,22 @@ private struct Live2DRoomScreen: View {
 
             VStack(spacing: 0) {
                 liveTopBar
+                if speechRecognizer.isListening {
+                    // Unmistakable recording state, same as chat voice input.
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 9, height: 9)
+                        Text(String(localized: "Listening…"))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(VeloraRedesign.text)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .veloraGlass(in: Capsule())
+                    .padding(.top, 8)
+                    .accessibilityLabel(Text(String(localized: "Listening…")))
+                }
                 Spacer()
                 if let sentGift {
                     giftToast(sentGift)
@@ -10687,13 +10780,29 @@ private struct Live2DRoomScreen: View {
                 if case .generatingPhoto = $0.kind { return false }
                 return true
             }
-            await beginCall()
+            // First call: explain the microphone before any system
+            // permission prompt, same one-time flag as chat voice input
+            // (batch 3 self-check). Cancel leaves the call unstarted.
+            if UserDefaults.standard.bool(forKey: "velora.micUseExplained") {
+                await beginCall()
+            } else {
+                showMicExplanation = true
+            }
         }
         .onChange(of: runtime.topUpPromptCount) { _, _ in
             withAnimation(.easeOut(duration: 0.25)) { showOutOfEnergy = true }
         }
         .onDisappear {
             endCall()
+        }
+        .alert(String(localized: "Use your microphone?"), isPresented: $showMicExplanation) {
+            Button(String(localized: "Continue")) {
+                UserDefaults.standard.set(true, forKey: "velora.micUseExplained")
+                Task { await beginCall() }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "Velora listens through your microphone during the call so she can hear you. Listening stops when you end the call or mute."))
         }
     }
 
@@ -10826,7 +10935,8 @@ private struct Live2DRoomScreen: View {
             } else {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
+                        .fill(speechRecognizer.isListening ? Color.red
+                              : callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
                         .frame(width: 7, height: 7)
                     // Nothing recognised while she speaks is shown: the echo
                     // filter only rules on a finished utterance, so leaked
@@ -10835,7 +10945,7 @@ private struct Live2DRoomScreen: View {
                     // then vanished" (owner report 2026-07-27). The Call screen
                     // already suppressed this; the Live composer did not.
                     Text(speechRecognizer.isTTSPlaying || speechRecognizer.transcript.isEmpty
-                         ? "Listening..."
+                         ? String(localized: "Listening…")
                          : speechRecognizer.transcript)
                         .font(.system(size: 13))
                         .foregroundStyle(VeloraRedesign.text)
@@ -11136,6 +11246,7 @@ private struct VoiceCallScreen: View {
     /// Launch config is `.defaultToSpeaker`, so calls start on speaker.
     @State private var isSpeakerOn = true
     @State private var callStart: Date?
+    @State private var showMicExplanation = false
 
     // Minimal dark call screen (owner-approved 2026-07-16): name + timer up
     // top, a rounded square portrait under them, waveform + one live caption
@@ -11156,6 +11267,21 @@ private struct VoiceCallScreen: View {
                         Text("Connecting...")
                             .font(.system(size: 14))
                             .foregroundStyle(VeloraPalette.muted)
+                    }
+                    if speechRecognizer.isListening {
+                        // Unmistakable recording state, same as chat voice input.
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 9, height: 9)
+                            Text(String(localized: "Listening…"))
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .accessibilityLabel(Text(String(localized: "Listening…")))
                     }
                 }
                 CompanionImage(companion: companion)
@@ -11196,13 +11322,29 @@ private struct VoiceCallScreen: View {
                 if case .generatingPhoto = $0.kind { return false }
                 return true
             }
-            await beginCall()
+            // First call: explain the microphone before any system
+            // permission prompt, same one-time flag as chat voice input
+            // (batch 3 self-check). Cancel leaves the call unstarted.
+            if UserDefaults.standard.bool(forKey: "velora.micUseExplained") {
+                await beginCall()
+            } else {
+                showMicExplanation = true
+            }
         }
         .onChange(of: runtime.topUpPromptCount) { _, _ in
             withAnimation(.easeOut(duration: 0.25)) { showOutOfEnergy = true }
         }
         .onDisappear {
             endCall()
+        }
+        .alert(String(localized: "Use your microphone?"), isPresented: $showMicExplanation) {
+            Button(String(localized: "Continue")) {
+                UserDefaults.standard.set(true, forKey: "velora.micUseExplained")
+                Task { await beginCall() }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) { endAndBack() }
+        } message: {
+            Text(String(localized: "Velora listens through your microphone during the call so she can hear you. Listening stops when you end the call or mute."))
         }
     }
 

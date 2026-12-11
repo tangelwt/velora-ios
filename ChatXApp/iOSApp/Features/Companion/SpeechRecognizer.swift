@@ -110,14 +110,14 @@ final class SpeechRecognizer: @unchecked Sendable {
             }
         }
         guard speechStatus == .authorized else {
-            await setError("语音识别权限未授权")
+            await setError(String(localized: "Speech recognition permission not granted"))
             await setAvailable(false)
             return false
         }
 
         let micStatus = await AVAudioApplication.requestRecordPermission()
         guard micStatus else {
-            await setError("麦克风权限未授权")
+            await setError(String(localized: "Microphone permission not granted"))
             await setAvailable(false)
             return false
         }
@@ -171,7 +171,7 @@ final class SpeechRecognizer: @unchecked Sendable {
         guard permissionsGranted else { return }
         guard listeningPermission.isEnabled else { return }
         guard let speechRecognizer, speechRecognizer.isAvailable else {
-            Task { @MainActor in self.errorMessage = "语音识别不可用" }
+            Task { @MainActor in self.errorMessage = String(localized: "Speech recognition unavailable") }
             return
         }
 
@@ -192,7 +192,7 @@ final class SpeechRecognizer: @unchecked Sendable {
             do {
                 try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
             } catch {
-                Task { @MainActor in self.errorMessage = "音频会话激活失败" }
+                Task { @MainActor in self.errorMessage = String(localized: "Audio session activation failed") }
                 return
             }
 
@@ -208,7 +208,7 @@ final class SpeechRecognizer: @unchecked Sendable {
 
             guard recordingFormat.sampleRate > 0 else {
                 Task { @MainActor in
-                    self.errorMessage = "无麦克风"
+                    self.errorMessage = String(localized: "No microphone available")
                     self.isAvailable = false
                 }
                 return
@@ -229,7 +229,7 @@ final class SpeechRecognizer: @unchecked Sendable {
             } catch {
                 engine.inputNode.removeTap(onBus: 0)
                 Task { @MainActor in
-                    self.errorMessage = "录音启动失败: \(error.localizedDescription)"
+                    self.errorMessage = String(localized: "Recording failed to start: \(error.localizedDescription)")
                     self.isListening = false
                 }
                 return

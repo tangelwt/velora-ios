@@ -57,6 +57,10 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
     /// resubmissions and verify ownership for creator-side delisting.
     public let sourceId: String
     public let userId: String
+    /// Explicit publish intent (batch 3 default-private): the server only
+    /// runs public review/publish for "public"; anything else (including
+    /// a missing field from old clients) stays private.
+    public let visibility: String
 
     enum CodingKeys: String, CodingKey {
         case name
@@ -71,6 +75,7 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         case creatorDisplayName = "creator_display_name"
         case sourceId = "source_id"
         case userId = "user_id"
+        case visibility
     }
 
     public init(
@@ -85,7 +90,8 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         voiceId: String,
         creatorDisplayName: String,
         sourceId: String = "",
-        userId: String = ""
+        userId: String = "",
+        visibility: String = "public"
     ) {
         self.name = name
         self.age = age
@@ -99,21 +105,26 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         self.creatorDisplayName = creatorDisplayName
         self.sourceId = sourceId
         self.userId = userId
+        self.visibility = visibility
     }
 }
 
 public struct CompanionUnpublishRequest: Codable, Sendable, Equatable {
     public let sourceId: String
     public let userId: String
+    /// Explicit private intent, mirroring the submit contract.
+    public let visibility: String
 
     enum CodingKeys: String, CodingKey {
         case sourceId = "source_id"
         case userId = "user_id"
+        case visibility
     }
 
-    public init(sourceId: String, userId: String) {
+    public init(sourceId: String, userId: String, visibility: String = "private") {
         self.sourceId = sourceId
         self.userId = userId
+        self.visibility = visibility
     }
 }
 

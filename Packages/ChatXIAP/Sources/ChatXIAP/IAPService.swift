@@ -54,6 +54,11 @@ public enum PurchaseResult: Sendable {
 
 public protocol IAPService: Sendable {
 
+    /// Start background transaction listening. Called once the age gate
+    /// and third-party AI consent have passed — no billing listener runs
+    /// before that. Idempotent.
+    func start() async
+
     func products() async throws -> [IAPProduct]
 
     /// Initiate a purchase. Cancel by user does not throw; failed verification returns
@@ -124,4 +129,9 @@ public struct IAPProduct: Sendable, Equatable {
         self.introductoryTrialPeriod = introductoryTrialPeriod
         self.kind = kind
     }
+}
+
+public extension IAPService {
+    /// Default no-op for mocks/previews; the live service overrides it.
+    func start() async {}
 }

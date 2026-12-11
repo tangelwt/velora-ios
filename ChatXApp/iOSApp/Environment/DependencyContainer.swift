@@ -68,10 +68,14 @@ public final class DependencyContainer: Sendable {
         }
 
         // IAP — Phase 1.4 起切到 StoreKit 2 实现。
-        // 必须用单例（构造时启动 Transaction.updates listener，多实例会丢消息）。
-        let deviceAccountToken = UUID(uuidString: PushNotificationManager.userId)
+        // 必须用单例（Transaction.updates listener 由 start() 在年龄门+
+        // 第三方 AI 同意通过后启动，多实例会丢消息）。
+        // The device id is read lazily inside the provider (first
+        // purchase, post-gate) so merely constructing the container
+        // before the gates does not mint/persist an identifier.
         self.iapService = LiveIAPService(appAccountTokenProvider: {
-            BackendAuth.sessionInstallationID.flatMap(UUID.init(uuidString:)) ?? deviceAccountToken
+            BackendAuth.sessionInstallationID.flatMap(UUID.init(uuidString:))
+                ?? UUID(uuidString: PushNotificationManager.userId)
         })
     }
 

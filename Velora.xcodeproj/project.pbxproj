@@ -629,6 +629,7 @@
 				ja,
 				ko,
 				"pt-BR",
+				"zh-Hans",
 				"zh-Hant",
 			);
 			mainGroup = DEAA67EECE57A24E863D9D7F;

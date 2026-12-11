@@ -77,6 +77,10 @@ struct ChatXAppMain: App {
                     // bumps a stored version, which re-runs this task.
                     guard ageGateConfirmedVersion >= AgeGate.currentVersion,
                           aiConsentVersion >= ThirdPartyAIConsent.currentVersion else { return }
+                    // Third-party SDKs and billing listeners start only
+                    // now that both gates have passed (batch 3 self-check).
+                    VeloraAnalytics.configureIfNeeded()
+                    await container.iapService.start()
                     // Session first: every billing/entitlement call needs the
                     // bearer token, and the companion screen's own .task starts
                     // refreshing the account in parallel with this one. Waiting
@@ -92,6 +96,9 @@ struct ChatXAppMain: App {
                     await AppEntitlements.shared.reconcile()
                     await AppleAuthManager.shared.restoreByDeviceId()
                     syncCompanionsToServer()
+                    // Pushes tapped/arrived before the gates were queued
+                    // without fetching; replay them now.
+                    ProactiveInbox.shared.authenticationChanged()
                 }
                 .onChange(of: scenePhase) { phase in
                     guard phase == .active, AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed else { return }

@@ -30,11 +30,13 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
     /// avatar rides along as a FLUX.2 reference image so every photo is
     /// the SAME person.
     public let inputImageB64: String?
-    /// Batch 3 face-lock authorization: true only when the reference
-    /// image is a user-uploaded real photo and the user explicitly
-    /// affirmed they may use it (own photo or authorized; no
-    /// celebrities, no minors). Nil for free generation and for
-    /// companion-avatar references.
+    /// Batch 3 face-lock authorization: true whenever a reference image
+    /// is sent — the server rejects any reference image without it. For
+    /// a user-uploaded real photo it records the user's explicit
+    /// affirmation they may use it (own photo or authorized; no
+    /// celebrities, no minors); for the companion's own avatar the user
+    /// likewise has the right to reuse it. Nil only for free generation
+    /// with no reference image.
     public let faceLockAuthorized: Bool?
 
     public enum AspectRatio: String, Codable, Sendable, CaseIterable {

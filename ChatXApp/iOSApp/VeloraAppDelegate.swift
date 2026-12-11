@@ -1,5 +1,4 @@
 import UIKit
-import FirebaseCore
 
 class VeloraAppDelegate: NSObject, UIApplicationDelegate {
 
@@ -7,9 +6,13 @@ class VeloraAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        FirebaseApp.configure()
+        // Firebase/Analytics deliberately NOT configured here: nothing is
+        // sent to third parties before the age gate + third-party AI
+        // consent (batch 3 self-check). ChatXAppMain calls
+        // VeloraAnalytics.configureIfNeeded() once both gates pass.
+        // Registering the notification delegate sends nothing by itself;
+        // push handling is gated in PushNotificationManager.
         PushNotificationManager.shared.configureNotificationHandling()
-        VeloraAnalytics.appLaunched()
         return true
     }
 

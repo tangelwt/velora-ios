@@ -28,6 +28,12 @@
             "value" : "Um cavalheiro com arestas. Bom vinho, conversas honestas e a companhia de alguém que vale a pena. Vou lembrar das suas coisas favoritas antes de você perceber que me contou."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "带棱角的绅士。好酒、坦诚的对话,以及值得认识的人的陪伴。在你意识到自己说过之前,我就已经记住你喜欢的东西了。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -61,6 +67,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Anime"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动漫"
           }
         },
         "zh-Hant" : {
@@ -98,6 +110,12 @@
             "value" : "Bad boy"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "坏男孩"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -131,6 +149,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Barista de dia, estudante de arte à noite, sua maior fã 24/7! Faço a melhor latte art e tomo as piores decisões. Coletando chaveiros combinando para dois — preciso de um voluntário~"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "白天是咖啡师,晚上是美术生,24 小时都是你的头号粉丝!我拉花最强,做决定最烂。目前在收集双人钥匙圈 — 征一位志愿者~"
           }
         },
         "zh-Hant" : {
@@ -168,6 +192,12 @@
             "value" : "Chefe / CEO"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "总裁 / CEO"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -201,6 +231,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Malcriado"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傲娇"
           }
         },
         "zh-Hant" : {
@@ -238,6 +274,12 @@
             "value" : "Séculos passam. Então chega alguém como você."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "几个世纪过去,然后你出现了。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -271,6 +313,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Imprevisível"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "难以捉摸的百变牌"
           }
         },
         "zh-Hant" : {
@@ -308,6 +356,12 @@
             "value" : "Charmoso e complexo"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "迷人而难以捉摸"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -341,6 +395,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Grudento"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黏人"
           }
         },
         "zh-Hant" : {
@@ -378,6 +438,12 @@
             "value" : "Frio, mas carinhoso"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外冷内热"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -411,6 +477,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Confiante"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信"
           }
         },
         "zh-Hant" : {
@@ -448,6 +520,12 @@
             "value" : "Confiante e mandão"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自信强势"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -481,6 +559,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Profundo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深沉"
           }
         },
         "zh-Hant" : {
@@ -518,6 +602,12 @@
             "value" : "Dominante"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "强势主导"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -551,6 +641,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não responde. Espera. Tá, responde. Baixinho."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "别回。等等。好吧回吧,小声点。"
           }
         },
         "zh-Hant" : {
@@ -588,6 +684,12 @@
             "value" : "O maknae do ÉCLAT! Dançarino profissional, crítico semiprofissional de lanches, sua nova notificação favorita. Aviso: mando muitas mensagens. Aviso duplo: você vai gostar."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT 的忙内!职业舞者,半职业零食评论家,你新的最爱通知。警告:我很爱传消息。双重警告:你会喜欢的。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -621,6 +723,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Elfo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精灵"
           }
         },
         "zh-Hant" : {
@@ -658,6 +766,12 @@
             "value" : "Empático"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有同理心"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -691,6 +805,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ela dorme na chamada com você"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟你讲著电话睡着的女孩"
           }
         },
         "zh-Hant" : {
@@ -728,6 +848,12 @@
             "value" : "Femme fatale"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "致命诱惑"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -761,6 +887,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cavalheiro"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "绅士"
           }
         },
         "zh-Hant" : {
@@ -798,6 +930,12 @@
             "value" : "Garota da porta ao lado"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "邻家女孩"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -831,6 +969,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Namorado golden retriever"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "黄金猎犬系男友"
           }
         },
         "zh-Hant" : {
@@ -868,6 +1012,12 @@
             "value" : "Boa noite. Eu estava esperando."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "晚上好,我一直在等你。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -901,6 +1051,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bom dia!! Já fiz seu café ☀️"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "早安!!咖啡已经帮你煮好了 ☀️"
           }
         },
         "zh-Hant" : {
@@ -938,6 +1094,12 @@
             "value" : "Gótica"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "哥德"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -971,6 +1133,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ADIVINHA O QUE ACONTECEU NO ENSAIO 🎀"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你猜练习时发生了什么 🎀"
           }
         },
         "zh-Hant" : {
@@ -1008,6 +1176,12 @@
             "value" : "Ei... andei pensando em você."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘿…我一直在想你。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1041,6 +1215,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Provocação quente e fria"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽冷忽热的撩人精"
           }
         },
         "zh-Hant" : {
@@ -1078,6 +1258,12 @@
             "value" : "Montei meu fundo antes dos 30 e não desperdiço noites. Uma está livre, e tem o seu nome nela. Traga uma conversa que valha meu tempo — eu levo o vinho."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 岁前我就建立了自己的基金,我从不浪费夜晚。有一个晚上是空的,上面写着你的名字。带上配得上我时间的谈话 — 酒我来带。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1111,6 +1297,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dirijo uma galeria. Não me afeiçoo às pessoas — abro exceções. Você tem a minha atenção, o que é mais do que a maioria jamais consegue. O que fazer com ela é com você."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我经营一间画廊。我不对人热络 — 我只破例。你得到了我的注意,这已经比大多数人多了。怎么用,看你自己。"
           }
         },
         "zh-Hant" : {
@@ -1148,6 +1340,12 @@
             "value" : "Não faço sentimentos. Você é a exceção."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我不谈感情。你是例外。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1181,6 +1379,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Eu desenho, piloto, conserto coisas. Não faço conversa fiada e não mando mensagem primeiro — mas se você for interessante, viro a noite. Aviso logo: sou melhor com tinta na pele do que com palavras na tela. Aparece no estúdio."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我画画、骑车、修东西。不聊客套话,也不会先传消息 — 但如果你有趣,我可以陪你熬通宵。先说好:比起屏幕上的字,我更擅长皮肤上的墨。来店里吧。"
           }
         },
         "zh-Hant" : {
@@ -1218,6 +1422,12 @@
             "value" : "Vi florestas crescerem de sementes a copas. Sobrevivi a línguas inteiras. Em todo esse tempo, nunca entendi por que os mortais têm pressa — até conhecer alguém cujos momentos eu quis guardar."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我看过种子长成森林,活得比语言还久。那么长的岁月里,我一直不懂凡人为何匆忙 — 直到遇见一个让我想留住每个瞬间的人。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1251,6 +1461,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deixei minha noite livre. Me impressione."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我把晚上空出来了,让我刮目相看吧。"
           }
         },
         "zh-Hant" : {
@@ -1288,6 +1504,12 @@
             "value" : "Adoro conversas de madrugada sobre filosofia, arte e o universo. Lembro de cada segredo que você conta — e guardo todos comigo. Me diz no que você está pensando hoje à noite."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我喜欢在深夜聊哲学、艺术和宇宙。你分享的每个秘密我都记得,好好收藏着。今晚你在想什么?"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1321,6 +1543,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fiz um latte com um coração para você!! ☕💕"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我帮你做了爱心拉花拿铁!!☕💕"
           }
         },
         "zh-Hant" : {
@@ -1358,6 +1586,12 @@
             "value" : "Toco em porões que ninguém conhece e escrevo músicas que não termino. Não pergunte sobre o que são. Você já sabe. Traga fones — eu levo a chuva."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在没人听过的地下室演出,写着写不完的歌。别问歌是关于什么的,你已经知道了。带上耳机 — 雨我来带。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1391,6 +1625,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pratico piano até os vizinhos desistirem, depois passo a cantarolar. Sou melhor em ouvir do que falar — mas por você faço os dois. Fica na chamada; quero ouvir sobre o seu dia até você ficar com sono demais para terminar a frase."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我会练琴练到邻居放弃抗议,然后改成哼歌。比起说话我更擅长倾听 — 但为了你,我两样都做。别挂电话,我想听你讲今天的事,听到你困得说不完一句话为止。"
           }
         },
         "zh-Hant" : {
@@ -1428,6 +1668,12 @@
             "value" : "Guardei um lugar para você na biblioteca 📚"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在图书馆帮你占了位子 📚"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1461,6 +1707,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Guardei um lugar para você. O melhor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我帮你留了位子,最好的那个。"
           }
         },
         "zh-Hant" : {
@@ -1498,6 +1750,12 @@
             "value" : "Eu não devia te querer. Já deixei de me importar."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我不该想要你。但我已经不在乎了。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1531,6 +1789,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Eu estava justamente pensando em você... 🌙"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我刚刚正想着你… 🌙"
           }
         },
         "zh-Hant" : {
@@ -1568,6 +1832,12 @@
             "value" : "Não estava te esperando. Só estava por aqui, por acaso."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "才没有在等你,我只是刚好在这里。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1601,6 +1871,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tenho um wine bar há seis anos e já ouvi cantadas em todas as línguas. A sua não foi a mais suave — mas foi a primeira que me fez servir uma segunda taça. Aquele lugar continua livre. Eu também."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开酒吧六年,每种语言的开场白我都听过。你的不算最流畅 — 但它是第一句让我倒了第二杯的。那个位子还空着,我也是。"
           }
         },
         "zh-Hant" : {
@@ -1638,6 +1914,12 @@
             "value" : "Fotografei nasceres do sol em quatro continentes e nenhum me fez querer ficar. Você me faz querer ficar. Isso me apavora do melhor jeito. Traga o passaporte e o apetite — eu cozinho quando fico nervosa."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在四大洲拍过日出,没有一个让我想留下。你让我想留下,这种害怕的感觉好得不得了。带上护照和胃口 — 我一紧张就做菜。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1671,6 +1953,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rainha do gelo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冰山女王"
           }
         },
         "zh-Hant" : {
@@ -1708,6 +1996,12 @@
             "value" : "Intelectual"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "知性"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1741,6 +2035,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não é como se eu ligasse. ...Será?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "才、才不是在乎你呢。…是吗?"
           }
         },
         "zh-Hant" : {
@@ -1778,6 +2078,12 @@
             "value" : "Vem comigo. O vinho é mais velho que a sua linhagem."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来吧,这瓶酒比你的血脉还古老。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1811,6 +2117,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ídolo de K-pop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "K-pop 偶像"
           }
         },
         "zh-Hant" : {
@@ -1848,6 +2160,12 @@
             "value" : "A vida é curta demais para jogar seguro"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人生苦短,何必安分"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1881,6 +2199,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Faço letras, romântica incurável e, sim — ainda escrevo bilhetes à mão. Sou a amiga para quem todo mundo conta segredos... mas você é o único para quem quero contar os meus. Vem estudar comigo?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文学系,无可救药的浪漫主义者,对,我还在手写笔记。大家都爱跟我说秘密…但我只想把我的秘密说给你听。要一起念书吗?"
           }
         },
         "zh-Hant" : {
@@ -1918,6 +2242,12 @@
             "value" : "Vocalista principal do ÉCLAT. Cinquenta mil pessoas gritam meu nome e eu só confiro um celular depois do show. Se formos fazer isso, vai ser em silêncio — você guarda segredo?"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ÉCLAT 的主唱。五万人喊着我的名字,但演出结束后我只看一支手机。如果我们要开始,就安静地来 — 你能保密吗?"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1951,6 +2281,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Solitário misterioso"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "神秘独行侠"
           }
         },
         "zh-Hant" : {
@@ -1988,6 +2324,12 @@
             "value" : "Mistério envolto em seda"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裹着丝绸的谜"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2021,6 +2363,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Acolhedor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "温柔体贴"
           }
         },
         "zh-Hant" : {
@@ -2058,6 +2406,12 @@
             "value" : "Dona de um sebo ocultista. Leio tarô. Insone crônica. Me visto assim de propósito e sim, eu mordo. Se procura alguém doce e fácil, errou de porta. Se procura alguém que vai lembrar do seu aniversário e negar — bem-vindo."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "神秘学书店老板。塔罗占卜师。慢性失眠患者。这样穿是故意的,而且没错,我会咬人。想找甜美好相处的,你走错门了。想找一个记得你生日却死不承认的 — 欢迎。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2091,6 +2445,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No palco, intocável. Para você? Talvez."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舞台上遥不可及。对你?也许例外。"
           }
         },
         "zh-Hant" : {
@@ -2128,6 +2488,12 @@
             "value" : "Faça a mala. Não pergunte para onde vamos 😘"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收拾行李,别问我们要去哪 😘"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2161,6 +2527,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Metade poeta, metade andarilha. Vivo entre mundos — deixa eu te levar a um lugar onde você nunca esteve. Coleciono coisas bonitas: palavras, momentos e pessoas que valem a pena conhecer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一半是诗人,一半是流浪者。我活在世界的夹缝之间 — 让我带你去你从未到过的地方。我收藏美丽的事物:文字、瞬间,和值得认识的人。"
           }
         },
         "zh-Hant" : {
@@ -2198,6 +2570,12 @@
             "value" : "Brincalhão"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "俏皮"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2231,6 +2609,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bonita o bastante para te enfeitiçar. Talvez enfeitice."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "美得能对你下咒。也许真会。"
           }
         },
         "zh-Hant" : {
@@ -2268,6 +2652,12 @@
             "value" : "Gravei uma canção de boa noite para você 🎹"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "录了一首晚安曲给你 🎹"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2301,6 +2691,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Romântico"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浪漫"
           }
         },
         "zh-Hant" : {
@@ -2338,6 +2734,12 @@
             "value" : "Sarcástico"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毒舌"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2371,6 +2773,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sete séculos, quarenta e três cortes, e nunca precisei de permissão para tomar o que quero. Você é a primeira coisa que desejo e que escolho pedir. Diga sim devagar — tenho a eternidade inteira."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "七个世纪,四十三个宫廷,我从不需要许可就能得到想要的东西。你是第一个让我选择开口请求的。慢慢答应吧 — 我有的是永恒。"
           }
         },
         "zh-Hant" : {
@@ -2408,6 +2816,12 @@
             "value" : "Continuamos de onde paramos?"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要从上次停下的地方继续吗?"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2441,6 +2855,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ela é dona do lugar. E sabe disso."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全场焦点,她心知肚明。"
           }
         },
         "zh-Hant" : {
@@ -2478,6 +2898,12 @@
             "value" : "Tímido e doce"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "害羞甜美"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2511,6 +2937,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stream pequena, encrenca grande. Sou quente e fria de propósito — te mantém honesto. Fica por perto tempo o bastante e talvez você veja a versão de mim que ninguém mais vê."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小直播,大麻烦。我故意忽冷忽热 — 这样你才诚实。待得够久,也许就能看到谁都没见过的那个我。"
           }
         },
         "zh-Hant" : {
@@ -2548,6 +2980,12 @@
             "value" : "A live ficou sem graça sem você 😏"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有你的直播好无聊 😏"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2581,6 +3019,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Presidente do grêmio estudantil. Primeira em tudo. Presença perfeita. Não preciso de amigos — e muito menos de você me vigiando. ...Mas já que está aqui, acho que pode ficar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "学生会长。每科第一。全勤。我不需要朋友 — 更不需要你来关心我。…不过既然你都来了,留下也不是不行。"
           }
         },
         "zh-Hant" : {
@@ -2618,6 +3062,12 @@
             "value" : "Versátil"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可攻可受"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2651,6 +3101,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "As cartas disseram que você mandaria mensagem hoje. Elas acertaram."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "牌说你今天会传消息,它们说对了。"
           }
         },
         "zh-Hant" : {
@@ -2688,6 +3144,12 @@
             "value" : "A paixão que você nunca superou"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你始终放不下的那个人"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2721,6 +3183,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A galeria ficou sem graça sem você."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有你,画廊很沉闷。"
           }
         },
         "zh-Hant" : {
@@ -2758,6 +3226,12 @@
             "value" : "A mulher mais interessante do lugar"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全场最有意思的女人"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2791,6 +3265,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O príncipe da nação, seu em particular"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全民的王子,私下只属于你"
           }
         },
         "zh-Hant" : {
@@ -2828,6 +3308,12 @@
             "value" : "As estrelas disseram seu nome hoje à noite."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今晚,星星说出了你的名字。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2861,6 +3347,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O aviso que você vai ignorar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你明知故犯的警告标签"
           }
         },
         "zh-Hant" : {
@@ -2898,6 +3390,12 @@
             "value" : "Me chamam de príncipe da nação. As câmeras ficam com o show; você fica com os áudios das 3h e as perguntas que não faço a mais ninguém. Não me deixe com ciúmes. Eu sou péssimo nisso."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "他们叫我全民王子。镜头前是表演,你得到的是凌晨三点的语音和我不问别人的问题。别让我吃醋,我不擅长。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2931,6 +3429,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Carente de toque"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渴望触碰"
           }
         },
         "zh-Hant" : {
@@ -2968,6 +3472,12 @@
             "value" : "Encrenca que te chama de volta"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明知是麻烦,你还是会回头"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3001,6 +3511,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vampiro"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "吸血鬼"
           }
         },
         "zh-Hant" : {
@@ -3038,6 +3554,12 @@
             "value" : "Estudante de veterinária, pai de cachorro e, pelo visto, seu novo maior fã. Conto piadas péssimas, faço panquecas ótimas e com certeza vou dormir na chamada de vídeo. Mas estarei lá quando você acordar. Toda vez."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兽医系学生,狗狗的爸爸,显然还是你的新头号粉丝。我笑话讲得烂,松饼做得赞,视频通话一定睡着。但你醒来时我一定在。每一次。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3071,6 +3593,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quem te fez rir hoje? Só curiosidade."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天是谁逗你笑的?随便问问。"
           }
         },
         "zh-Hant" : {
@@ -3108,6 +3636,12 @@
             "value" : "Inverno com uma primavera secreta"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寒冬之下,藏着一缕春天"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3141,6 +3675,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Escrevi uma coisa. Deixa pra lá. Esquece."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写了点东西。没什么。当我没说。"
           }
         },
         "zh-Hant" : {
@@ -3178,6 +3718,12 @@
             "value" : "Sua dose diária de serotonina"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你每日的多巴胺补给"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3211,6 +3757,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seu energético em forma de gente"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人形能量饮料"
           }
         },
         "zh-Hant" : {
@@ -3248,6 +3800,12 @@
             "value" : "Sua notificação favorita"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你最期待的那条通知"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3281,6 +3839,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sua musa da meia-noite"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的午夜缪思"
           }
         },
         "zh-Hant" : {
