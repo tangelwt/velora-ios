@@ -8422,11 +8422,18 @@ private struct ChatConvoScreen: View {
                     .padding(.top, 8)
             }
         }
+        // Companion photo full-screen behind the thread — restored
+        // 2026-12-11 (owner: photo background feels closer than flat
+        // colour). Original pre-redesign recipe (fba04f5): photo attached
+        // as `.background` so `.ignoresSafeArea()` reaches the true screen
+        // edges without dragging header/messageList/inputBar along, with a
+        // flat black 0.28 scrim for text legibility.
         .background {
             ZStack {
-                VeloraRedesign.ambientBackground
-                VeloraRedesign.ambientTopGlow
-                VeloraRedesign.ambientMidGlow
+                CompanionImage(companion: companion)
+                    .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
+                    .clipped()
+                Color.black.opacity(0.28)
             }
             .ignoresSafeArea()
         }
