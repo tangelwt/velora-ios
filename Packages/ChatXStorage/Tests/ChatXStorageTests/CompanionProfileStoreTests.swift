@@ -44,6 +44,34 @@ final class CompanionProfileStoreTests: XCTestCase {
         XCTAssertEqual(reloaded, [mira, elise])
     }
 
+    func test_account_scoped_stores_are_isolated_and_nil_account_is_disabled() throws {
+        let accountA = "test-\(UUID().uuidString)"
+        let accountB = "test-\(UUID().uuidString)"
+        let storeA = CompanionProfileStore(accountID: accountA)
+        let storeB = CompanionProfileStore(accountID: accountB)
+        defer {
+            storeA.removeAll()
+            storeB.removeAll()
+        }
+        let mira = CompanionProfile.privateCreated(
+            from: CompanionProfileDraft(
+                displayName: "Mira",
+                age: 24,
+                relationshipStyle: "Flirty best friend",
+                personalityTags: ["Playful"],
+                visualDirection: "soft neon portrait",
+                voicePreference: "mira_soft_bright"
+            ),
+            id: "custom-mira"
+        )
+
+        try storeA.saveUserCreatedProfiles([mira])
+
+        XCTAssertEqual(try storeA.loadUserCreatedProfiles(), [mira])
+        XCTAssertEqual(try storeB.loadUserCreatedProfiles(), [])
+        XCTAssertEqual(try CompanionProfileStore(accountID: nil).loadUserCreatedProfiles(), [])
+    }
+
     private func uniqueStoreURL() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

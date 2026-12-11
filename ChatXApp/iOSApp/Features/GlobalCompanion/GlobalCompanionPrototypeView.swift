@@ -35,7 +35,7 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var proactiveInbox = ProactiveInbox.shared
     @State private var proactiveExplanationCompanionID: String?
     @State private var localCompanions: [CompanionProfile] =
-        OfficialOverrideStore.officialRoster() + ((try? CompanionProfileStore().loadUserCreatedProfiles()) ?? [])
+        OfficialOverrideStore.officialRoster() + ((try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? [])
 
     private var localCompanionsForDisplay: [CompanionProfile] {
         let officialIDs = Set(CompanionProfile.officialDiscover.map(\.id))
@@ -178,6 +178,7 @@ struct GlobalCompanionPrototypeRootView: View {
             async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
             await runtime.refresh()
             Task { await runtime.loadCompanionStats() }
+            migrateLegacyPrivateDataIfNeeded()
             VideoJobManager.shared.bootstrap()
             retireLocalDuplicatesOfNewOfficials()
             retireStaleAvatarOverridesForRebakedOfficials()
@@ -213,7 +214,11 @@ struct GlobalCompanionPrototypeRootView: View {
         .onChange(of: chatCompanions.map(\.id)) { _, _ in openProactiveConversation() }
         .onChange(of: proactive.account) { _, _ in
             proactiveExplanationCompanionID = nil
+            handleAccountChange()
             openProactiveConversation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
+            handleAccountChange()
         }
         .onChange(of: screen) { _, screen in
             if screen != .chatconvo { proactiveExplanationCompanionID = nil }
@@ -366,10 +371,10 @@ struct GlobalCompanionPrototypeRootView: View {
                             }
                         }
                     } else {
-                        var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+                        var userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
                         guard let idx = userCreated.firstIndex(where: { $0.id == updated.id }) else { return }
                         userCreated[idx] = updated
-                        try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+                        try? AccountLocalCache.profileStore().saveUserCreatedProfiles(userCreated)
                         loadUserCreatedCompanions()
                         selectedCompanion = updated
                     }
@@ -681,15 +686,15 @@ private extension GlobalCompanionPrototypeRootView {
     /// official, once as the stale local record.
     func retireLocalDuplicatesOfNewOfficials() {
         let flag = "velora.retiredLocalOfficialDuplicates.v1"
-        guard !UserDefaults.standard.bool(forKey: flag) else { return }
-        UserDefaults.standard.set(true, forKey: flag)
+        guard AccountLocalCache.object(forLegacyKey: flag) as? Bool != true else { return }
+        AccountLocalCache.set(true, forLegacyKey: flag)
         let newOfficialIds: Set<String> = [
             "28442626-EBFA-4D7F-859C-C8B8DE015775", "296D521D-ECDE-458A-8555-2374F6E6AFE6",
             "6CBCBADA-B528-46A2-8ADF-ADA7EB3B239C", "7071025B-0710-40E8-BB2E-3325118349C6",
             "989E22BD-F0C0-4F3B-8CEC-FD6833A7B787", "C9AB1AAC-97B3-4230-80E5-A4375732DB88",
             "FDCFBA96-7561-437D-8B1A-3F1FC45CFEBA"
         ]
-        let store = CompanionProfileStore()
+        let store = AccountLocalCache.profileStore()
         guard let existing = try? store.loadUserCreatedProfiles() else { return }
         let kept = existing.filter { !newOfficialIds.contains($0.id) }
         guard kept.count != existing.count else { return }
@@ -705,8 +710,8 @@ private extension GlobalCompanionPrototypeRootView {
     /// default (owner report 2026-07-24: still saw an old image post-fix).
     func retireStaleAvatarOverridesForRebakedOfficials() {
         let flag = "velora.retiredStaleAvatarOverrides.v2"
-        guard !UserDefaults.standard.bool(forKey: flag) else { return }
-        UserDefaults.standard.set(true, forKey: flag)
+        guard AccountLocalCache.object(forLegacyKey: flag) as? Bool != true else { return }
+        AccountLocalCache.set(true, forLegacyKey: flag)
         for id in ["lyra", "felix", "seraphine", "elise"] {
             OfficialOverrideStore.removeOverride(id)
         }
@@ -722,13 +727,59 @@ private extension GlobalCompanionPrototypeRootView {
     /// customisation of those with it.
     func retireRenAvatarOverride() {
         let flag = "velora.retiredRenAvatarOverride.v1"
-        guard !UserDefaults.standard.bool(forKey: flag) else { return }
-        UserDefaults.standard.set(true, forKey: flag)
+        guard AccountLocalCache.object(forLegacyKey: flag) as? Bool != true else { return }
+        AccountLocalCache.set(true, forLegacyKey: flag)
         OfficialOverrideStore.removeOverride("ren")
     }
 
+    /// Identity changed (sign-in, sign-out, account switch, bootstrap
+    /// resolving to a different account): drop every in-memory copy of the
+    /// previous account's private data and reload under the new namespace.
+    func handleAccountChange() {
+        migrateLegacyPrivateDataIfNeeded()
+        loadUserCreatedCompanions()
+        runtime.accountDidChange()
+        CompanionNicknameStore.shared.reloadForCurrentAccount()
+        VideoJobManager.shared.scanAndResumeAll()
+        if !companions.contains(where: { $0.id == selectedCompanion.id }) {
+            selectedCompanion = CompanionProfile.officialDiscover[0]
+            if screen == .detail || screen == .chatconvo || screen == .memory
+                || screen == .outfits || screen == .voiceCall {
+                screen = .discover
+                activeTab = .discover
+            }
+        }
+    }
+
+    /// Rewrites pre-isolation SwiftData rows (memories keyed only by
+    /// companion, generation records with no owner) into the claiming
+    /// account's namespace. Rows already scoped to another account are
+    /// never touched.
+    func migrateLegacyPrivateDataIfNeeded() {
+        guard let account = AccountLocalCache.accountID,
+              AccountLocalCache.claimLegacyOwnerIfNeeded() else { return }
+        var changed = false
+        let memories = (try? modelContext.fetch(FetchDescriptor<StoredMemoryItem>())) ?? []
+        for item in memories where item.namespace.hasPrefix("velora.companion.") {
+            item.namespace = "velora.account.\(account)."
+                + String(item.namespace.dropFirst("velora.".count))
+            changed = true
+        }
+        let images = (try? modelContext.fetch(FetchDescriptor<ImageGenerationRecord>())) ?? []
+        for record in images where record.accountID.isEmpty {
+            record.accountID = account
+            changed = true
+        }
+        let videos = (try? modelContext.fetch(FetchDescriptor<VideoGenerationRecord>())) ?? []
+        for record in videos where record.accountID.isEmpty {
+            record.accountID = account
+            changed = true
+        }
+        if changed { try? modelContext.save() }
+    }
+
     func loadUserCreatedCompanions() {
-        let userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+        let userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
         localCompanions = OfficialOverrideStore.officialRoster() + userCreated
     }
 
@@ -756,9 +807,9 @@ private extension GlobalCompanionPrototypeRootView {
                 publishState: profile.publishState
             )
         }
-        var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+        var userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
         userCreated.append(profile)
-        try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+        try? AccountLocalCache.profileStore().saveUserCreatedProfiles(userCreated)
         loadUserCreatedCompanions()
         selectedCompanion = profile
         detailReturnTo = .discover
@@ -793,9 +844,9 @@ private extension GlobalCompanionPrototypeRootView {
             // device — the binary roster can't actually be mutated.
             OfficialOverrideStore.hide(companion.id)
         } else {
-            var userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+            var userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
             userCreated.removeAll { $0.id == companion.id }
-            try? CompanionProfileStore().saveUserCreatedProfiles(userCreated)
+            try? AccountLocalCache.profileStore().saveUserCreatedProfiles(userCreated)
         }
         loadUserCreatedCompanions()
         if selectedCompanion.id == companion.id {
@@ -1134,10 +1185,10 @@ private final class VeloraRuntimeState {
     private func reportUsageOnce(companion: CompanionProfile) {
         guard companion.isOfficial || companion.id.hasPrefix("pub-") else { return }
         let key = "velora.usageReportedCompanionIds"
-        var reported = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var reported = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         guard !reported.contains(companion.id) else { return }
         reported.insert(companion.id)
-        UserDefaults.standard.set(Array(reported).sorted(), forKey: key)
+        AccountLocalCache.set(Array(reported).sorted(), forLegacyKey: key)
         Task {
             do {
                 try await proactiveService.reportCompanionUsed(
@@ -1146,9 +1197,9 @@ private final class VeloraRuntimeState {
                 )
                 await loadCompanionStats()
             } catch {
-                var saved = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+                var saved = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
                 saved.remove(companion.id)
-                UserDefaults.standard.set(Array(saved).sorted(), forKey: key)
+                AccountLocalCache.set(Array(saved).sorted(), forLegacyKey: key)
             }
         }
     }
@@ -1484,7 +1535,7 @@ private final class VeloraRuntimeState {
 
     private func updateStoredPublishState(_ companion: CompanionProfile, to state: CompanionPublishState) {
         let updated = companion.withPublishState(state)
-        let store = CompanionProfileStore()
+        let store = AccountLocalCache.profileStore()
         var stored = (try? store.loadUserCreatedProfiles()) ?? []
         if let index = stored.firstIndex(where: { $0.id == companion.id }) {
             stored[index] = updated
@@ -1856,13 +1907,13 @@ private final class VeloraRuntimeState {
     func saveChatMessages(_ messages: [FigmaChatMessage], for companion: CompanionProfile) {
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
-        UserDefaults.standard.set(data, forKey: chatHistoryKey(for: companion))
+        AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
     }
 
     /// Erase one conversation (owner request 2026-07-17: swipe/long-press
     /// delete in Chats). The companion itself and its memories are kept.
     func deleteConversation(for companion: CompanionProfile) {
-        UserDefaults.standard.removeObject(forKey: chatHistoryKey(for: companion))
+        AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
         ProactiveInbox.shared.deleteMessages(for: companion.id)
     }
 
@@ -1872,7 +1923,7 @@ private final class VeloraRuntimeState {
     }
 
     private func cachedChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
-        guard let data = UserDefaults.standard.data(forKey: chatHistoryKey(for: companion)),
+        guard let data = AccountLocalCache.data(forLegacyKey: chatHistoryKey(for: companion)),
               let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data) else {
             return []
         }
@@ -1881,7 +1932,6 @@ private final class VeloraRuntimeState {
 
     func hasTextChatHistory(for companion: CompanionProfile) -> Bool {
         if ProactivePreferencesStore.shared.chattedCompanions.contains(where: { $0.id == companion.id }) { return true }
-        guard ProactiveSettingsStore.ownsLegacyPreferences else { return false }
         return cachedChatMessages(for: companion).contains { message in
             guard message.fromUser else { return false }
             switch message.kind {
@@ -1928,6 +1978,7 @@ private final class VeloraRuntimeState {
             lastGeneratedImageURL = response.url
             lastGeneratedImageCompanionId = companion.id
             modelContext?.insert(ImageGenerationRecord(
+                accountID: AccountLocalCache.accountID ?? "",
                 companionId: companion.id,
                 prompt: "A tasteful portrait of \(companion.displayName), romantic AI companion aesthetic. \(VeloraImageStyle.freshColor)",
                 style: companion.roomScene,
@@ -2180,28 +2231,31 @@ private final class VeloraRuntimeState {
 
     private func stableConversationId(for companion: CompanionProfile) -> UUID {
         let key = "velora.conversation.\(companion.id).uuid"
-        if let raw = UserDefaults.standard.string(forKey: key), let uuid = UUID(uuidString: raw) {
+        if let raw = AccountLocalCache.object(forLegacyKey: key) as? String,
+           let uuid = UUID(uuidString: raw) {
             return uuid
         }
         let uuid = UUID()
-        UserDefaults.standard.set(uuid.uuidString, forKey: key)
+        AccountLocalCache.set(uuid.uuidString, forLegacyKey: key)
         return uuid
     }
 
     private func recentMemories(for companion: CompanionProfile) -> [MemoryItem] {
-        guard let modelContext else { return [] }
-        let descriptor = StoredMemoryItem.recentDescriptor(namespace: companion.memoryNamespace, limit: 50)
+        guard let modelContext,
+              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return [] }
+        let descriptor = StoredMemoryItem.recentDescriptor(namespace: namespace, limit: 50)
         return ((try? modelContext.fetch(descriptor)) ?? []).map { $0.toValue() }
     }
 
     private func extractMemories(userMessage: String, companionResponse: String, companion: CompanionProfile) {
-        guard let container, let modelContext else { return }
+        guard let container, let modelContext,
+              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return }
         guard !companionResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let extractor = MemoryExtractor(
             llm: container.llmService,
             modelContext: modelContext,
             companionId: companion.id,
-            namespace: companion.memoryNamespace
+            namespace: namespace
         )
         extractor.extractMemories(userMessage: userMessage, companionResponse: companionResponse)
     }
@@ -2214,6 +2268,7 @@ private final class VeloraRuntimeState {
     ) {
         guard let modelContext else { return }
         let record = VideoGenerationRecord(
+            accountID: AccountLocalCache.accountID ?? "",
             jobId: jobId,
             prompt: prompt,
             mode: VideoSubmitRequest.Mode.textToVideo.rawValue,
@@ -2233,7 +2288,7 @@ private final class VeloraRuntimeState {
     }
 
     private func loadSavedCompanionIDs() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: "velora.savedCompanionIDs") ?? [])
+        Set(AccountLocalCache.stringArray(forLegacyKey: "velora.savedCompanionIDs") ?? [])
     }
 
     /// Re-read the favourites after a cloud restore has written them. Without
@@ -2243,17 +2298,43 @@ private final class VeloraRuntimeState {
         savedCompanionIDs = loadSavedCompanionIDs()
     }
 
+    /// Identity changed: forget the previous account's tier, balance,
+    /// quota, generated-media pointers, and cached store products (trial
+    /// eligibility is per Apple Account, so products must reload too), then
+    /// refresh under the new session.
+    func accountDidChange() {
+        tier = .free
+        hasLoadedEntitlements = false
+        coinBalance = 0
+        isTrialPro = false
+        trialExpiresAt = nil
+        serverQuota = nil
+        lastGeneratedImageURL = nil
+        lastGeneratedImageCompanionId = nil
+        lastVideoJobId = nil
+        lastVideoRecordId = nil
+        storeProducts = [:]
+        paidRestoreTriggered = false
+        reloadSavedCompanionIDs()
+        appEntitlements.resetCachedAccountState()
+        Task {
+            await loadStoreProductsIfNeeded()
+            await refresh()
+            await appEntitlements.reconcile()
+        }
+    }
+
     private func saveSavedCompanionIDs() {
-        UserDefaults.standard.set(Array(savedCompanionIDs).sorted(), forKey: "velora.savedCompanionIDs")
+        AccountLocalCache.set(Array(savedCompanionIDs).sorted(), forLegacyKey: "velora.savedCompanionIDs")
     }
 
     private func dailyChatCount() -> Int {
-        UserDefaults.standard.integer(forKey: datedKey("velora.dailyChat"))
+        AccountLocalCache.integer(forLegacyKey: datedKey("velora.dailyChat"))
     }
 
     private func incrementDailyChatCount() {
         let key = datedKey("velora.dailyChat")
-        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+        AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
 
     /// Energy this playback would cost, or nil while it's covered by the
@@ -2275,16 +2356,16 @@ private final class VeloraRuntimeState {
 
     private func monthlyTTSMessagesUsed() -> Int {
         if let serverQuota { return serverQuota.usage.ttsMessages }
-        return UserDefaults.standard.integer(forKey: monthlyKey("velora.ttsMessages"))
+        return AccountLocalCache.integer(forLegacyKey: monthlyKey("velora.ttsMessages"))
     }
 
     private func incrementMonthlyTTSMessages() {
         let key = monthlyKey("velora.ttsMessages")
-        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+        AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
 
     private func monthlyImageCount(quality: ImageGenerateRequest.Quality) -> Int {
-        UserDefaults.standard.integer(forKey: monthlyKey("velora.images.\(quality.rawValue)"))
+        AccountLocalCache.integer(forLegacyKey: monthlyKey("velora.images.\(quality.rawValue)"))
     }
 
     /// Pro's quota is ONE pool across qualities (owner 2026-07-17).
@@ -2309,7 +2390,7 @@ private final class VeloraRuntimeState {
 
     private func incrementMonthlyImageCount(quality: ImageGenerateRequest.Quality) {
         let key = monthlyKey("velora.images.\(quality.rawValue)")
-        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + 1, forKey: key)
+        AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
 
     private func datedKey(_ prefix: String) -> String {
@@ -4771,9 +4852,9 @@ enum BlockedCreatorStore {
 
     static func block(_ creatorId: String) {
         guard !creatorId.isEmpty else { return }
-        var ids = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var ids = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         ids.insert(creatorId)
-        UserDefaults.standard.set(Array(ids).sorted(), forKey: key)
+        AccountLocalCache.set(Array(ids).sorted(), forLegacyKey: key)
     }
 
     static func filtered(_ companions: [PublicCompanionDTO]) -> [PublicCompanionDTO] {
@@ -4783,7 +4864,7 @@ enum BlockedCreatorStore {
     }
 
     static func ids() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
     }
 }
 
@@ -11128,7 +11209,7 @@ private struct VideoStatusPanel: View {
     private var records: [VideoGenerationRecord]
 
     var body: some View {
-        let recent = Array(records.prefix(3))
+        let recent = Array(records.filter { $0.accountID == AccountLocalCache.accountID }.prefix(3))
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Video Status")
@@ -12369,7 +12450,10 @@ private struct MemoryCenterScreen: View {
                 systemImage: "book.fill",
                 onBack: onBack
             )
-            VeloraMemoryList(companionId: companion.id, namespace: companion.memoryNamespace)
+            VeloraMemoryList(
+                companionId: companion.id,
+                namespace: AccountLocalCache.memoryNamespace(for: companion) ?? "velora.signed-out"
+            )
         }
         .background {
             ZStack {
@@ -12562,7 +12646,8 @@ private struct VeloraMemoryList: View {
     private func addMemory() {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         draftText = ""
-        guard !trimmed.isEmpty else { return }
+        // No signed-in account, no private persistence.
+        guard !trimmed.isEmpty, AccountLocalCache.accountID != nil else { return }
         let item = StoredMemoryItem(text: trimmed, namespace: namespace, source: "user")
         context.insert(item)
         try? context.save()
@@ -13096,21 +13181,65 @@ private struct ProfileScreen: View {
         isDeletingAccount = true
         defer { isDeletingAccount = false }
         let account = BackendAuth.sessionUserID
+        // Capture this account's local artefacts before the server call so
+        // they can be wiped afterwards; nothing of another account that
+        // shares this device may be touched.
+        let profileStore = AccountLocalCache.profileStore()
+        let ownedProfiles = (try? profileStore.loadUserCreatedProfiles()) ?? []
+        let ownedOverrides = Array(OfficialOverrideStore.overrides().values)
+        let ownsLegacy = AccountLocalCache.ownsLegacyData
+        let profileAvatarID = AccountLocalCache.profileAvatarID()
         do {
             try await ProactiveService().deleteAccount(userId: PushNotificationManager.userId)
         } catch {
             runtime.statusMessage = String(localized: "Account deletion failed: \(error.localizedDescription)")
             return
         }
-        // Server data is gone — wipe this device too and sign out.
-        let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("velora.chatHistory.") {
-            defaults.removeObject(forKey: key)
+        // Server data is gone — wipe this account's data on this device too,
+        // so a later identity cannot read it or re-sync it to the server.
+        if let account {
+            AccountLocalCache.purgeDefaults(account: account)
+            profileStore.removeAll()
+            ProactivePreferencesStore.shared.purge(account: account)
+
+            let avatarStore = CompanionAvatarStore()
+            for profile in ownedProfiles + ownedOverrides {
+                avatarStore.deleteAvatar(profile.avatarSource)
+            }
+            if let profileAvatarID {
+                try? FileManager.default.removeItem(
+                    at: avatarStore.fileURL(for: "\(profileAvatarID).jpg")
+                )
+            }
+            if ownsLegacy {
+                try? FileManager.default.removeItem(
+                    at: avatarStore.fileURL(for: "me_avatar.jpg")
+                )
+            }
+
+            let memoryPrefix = "velora.account.\(account).companion."
+            let memories = (try? modelContext.fetch(FetchDescriptor<StoredMemoryItem>())) ?? []
+            for item in memories
+            where item.namespace.hasPrefix(memoryPrefix)
+                || (ownsLegacy && item.namespace.hasPrefix("velora.companion.")) {
+                modelContext.delete(item)
+            }
+            let images = (try? modelContext.fetch(FetchDescriptor<ImageGenerationRecord>())) ?? []
+            for record in images where record.accountID == account || (ownsLegacy && record.accountID.isEmpty) {
+                modelContext.delete(record)
+            }
+            let videos = (try? modelContext.fetch(FetchDescriptor<VideoGenerationRecord>())) ?? []
+            for record in videos where record.accountID == account || (ownsLegacy && record.accountID.isEmpty) {
+                if let path = record.localCachePath {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                modelContext.delete(record)
+            }
+            try? modelContext.save()
         }
-        if let account { ProactivePreferencesStore.shared.purge(account: account) }
-        try? modelContext.delete(model: StoredMemoryItem.self)
-        try? modelContext.save()
         auth.signOut()
+        CompanionNicknameStore.shared.reloadForCurrentAccount()
+        runtime.reloadSavedCompanionIDs()
         runtime.statusMessage = String(localized: "Your account and data have been deleted.")
         onBack()
     }
@@ -13384,7 +13513,6 @@ private struct MeScreen: View {
     @State private var showNameAlert = false
     @State private var nameDraft = ""
 
-    private static let avatarFileName = "me_avatar.jpg"
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -13412,14 +13540,19 @@ private struct MeScreen: View {
         .onAppear {
             loadSavedAvatar()
         }
+        .onChange(of: proactive.account) { _, _ in
+            avatarImage = nil
+            loadSavedAvatar()
+        }
         .onChange(of: selectedAvatarPhoto) { _, newItem in
             Task { await applySelectedAvatar(newItem) }
         }
     }
 
     private func loadSavedAvatar() {
-        guard avatarImage == nil else { return }
-        let url = CompanionAvatarStore().fileURL(for: Self.avatarFileName)
+        guard avatarImage == nil,
+              let avatarID = AccountLocalCache.profileAvatarID() else { return }
+        let url = CompanionAvatarStore().fileURL(for: "\(avatarID).jpg")
         guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
         avatarImage = image
     }
@@ -13430,7 +13563,9 @@ private struct MeScreen: View {
         guard let data = try? await item.loadTransferable(type: Data.self),
               let image = UIImage(data: data) else { return }
         let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
-        _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: "me_avatar")
+        if let avatarID = AccountLocalCache.profileAvatarID() {
+            _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: avatarID)
+        }
         avatarImage = image
 
         // The picked image only ever reached local storage, so a reinstall
@@ -13847,6 +13982,177 @@ private struct AddCreationCard: View {
     }
 }
 
+// MARK: - Account-scoped local cache
+
+/// Namespaces every piece of private on-device data (chat history, created
+/// companions, favourites, nicknames, memories, blocklist, usage counters)
+/// by the signed-in server account. Switching identity on one device must
+/// never surface the previous account's private data, and signing out (no
+/// account) reads and writes nothing private at all.
+///
+/// Data written before this isolation existed lives under unscoped legacy
+/// keys with no recorded owner. The first account to run after the update
+/// claims it (same approach as ProactiveSettingsStore's legacy preferences):
+/// on a personal device that account is the owner, and claiming moves the
+/// data under its namespace so no later account can reach it. Legacy values
+/// are only ever read for the claiming account and are removed once a
+/// scoped value is written.
+enum AccountLocalCache {
+    private static let legacyOwnerKey = "velora.localCache.legacyOwner"
+
+    static var accountID: String? {
+        let id = BackendAuth.sessionUserID
+        return (id?.isEmpty == false) ? id : nil
+    }
+
+    /// True when the current account owns the pre-isolation legacy data,
+    /// claiming it first if nobody has yet.
+    @discardableResult
+    static func claimLegacyOwnerIfNeeded() -> Bool {
+        guard let accountID else { return false }
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: legacyOwnerKey) == nil {
+            defaults.set(accountID, forKey: legacyOwnerKey)
+        }
+        return defaults.string(forKey: legacyOwnerKey) == accountID
+    }
+
+    static var ownsLegacyData: Bool {
+        guard let accountID else { return false }
+        return UserDefaults.standard.string(forKey: legacyOwnerKey) == accountID
+    }
+
+    /// "velora.chatHistory.x" -> "velora.account.<id>.chatHistory.x".
+    /// Nil when signed out: private data is neither read nor written then.
+    static func scopedKey(forLegacyKey legacyKey: String) -> String? {
+        guard let accountID else { return nil }
+        let suffix = legacyKey.hasPrefix("velora.")
+            ? String(legacyKey.dropFirst("velora.".count))
+            : legacyKey
+        return "velora.account.\(accountID).\(suffix)"
+    }
+
+    static func object(forLegacyKey legacyKey: String) -> Any? {
+        guard let scoped = scopedKey(forLegacyKey: legacyKey) else { return nil }
+        if let value = UserDefaults.standard.object(forKey: scoped) { return value }
+        guard claimLegacyOwnerIfNeeded() else { return nil }
+        return UserDefaults.standard.object(forKey: legacyKey)
+    }
+
+    static func data(forLegacyKey legacyKey: String) -> Data? {
+        object(forLegacyKey: legacyKey) as? Data
+    }
+
+    static func stringArray(forLegacyKey legacyKey: String) -> [String]? {
+        object(forLegacyKey: legacyKey) as? [String]
+    }
+
+    static func dictionary(forLegacyKey legacyKey: String) -> [String: Any]? {
+        object(forLegacyKey: legacyKey) as? [String: Any]
+    }
+
+    static func integer(forLegacyKey legacyKey: String) -> Int {
+        (object(forLegacyKey: legacyKey) as? NSNumber)?.intValue ?? 0
+    }
+
+    /// Writes under the account namespace and drops the legacy copy (when
+    /// this account owns it) so the value exists in exactly one place.
+    static func set(_ value: Any?, forLegacyKey legacyKey: String) {
+        guard let scoped = scopedKey(forLegacyKey: legacyKey) else { return }
+        if let value {
+            UserDefaults.standard.set(value, forKey: scoped)
+        } else {
+            UserDefaults.standard.removeObject(forKey: scoped)
+        }
+        if ownsLegacyData {
+            UserDefaults.standard.removeObject(forKey: legacyKey)
+        }
+    }
+
+    static func remove(legacyKey: String) {
+        set(nil, forLegacyKey: legacyKey)
+    }
+
+    /// Created-companion store for the current account (disabled signed out).
+    static func profileStore() -> CompanionProfileStore {
+        CompanionProfileStore(
+            accountID: accountID,
+            migrateLegacy: claimLegacyOwnerIfNeeded()
+        )
+    }
+
+    /// Memory namespace for a companion under the current account, or nil
+    /// when signed out. Legacy rows used "velora.companion.<id>"; scoped
+    /// rows use "velora.account.<id>.companion.<id>" and legacy rows are
+    /// rewritten into the claiming account's namespace at launch.
+    static func memoryNamespace(for companion: CompanionProfile) -> String? {
+        guard let accountID else { return nil }
+        let suffix = companion.memoryNamespace.hasPrefix("velora.")
+            ? String(companion.memoryNamespace.dropFirst("velora.".count))
+            : companion.memoryNamespace
+        return "velora.account.\(accountID).\(suffix)"
+    }
+
+    static func memoryNamespace(companionID: String) -> String? {
+        guard let accountID else { return nil }
+        return "velora.account.\(accountID).companion.\(companionID.lowercased())"
+    }
+
+    static var memoryNamespacePrefix: String? {
+        accountID.map { "velora.account.\($0).companion." }
+    }
+
+    /// Profile-avatar file id for the current account; migrates the legacy
+    /// shared "me_avatar.jpg" into the claiming account's file.
+    static func profileAvatarID() -> String? {
+        guard let accountID else { return nil }
+        let safe = accountID.map { character -> Character in
+            character.isLetter || character.isNumber || character == "-" || character == "_"
+                ? character
+                : "_"
+        }
+        let id = "me_avatar-\(String(safe))"
+        let store = CompanionAvatarStore()
+        let scopedURL = store.fileURL(for: "\(id).jpg")
+        let legacyURL = store.fileURL(for: "me_avatar.jpg")
+        if !FileManager.default.fileExists(atPath: scopedURL.path),
+           FileManager.default.fileExists(atPath: legacyURL.path),
+           claimLegacyOwnerIfNeeded() {
+            try? FileManager.default.moveItem(at: legacyURL, to: scopedURL)
+        }
+        return id
+    }
+
+    /// Deletes every private default belonging to `account` (account
+    /// deletion), including legacy keys when that account claimed them.
+    /// Other accounts' namespaces on the same device are untouched.
+    static func purgeDefaults(account: String) {
+        let defaults = UserDefaults.standard
+        let scopedPrefix = "velora.account.\(account)."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(scopedPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+        guard defaults.string(forKey: legacyOwnerKey) == account else { return }
+        let legacyPrefixes = [
+            "velora.chatHistory.", "velora.conversation.",
+            "velora.dailyChat.", "velora.ttsMessages.", "velora.images."
+        ]
+        let legacyKeys: Set<String> = [
+            "velora.savedCompanionIDs", "velora.companionNicknames",
+            "velora.officialOverrides", "velora.officialHiddenIds",
+            "velora.blockedCreatorIDs", "velora.usageReportedCompanionIds",
+            "velora.retiredLocalOfficialDuplicates.v1",
+            "velora.retiredStaleAvatarOverrides.v2",
+            "velora.retiredRenAvatarOverride.v1"
+        ]
+        for key in defaults.dictionaryRepresentation().keys
+        where legacyKeys.contains(key) || legacyPrefixes.contains(where: { key.hasPrefix($0) }) {
+            defaults.removeObject(forKey: key)
+        }
+        defaults.removeObject(forKey: legacyOwnerKey)
+    }
+}
+
 // MARK: - Proactive Settings Store
 
 enum ProactiveSettingsStore {
@@ -13935,7 +14241,14 @@ private final class CompanionNicknameStore {
     private var nicknames: [String: String]
 
     private init() {
-        nicknames = (UserDefaults.standard.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
+        nicknames = (AccountLocalCache.dictionary(forLegacyKey: Self.key) as? [String: String]) ?? [:]
+    }
+
+    /// Re-read under the (possibly new) account namespace after sign-in,
+    /// sign-out, or an account switch, so the previous account's nicknames
+    /// never render for the next identity.
+    func reloadForCurrentAccount() {
+        nicknames = (AccountLocalCache.dictionary(forLegacyKey: Self.key) as? [String: String]) ?? [:]
     }
 
     func nickname(for companionId: String) -> String? {
@@ -13949,7 +14262,7 @@ private final class CompanionNicknameStore {
         } else {
             nicknames.removeValue(forKey: companionId)
         }
-        UserDefaults.standard.set(nicknames, forKey: Self.key)
+        AccountLocalCache.set(nicknames, forLegacyKey: Self.key)
     }
 }
 
@@ -13963,7 +14276,7 @@ enum OfficialOverrideStore {
     private static let hiddenKey = "velora.officialHiddenIds"
 
     static func overrides() -> [String: CompanionProfile] {
-        guard let data = UserDefaults.standard.data(forKey: overridesKey),
+        guard let data = AccountLocalCache.data(forLegacyKey: overridesKey),
               let profiles = try? JSONDecoder().decode([CompanionProfile].self, from: data) else { return [:] }
         return Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
     }
@@ -13972,7 +14285,7 @@ enum OfficialOverrideStore {
         var current = overrides()
         current[profile.id] = profile
         if let data = try? JSONEncoder().encode(Array(current.values)) {
-            UserDefaults.standard.set(data, forKey: overridesKey)
+            AccountLocalCache.set(data, forLegacyKey: overridesKey)
         }
     }
 
@@ -13980,18 +14293,18 @@ enum OfficialOverrideStore {
         var current = overrides()
         guard current.removeValue(forKey: id) != nil else { return }
         if let data = try? JSONEncoder().encode(Array(current.values)) {
-            UserDefaults.standard.set(data, forKey: overridesKey)
+            AccountLocalCache.set(data, forLegacyKey: overridesKey)
         }
     }
 
     static func hiddenIds() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? [])
+        Set(AccountLocalCache.stringArray(forLegacyKey: hiddenKey) ?? [])
     }
 
     static func hide(_ id: String) {
         var ids = hiddenIds()
         ids.insert(id)
-        UserDefaults.standard.set(Array(ids).sorted(), forKey: hiddenKey)
+        AccountLocalCache.set(Array(ids).sorted(), forLegacyKey: hiddenKey)
     }
 
     // A stable timestamp for the "public" default below — using Date() would

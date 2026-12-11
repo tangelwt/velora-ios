@@ -181,10 +181,16 @@ struct ChatXAppMain: App {
     }
 
     private func syncCompanionsToServer() {
+        // Only the signed-in account's own creations may sync, and only
+        // while that account is still the session: a deleted or previous
+        // account's local profiles must never be uploaded under a new
+        // identity.
+        guard let account = AccountLocalCache.accountID else { return }
         Task.detached {
-            let userCreated = (try? CompanionProfileStore().loadUserCreatedProfiles()) ?? []
+            let userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
             let all = CompanionProfile.officialDiscover + userCreated
             for c in all {
+                guard BackendAuth.sessionUserID == account else { return }
                 await PushNotificationManager.shared.syncCompanion(
                     id: c.id,
                     name: c.displayName,

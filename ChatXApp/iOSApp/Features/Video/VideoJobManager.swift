@@ -19,8 +19,10 @@ final class VideoJobManager {
 
     private let context: ModelContext
     private var videoService: any VideoService
-    /// 正在轮询的 jobId（用 record.id 而不是 task_id，因为 task_id 可能还没拿到）
-    private var activeRecordIds: Set<UUID> = []
+    /// 正在轮询的任务（用 record.id 而不是 task_id，因为 task_id 可能还没拿到），
+    /// 连同提交它的账号：切换身份后旧账号的任务必须停轮询，不能在新会话下
+    /// 重新 submit 或扣本地余额。
+    private var activeTasks: [UUID: (accountID: String, task: Task<Void, Never>)] = [:]
     private var didStart = false
 
     private init(
@@ -52,11 +54,19 @@ final class VideoJobManager {
 
     /// 扫一遍 SwiftData，给所有 in-flight 的记录开后台轮询任务（去重）。
     func scanAndResumeAll() {
+        let account = AccountLocalCache.accountID
+        // Stop polling jobs that belong to a previous identity.
+        for (recordId, active) in activeTasks where active.accountID != account {
+            active.task.cancel()
+            activeTasks.removeValue(forKey: recordId)
+        }
+        guard let account else { return }
         let descriptor = FetchDescriptor<VideoGenerationRecord>(
             predicate: #Predicate { $0.status == "queued" || $0.status == "processing" || $0.status == "pending" },
             sortBy: [SortDescriptor(\.createdAt, order: .forward)]
         )
-        let records = (try? context.fetch(descriptor)) ?? []
+        let records = ((try? context.fetch(descriptor)) ?? [])
+            .filter { $0.accountID == account }
         for record in records {
             startPolling(for: record)
         }
@@ -71,8 +81,9 @@ final class VideoJobManager {
 
     private func startPolling(for record: VideoGenerationRecord) {
         let recordId = record.id
-        guard !activeRecordIds.contains(recordId) else { return }
-        activeRecordIds.insert(recordId)
+        guard activeTasks[recordId] == nil,
+              let account = AccountLocalCache.accountID,
+              record.accountID == account else { return }
 
         let prompt = record.prompt
         let durationSeconds = record.duration
@@ -80,9 +91,9 @@ final class VideoJobManager {
         let qualityRaw = record.quality
         let initialJobId = record.jobId
 
-        Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
-            defer { self.activeRecordIds.remove(recordId) }
+            defer { self.activeTasks.removeValue(forKey: recordId) }
 
             // 任务可能还没拿到 task_id（App 在 submit 完成前被杀过），要先重新 submit
             var jobId = initialJobId
@@ -159,6 +170,7 @@ final class VideoJobManager {
                 // 会再续起来。只在真正超时（VideoService 内部已处理）才会标 failed。
             }
         }
+        activeTasks[recordId] = (accountID: account, task: task)
     }
 
     private func debitDeferredCoinsIfNeeded(recordId: UUID) async -> Bool {

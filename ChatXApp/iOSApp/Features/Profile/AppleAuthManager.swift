@@ -109,6 +109,7 @@ final class AppleAuthManager {
         self.userIdentifier = nil
         self.displayName = nil
         self.email = nil
+        NotificationCenter.default.post(name: .didSignOutAccount, object: nil)
     }
 
     var displayLabel: String {
@@ -191,22 +192,23 @@ final class AppleAuthManager {
     private func restoreFavorites(_ data: RestoreData) {
         guard let favorites = data.favorites, !favorites.isEmpty else { return }
         let key = "velora.savedCompanionIDs"
-        var current = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var current = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         current.formUnion(favorites)
-        UserDefaults.standard.set(Array(current).sorted(), forKey: key)
+        AccountLocalCache.set(Array(current).sorted(), forLegacyKey: key)
     }
 
     /// Me-page profile avatar: download the cloud copy to the local file
     /// MeScreen reads, if we don't already have one.
     private func restoreProfileAvatar(_ data: RestoreData) async {
         guard let avatarURL = data.profile_avatar_url, !avatarURL.isEmpty,
-              let url = URL(string: avatarURL) else { return }
-        let localURL = CompanionAvatarStore().fileURL(for: "me_avatar.jpg")
+              let url = URL(string: avatarURL),
+              let avatarID = AccountLocalCache.profileAvatarID() else { return }
+        let localURL = CompanionAvatarStore().fileURL(for: "\(avatarID).jpg")
         if (try? Data(contentsOf: localURL)) == nil,
            let (imgData, response) = try? await URLSession.shared.data(from: url),
            (response as? HTTPURLResponse)?.statusCode == 200,
            UIImage(data: imgData) != nil {
-            _ = try? CompanionAvatarStore().saveAvatarData(imgData, id: "me_avatar")
+            _ = try? CompanionAvatarStore().saveAvatarData(imgData, id: avatarID)
         }
     }
 
@@ -245,7 +247,7 @@ final class AppleAuthManager {
         let userCreated = companions.filter { !Self.officialIds.contains($0.id) }
         guard !userCreated.isEmpty else { return 0 }
 
-        let store = CompanionProfileStore()
+        let store = AccountLocalCache.profileStore()
         var existing = (try? store.loadUserCreatedProfiles()) ?? []
         let existingIds = Set(existing.map(\.id))
         var added = 0
@@ -375,7 +377,7 @@ final class AppleAuthManager {
     }
 
     private func restoreMemories(_ memories: [ServerMemory]) -> Int {
-        guard !memories.isEmpty else { return 0 }
+        guard !memories.isEmpty, AccountLocalCache.accountID != nil else { return 0 }
         let context = PersistenceController.shared.mainContext
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -383,7 +385,7 @@ final class AppleAuthManager {
         var inserted = 0
         for sm in memories {
             guard let uuid = UUID(uuidString: sm.id) else { continue }
-            let namespace = "velora.companion.\(sm.companion_id.lowercased())"
+            guard let namespace = AccountLocalCache.memoryNamespace(companionID: sm.companion_id) else { continue }
 
             let descriptor = FetchDescriptor<StoredMemoryItem>(
                 predicate: #Predicate { $0.id == uuid }
@@ -415,6 +417,7 @@ final class AppleAuthManager {
 extension Notification.Name {
     static let didRestoreCompanions = Notification.Name("didRestoreCompanions")
     static let didRestoreFavorites = Notification.Name("didRestoreFavorites")
+    static let didSignOutAccount = Notification.Name("didSignOutAccount")
 }
 
 enum AdminAccess {

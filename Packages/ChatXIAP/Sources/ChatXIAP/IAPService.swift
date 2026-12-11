@@ -95,10 +95,11 @@ public struct IAPProduct: Sendable, Equatable {
     public let displayName: String
     public let displayPrice: String           // localized via StoreKit
     public let introductoryDisplayPrice: String?
-    /// Free-trial length of the product's introductory offer, e.g. "7 days".
-    /// Read from App Store Connect at runtime so the paywall's renewal-terms
-    /// copy cannot drift out of sync with the offer actually configured
-    /// (Apple rejects a screen that misstates the trial).
+    /// Free-trial length of the product's introductory offer, e.g. "7 days",
+    /// present only when StoreKit reports this Apple Account eligible for
+    /// that offer. Read at runtime so the paywall's renewal-terms copy
+    /// cannot drift out of sync with the offer actually available to the
+    /// user (Apple rejects a screen that misstates the trial).
     public let introductoryTrialPeriod: String?
     public let kind: Kind
 

@@ -5,6 +5,8 @@ import SwiftData
 public final class ImageGenerationRecord {
 
     @Attribute(.unique) public var id: UUID
+    /// Server account that generated this image; "" for pre-isolation rows.
+    public var accountID: String = ""
     /// Which companion this image was generated for — nil for generic (non-companion)
     /// generations like the Draw tab. Lets us build a per-companion photo pool.
     public var companionId: String?
@@ -19,6 +21,7 @@ public final class ImageGenerationRecord {
 
     public init(
         id: UUID = UUID(),
+        accountID: String = "",
         companionId: String? = nil,
         prompt: String,
         style: String,
@@ -30,6 +33,7 @@ public final class ImageGenerationRecord {
         watermarked: Bool = false
     ) {
         self.id = id
+        self.accountID = accountID
         self.companionId = companionId
         self.prompt = prompt
         self.style = style
@@ -46,6 +50,8 @@ public final class ImageGenerationRecord {
 public final class VideoGenerationRecord {
 
     @Attribute(.unique) public var id: UUID
+    /// Server account that submitted this job; "" for pre-isolation rows.
+    public var accountID: String = ""
     public var jobId: String
     public var prompt: String
     public var mode: String             // "t2v" | "i2v"
@@ -62,6 +68,7 @@ public final class VideoGenerationRecord {
 
     public init(
         id: UUID = UUID(),
+        accountID: String = "",
         jobId: String,
         prompt: String,
         mode: String,
@@ -77,6 +84,7 @@ public final class VideoGenerationRecord {
         coinsDebitedAt: Date? = nil
     ) {
         self.id = id
+        self.accountID = accountID
         self.jobId = jobId
         self.prompt = prompt
         self.mode = mode

@@ -75,16 +75,33 @@ public final actor LiveIAPService: IAPService {
             IAPProductCatalog.coinPackLegend
         ]
         let storeProducts = try await Product.products(for: allIds)
-        return storeProducts.map { product in
-            IAPProduct(
+        var products: [IAPProduct] = []
+        products.reserveCapacity(storeProducts.count)
+        for product in storeProducts {
+            // An introductory offer existing in App Store Connect does not
+            // mean this Apple Account may still use it. Only surface its
+            // price/trial when StoreKit says the account is eligible;
+            // otherwise the paywall must describe the ordinary paid terms.
+            let eligibleForIntroOffer: Bool
+            if let subscription = product.subscription {
+                eligibleForIntroOffer = await subscription.isEligibleForIntroOffer
+            } else {
+                eligibleForIntroOffer = false
+            }
+            products.append(IAPProduct(
                 id: product.id,
                 displayName: product.displayName,
                 displayPrice: product.displayPrice,
-                introductoryDisplayPrice: product.subscription?.introductoryOffer?.displayPrice,
-                introductoryTrialPeriod: Self.freeTrialPeriodText(product),
+                introductoryDisplayPrice: eligibleForIntroOffer
+                    ? product.subscription?.introductoryOffer?.displayPrice
+                    : nil,
+                introductoryTrialPeriod: eligibleForIntroOffer
+                    ? Self.freeTrialPeriodText(product)
+                    : nil,
                 kind: kind(for: product)
-            )
+            ))
         }
+        return products
     }
 
     public func purchase(productId: String) async throws -> PurchaseResult {
