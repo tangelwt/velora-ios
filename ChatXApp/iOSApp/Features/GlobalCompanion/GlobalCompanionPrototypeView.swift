@@ -2487,8 +2487,12 @@ private enum VeloraPalette {
 
 /// Shared Velora colours and effects for the redesigned screens.
 private enum VeloraRedesign {
-    static let background = Color(hex: 0x120818)
-    static let background2 = Color(hex: 0x1D0D28)
+    /// Base colours (2026-12-11 #13): blue-violet, bottom pressed to
+    /// near-black. background = bottom stop, background2 = top stop
+    /// of ambientBackground, so solid fills, bottom fades and ring
+    /// cutouts referencing these stay coordinated with the base.
+    static let background = Color(hex: 0x07050F)
+    static let background2 = Color(hex: 0x1B1436)
     static let text = Color(hex: 0xF8EEF4)
     static let textSecondary = Color(hex: 0xC3A9C4)
     static let textMuted = Color(hex: 0x977E9E)
@@ -2563,12 +2567,17 @@ private enum VeloraRedesign {
     // base gradient. Screens apply all three as a fixed `.background`
     // (they do not scroll with content), same as the draft's ::before.
 
-    /// Base velvet: #1D0D28 → #120818, reaching #120818 at 46% height.
+    /// Base velvet (2026-12-11 #13): blue-violet #1B1436 → #100B22 →
+    /// near-black #07050F, darkening all the way to the bottom (no
+    /// flat section) so the lower half reads deeper. Top lightness
+    /// unchanged from the old #1D0D28 — hue shift only, no brightening.
+    /// The two radial glows are untouched (owner: the light is right,
+    /// only the colour was not).
     static let ambientBackground = LinearGradient(
         stops: [
-            .init(color: Color(hex: 0x1D0D28), location: 0.0),
-            .init(color: Color(hex: 0x120818), location: 0.46),
-            .init(color: Color(hex: 0x120818), location: 1.0)
+            .init(color: Color(hex: 0x1B1436), location: 0.0),
+            .init(color: Color(hex: 0x100B22), location: 0.5),
+            .init(color: Color(hex: 0x07050F), location: 1.0)
         ],
         startPoint: .top, endPoint: .bottom
     )
