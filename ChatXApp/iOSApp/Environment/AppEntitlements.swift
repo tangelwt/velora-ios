@@ -44,6 +44,25 @@ final class AppEntitlements {
     /// Serializes deferred-receipt replay. Concurrent reconcile calls share
     /// one drain instead of racing snapshots of the same queue.
     private var deferredSyncTask: Task<Bool, Never>? = nil
+    /// Account that initiated the purchase currently in flight (outer nil =
+    /// none). A receipt belongs to whoever tapped Buy, not to whoever is
+    /// signed in when StoreKit delivers it: binding at initiation lets the
+    /// direct purchase result AND a Transaction.updates delivery that wins
+    /// the coalescing race attribute the receipt to the buyer, even after
+    /// an account switch. Inner nil = initiated signed out (no owner; the
+    /// queue's legacy claim semantics apply).
+    private var inFlightPurchaseAccount: String?? = nil
+
+    /// Called by purchase entry points right before StoreKit is invoked,
+    /// with the account captured when the user tapped Buy. Pair with
+    /// `endPurchase()` once the result has been synced.
+    func beginPurchase(account: String?) {
+        inFlightPurchaseAccount = .some(account)
+    }
+
+    func endPurchase() {
+        inFlightPurchaseAccount = nil
+    }
 
     private init() {
         let raw = UserDefaults.standard.string(forKey: Self.tierKey) ?? Tier.free.rawValue
@@ -129,14 +148,20 @@ final class AppEntitlements {
         }
     }
 
+    /// `initiatingAccount` binds the receipt to the account that started
+    /// the purchase (outer nil = ambient delivery — listener/reconcile —
+    /// where the current session is the only attribution available; the
+    /// in-flight purchase binding still applies then, so a listener
+    /// delivery racing the direct purchase result cannot steal the
+    /// attribution after an account switch).
     @discardableResult
-    func sync(transaction: VerifiedTransaction) async -> Bool {
+    func sync(transaction: VerifiedTransaction, initiatingAccount: String?? = nil) async -> Bool {
         if let existing = transactionSyncTasks[transaction.transactionId] {
             return await existing.value
         }
         let task = Task { [weak self] in
             guard let self else { return false }
-            return await self.performSync(transaction: transaction)
+            return await self.performSync(transaction: transaction, initiatingAccount: initiatingAccount)
         }
         transactionSyncTasks[transaction.transactionId] = task
         let result = await task.value
@@ -144,7 +169,7 @@ final class AppEntitlements {
         return result
     }
 
-    private func performSync(transaction: VerifiedTransaction) async -> Bool {
+    private func performSync(transaction: VerifiedTransaction, initiatingAccount: String?? = nil) async -> Bool {
         guard let iapService else { return false }
         guard transaction.environment != .xcode else {
             await iapService.finish(transactionId: transaction.transactionId)
@@ -158,7 +183,26 @@ final class AppEntitlements {
             await iapService.finish(transactionId: transaction.transactionId)
             return true
         }
-        let account = BackendAuth.sessionUserID
+        // Attribution: the initiating account when bound (explicitly or via
+        // the in-flight purchase), else the current session. If the buyer
+        // is no longer the signed-in account, do NOT sync under the new
+        // session and do NOT tag the queue entry with it — queue the
+        // receipt under the buyer so it replays when they sign back in.
+        let binding = initiatingAccount ?? inFlightPurchaseAccount
+        let account: String?
+        if let binding {
+            account = binding
+            guard BackendAuth.sessionUserID == account else {
+                let queued = deferSync(transaction.jws, accountID: account)
+                print("[Billing] Buyer no longer signed in, \(queued ? "queued under buyer for retry" : "queue write failed; leaving transaction unfinished")")
+                if queued {
+                    await iapService.finish(transactionId: transaction.transactionId)
+                }
+                return false
+            }
+        } else {
+            account = BackendAuth.sessionUserID
+        }
         do {
             let snapshot = try await billingService.sync(signedTransaction: transaction.jws)
             if BackendAuth.sessionUserID == account { apply(snapshot) }

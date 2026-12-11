@@ -1,6 +1,7 @@
 import SwiftUI
 import ChatXCore
 import ChatXIAP
+import ChatXNetworking
 
 /// 「充能中心」独立页面。和订阅付费墙完全分开：
 /// - 订阅 = 包月 / 包年的 Plus / Pro
@@ -172,6 +173,11 @@ struct PackStorePage: View {
         purchasingId = pack.id
         defer { purchasingId = nil }
         let iap = DependencyContainer.live.iapService
+        // Bind the receipt to the buying account: sync happens via the
+        // Transaction.updates listener, which must not attribute it to
+        // whoever is signed in when StoreKit delivers it.
+        AppEntitlements.shared.beginPurchase(account: BackendAuth.sessionUserID)
+        defer { AppEntitlements.shared.endPurchase() }
         do {
             let result = try await iap.purchase(productId: pack.id)
             switch result {

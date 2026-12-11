@@ -108,6 +108,9 @@ final class VideoJobManager {
                         creditBucket: durationSeconds >= 10 ? "video_10s" : "video_5s"
                     )
                 )
+                // Pre-send account check: cancellation on account switch is
+                // cooperative and may not have landed yet.
+                guard AccountLocalCache.isStillCurrent(account) else { return }
                 do {
                     jobId = try await self.videoService.submit(request)
                     self.update(recordId: recordId) { rec in
@@ -126,7 +129,8 @@ final class VideoJobManager {
                 }
             }
 
-            guard await self.debitDeferredCoinsIfNeeded(recordId: recordId) else {
+            guard AccountLocalCache.isStillCurrent(account),
+                  await self.debitDeferredCoinsIfNeeded(recordId: recordId) else {
                 return
             }
 

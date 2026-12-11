@@ -1101,13 +1101,22 @@ private final class VeloraRuntimeState {
             statusMessage = String(localized: "The App Store product is still loading. Please try again shortly.")
             return false
         }
+        // The product load above is an await: if the account switched
+        // meanwhile, this tap belonged to the previous account — do not
+        // start a purchase under the new session.
+        guard AccountLocalCache.isStillCurrent(account) else { return false }
         isPurchasing = true
         defer { isPurchasing = false }
+        // Bind the receipt to the buying account for the whole flow
+        // (callback, sync, queueing), so a switch during the StoreKit
+        // sheet cannot credit or tag it under the next account.
+        appEntitlements.beginPurchase(account: account)
+        defer { appEntitlements.endPurchase() }
         do {
             let result = try await container.iapService.purchase(productId: productId)
             switch result {
             case .success(let transaction):
-                let verified = await appEntitlements.sync(transaction: transaction)
+                let verified = await appEntitlements.sync(transaction: transaction, initiatingAccount: .some(account))
                 await refresh()
                 guard AccountLocalCache.isStillCurrent(account) else { return verified }
                 if verified {
@@ -1952,6 +1961,8 @@ private final class VeloraRuntimeState {
             return
         }
 
+        // Pre-send account check (see generateCompanionImage).
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         do {
             container.ttsService.setVoice(companion.voiceId)
             try await container.ttsService.speak(text: text)
@@ -1977,6 +1988,8 @@ private final class VeloraRuntimeState {
             return
         }
 
+        // Pre-send account check (see generateCompanionImage).
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         do {
             container.ttsService.setVoice(voiceType)
             try await container.ttsService.speak(text: text)
@@ -2060,6 +2073,11 @@ private final class VeloraRuntimeState {
 
         do {
             let reference = await avatarReferenceB64(for: companion)
+            // Pre-send account check: the charge confirmation and reference
+            // fetch above are awaits — if the account switched meanwhile,
+            // sending now would bill the new session for the old account's
+            // reference photo. Cancel instead of sending.
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             let identity = reference != nil
                 ? "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — completely ignore its lighting, color grading, mood, and environment; this is a brand-new photo. Keep the reference image's art style. Clear smooth skin, no freckles unless the character is explicitly freckled. "
                 : ""
@@ -2148,9 +2166,17 @@ private final class VeloraRuntimeState {
     /// the whole conversation into the scene description — no chat history
     /// is sent to the image API. Quality follows the tier line: Pro = HD
     /// from the 60/month pool, free = standard for Energy.
-    func generateChatPhoto(for companion: CompanionProfile, description: String) async -> String? {
+    /// `expectedAccount` binds the whole generation (charge confirmation,
+    /// reference fetch, send) to the account that started the turn which
+    /// requested the photo. Without it, a switch during the streamed reply
+    /// would let this capture the NEW account and send the old account's
+    /// reference photo under the new session.
+    func generateChatPhoto(for companion: CompanionProfile, description: String, expectedAccount: String?? = nil) async -> String? {
         guard let container else { return nil }
-        let account = AccountLocalCache.accountID
+        let account: String?
+        if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
+        // The requesting turn may already belong to a previous account.
+        guard AccountLocalCache.isStillCurrent(account) else { return nil }
         let quality: ImageGenerateRequest.Quality = tier == .pro ? .hd : .standard
         let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
@@ -2192,6 +2218,8 @@ private final class VeloraRuntimeState {
             // the reference photo and the scene text.
             let subject = reference != nil ? "the woman in the reference image" : "a beautiful woman"
             let prompt = "\(identity)Beautiful attractive candid photo of \(subject). Scene: \(scene). \(landscape ? "Wide landscape framing. " : "")\(VeloraImageStyle.freshColor) Natural camera distance — do not crop to a headshot unless the scene asks for a close-up. Safe for work."
+            // Pre-send account check (see generateCompanionImage).
+            guard AccountLocalCache.isStillCurrent(account) else { return nil }
             let response = try await container.imageService.generate(ImageGenerateRequest(
                 prompt: prompt,
                 style: companion.roomScene,
@@ -2216,7 +2244,7 @@ private final class VeloraRuntimeState {
     /// so it's waiting when the call ends.
     func generateChatPhotoDetached(for companion: CompanionProfile, description: String) async {
         let account = AccountLocalCache.accountID
-        guard let url = await generateChatPhoto(for: companion, description: description),
+        guard let url = await generateChatPhoto(for: companion, description: description, expectedAccount: .some(account)),
               AccountLocalCache.isStillCurrent(account) else { return }
         var thread = loadChatMessages(for: companion)
         thread.append(FigmaChatMessage(
@@ -2245,9 +2273,15 @@ private final class VeloraRuntimeState {
     /// `referenceB64` (an uploaded photo) face-locks the generation to that
     /// face; nil generates freely — owner's three rules 2026-07-18.
     /// Returns the new avatar source, or nil when blocked/failed.
-    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil) async -> CompanionAvatarSource? {
+    /// `expectedAccount` binds the send to the account that fetched the
+    /// reference photo (edit sheet); without it a switch during that fetch
+    /// would capture the new account here and send the old reference
+    /// under the new session.
+    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
         guard let container else { return nil }
-        let account = AccountLocalCache.accountID
+        let account: String?
+        if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
+        guard AccountLocalCache.isStillCurrent(account) else { return nil }
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.imageDecision(quality: .standard, imagesUsedThisMonth: monthlyImagesTotal()) {
         case .allowed:
@@ -2279,6 +2313,8 @@ private final class VeloraRuntimeState {
             prompt = "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — this is a brand-new portrait of the SAME person. Keep the reference image's art style. " + prompt
         }
 
+        // Pre-send account check (see generateCompanionImage).
+        guard AccountLocalCache.isStillCurrent(account) else { return nil }
         do {
             let response = try await container.imageService.generate(ImageGenerateRequest(
                 prompt: prompt,
@@ -2316,6 +2352,9 @@ private final class VeloraRuntimeState {
             return
         }
 
+        // Pre-send account check (see generateCompanionImage): the charge
+        // confirmation above is an await.
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         isSubmittingVideo = true
         defer { isSubmittingVideo = false }
         do {
@@ -7400,6 +7439,8 @@ private struct CreateCompanionScreen: View {
         let account = AccountLocalCache.accountID
         isGeneratingNames = true
         nameGenerationError = nil
+        // Pre-send account check (see generateCompanionImage).
+        guard AccountLocalCache.isStillCurrent(account) else { isGeneratingNames = false; return }
         do {
             let suggestions = try await dependencies.nameSuggestionService.suggestNames(for: creationParameters)
             guard AccountLocalCache.isStillCurrent(account) else { isGeneratingNames = false; return }
@@ -7429,6 +7470,9 @@ private struct CreateCompanionScreen: View {
         // Owner's three rules: no image → free, system image → free,
         // uploaded photo → generation locks to that face until its X is tapped.
         let reference = selectedAvatarImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
+        // Pre-send account check (see generateCompanionImage): the uploaded
+        // reference photo belongs to the starting account.
+        guard AccountLocalCache.isStillCurrent(account) else { isGeneratingAvatars = false; return }
         do {
             let candidates = try await dependencies.avatarGenerationService.generateAvatars(
                 for: creationParameters,
@@ -9682,7 +9726,7 @@ private struct ChatConvoScreen: View {
             time: FigmaChatMessage.currentTimeString()
         ))
 
-        let url = await runtime.generateChatPhoto(for: companion, description: description)
+        let url = await runtime.generateChatPhoto(for: companion, description: description, expectedAccount: .some(account))
         guard AccountLocalCache.isStillCurrent(account),
               let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return false }
         if let url {
@@ -12527,7 +12571,7 @@ private struct EditCompanionSheet: View {
         if reference == nil {
             reference = await runtime.avatarReferenceB64(for: previewCompanion)
         }
-        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference) {
+        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, expectedAccount: .some(account)) {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             editGeneratedSource = newAvatar
             editAvatar = newAvatar
