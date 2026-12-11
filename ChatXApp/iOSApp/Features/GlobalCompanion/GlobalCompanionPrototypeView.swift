@@ -2099,7 +2099,8 @@ private final class VeloraRuntimeState {
                 aspectRatio: .nineToSixteen,
                 quality: quality,
                 costAuthorization: imageCostAuthorization(for: quality),
-                inputImageB64: reference
+                inputImageB64: reference,
+                faceLockAuthorized: reference != nil ? true : nil
             ))
             // Discard the late result after an account switch: the record,
             // counter, and UI pointers belong to the starting account.
@@ -2236,7 +2237,8 @@ private final class VeloraRuntimeState {
                 aspectRatio: landscape ? .sixteenToNine : .nineToSixteen,
                 quality: quality,
                 costAuthorization: imageCostAuthorization(for: quality),
-                inputImageB64: reference
+                inputImageB64: reference,
+                faceLockAuthorized: reference != nil ? true : nil
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
             incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
@@ -6218,6 +6220,16 @@ private struct PublicCompanionCard: View {
     }
 }
 
+/// Batch 3 adjustment: real-photo face-lock upload is OFF for the
+/// first release — a checkbox can only record a declaration, it cannot
+/// verify the person in the photo consented. All upload entry points
+/// are hidden while this is false; the generation/contract code stays
+/// in place (unreachable) so re-enabling later is a flag flip plus
+/// restoring the authorization row.
+private enum VeloraFeatureFlags {
+    static let faceLockUploadEnabled = false
+}
+
 /// Batch 3 face-lock authorization: uploading a real photo and
 /// generating with its face requires an explicit affirmation first —
 /// own photo or authorized use only, no celebrities, no minors.
@@ -6276,7 +6288,9 @@ private struct CreateCompanionScreen: View {
     @State private var voiceLabel = "Lily"
     @State private var role = "Writer"
     @State private var fantasyOrigin = "Human"
-    @State private var visibility = "Public"
+    // Batch 3 adjustment: private by default (matches the copy);
+    // publishing is an active choice in the Visibility step.
+    @State private var visibility = "Private"
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var selectedAvatarImage: UIImage?
     @State private var faceLockAuthorized = false
@@ -6703,12 +6717,13 @@ private struct CreateCompanionScreen: View {
                 selectCustomOrApply(value, for: .fantasyOrigin) { fantasyOrigin = $0 }
             }
         case .visibility:
-            // Public listed first — the product nudges creators toward
-            // sharing (owner direction 2026-07-18).
+            // Private listed first and preselected (batch 3 adjustment):
+            // a new companion stays private unless the creator actively
+            // chooses Public, which is what sends her to public review.
             optionSections([
                 OptionSection(title: "Visibility", options: [
-                    CreationOption("Public", "🌐", "Share her with the world."),
-                    CreationOption("Private", "🔐", "Only saved for you.")
+                    CreationOption("Private", "🔐", "Only saved for you."),
+                    CreationOption("Public", "🌐", "Share her with the world.")
                 ])
             ], selected: visibility) { value in
                 visibility = value
@@ -6787,6 +6802,7 @@ private struct CreateCompanionScreen: View {
                         .font(.system(size: 14))
                         .foregroundStyle(VeloraRedesign.textSecondary)
                         .lineLimit(2)
+                    if VeloraFeatureFlags.faceLockUploadEnabled {
                     PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                         Label("Choose Photo", systemImage: "photo")
                             .font(.system(size: 12, weight: .semibold))
@@ -6798,6 +6814,7 @@ private struct CreateCompanionScreen: View {
                     .buttonStyle(VeloraPressButtonStyle())
                     .disabled(!faceLockAuthorized)
                     .opacity(faceLockAuthorized ? 1 : 0.45)
+                    }
                 }
                 Spacer()
             }
@@ -7049,9 +7066,12 @@ private struct CreateCompanionScreen: View {
                     .foregroundStyle(VeloraRedesign.textSecondary)
             }
 
-            FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
+            if VeloraFeatureFlags.faceLockUploadEnabled {
+                FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
+            }
 
             HStack(spacing: 10) {
+                if VeloraFeatureFlags.faceLockUploadEnabled {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Label("Upload Photo", systemImage: "photo")
                         .font(.system(size: 13, weight: .bold))
@@ -7063,6 +7083,7 @@ private struct CreateCompanionScreen: View {
                 .buttonStyle(VeloraPressButtonStyle())
                 .disabled(!faceLockAuthorized)
                 .opacity(faceLockAuthorized ? 1 : 0.45)
+                }
 
                 Button {
                     Task { await generateAvatars(regenerate: true) }
@@ -8717,6 +8738,7 @@ private struct ChatConvoScreen: View {
     // asked on the first charged playback of this chat session, then charges
     // silently (the bubble price tag keeps the cost visible).
     @State private var showVoiceChargeAlert = false
+    @State private var showMicExplanation = false
     @State private var voiceChargeConfirmed = false
     @State private var pendingVoiceText: String?
     @State private var pendingVoiceMessageId: Int?
@@ -8868,6 +8890,15 @@ private struct ChatConvoScreen: View {
         }
         .fullScreenCover(item: $fullscreenChatImage) { item in
             chatImageFullscreenViewer(for: item)
+        }
+        .alert(String(localized: "Use your microphone?"), isPresented: $showMicExplanation) {
+            Button(String(localized: "Continue")) {
+                UserDefaults.standard.set(true, forKey: "velora.micUseExplained")
+                startDictation()
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "Velora records only while voice input is on, to turn your speech into chat text. Recording stops when you tap the waveform button or leave this chat."))
         }
         .alert("Voice allowance used up", isPresented: $showVoiceChargeAlert) {
             Button("Play · \(runtime.voicePlaybackPrice()) Energy") {
@@ -9455,6 +9486,21 @@ private struct ChatConvoScreen: View {
 
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if speechRecognizer.isListening {
+                // Unmistakable recording state (batch 3 adjustment): the
+                // waveform button alone was easy to miss.
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 9, height: 9)
+                    Text(String(localized: "Listening… tap the waveform button to stop"))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(VeloraRedesign.text)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .accessibilityLabel(Text(String(localized: "Listening… tap the waveform button to stop")))
+            }
             if let pendingImageData, let previewImage = UIImage(data: pendingImageData) {
                 HStack(spacing: 8) {
                     Image(uiImage: previewImage)
@@ -9601,6 +9647,18 @@ private struct ChatConvoScreen: View {
             DictationAudioSession.end()
             return
         }
+        // First use: explain what the microphone is for BEFORE the system
+        // permission prompts, once only (batch 3 adjustment). The
+        // third-party AI consent gate already disclosed that voice is
+        // processed by AI services; this covers the recording itself.
+        if !UserDefaults.standard.bool(forKey: "velora.micUseExplained") {
+            showMicExplanation = true
+            return
+        }
+        startDictation()
+    }
+
+    private func startDictation() {
         Task {
             let granted = await speechRecognizer.requestPermissions()
             guard granted else { return }
@@ -12458,6 +12516,7 @@ private struct EditCompanionSheet: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(isRegeneratingAvatar)
+                        if VeloraFeatureFlags.faceLockUploadEnabled {
                         FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
                         PhotosPicker(selection: $editPhotoItem, matching: .images) {
                             HStack(spacing: 6) {
@@ -12478,6 +12537,7 @@ private struct EditCompanionSheet: View {
                             Text("Regenerate keeps this face.")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(VeloraPalette.cyan)
+                        }
                         }
                         HStack(spacing: 4) {
                             Text("Uses your monthly image allowance, then")
@@ -12701,7 +12761,10 @@ private struct EditCompanionSheet: View {
         if reference == nil {
             reference = await runtime.avatarReferenceB64(for: previewCompanion)
         }
-        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: editUploadedImage != nil && faceLockAuthorized, expectedAccount: .some(account)) {
+        // Reference is either the (flag-gated, checkbox-authorized)
+        // uploaded photo or the companion's own current avatar, which
+        // the user is authorized to use either way.
+        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: reference != nil, expectedAccount: .some(account)) {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             editGeneratedSource = newAvatar
             editAvatar = newAvatar

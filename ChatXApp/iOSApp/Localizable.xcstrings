@@ -3883,6 +3883,12 @@
             "value" : "Cancelar"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -4682,6 +4688,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continuar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续"
           }
         },
         "zh-Hant" : {
@@ -11927,6 +11939,12 @@
             "value" : "Salvo só para você."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只为你保存。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
@@ -15152,6 +15170,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Compartilhe ela com o mundo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享给全世界。"
           }
         },
         "zh-Hant" : {
@@ -26005,6 +26029,406 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的每月語音額度已用完，補充 Energy 繼續聊天。"
+          }
+        }
+      }
+    },
+    "Your content and AI services" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu contenido y los servicios de IA"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたのコンテンツとAIサービス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 콘텐츠와 AI 서비스"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu conteúdo e os serviços de IA"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的内容与 AI 服务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的內容與 AI 服務"
+          }
+        }
+      }
+    },
+    "Velora's companions are powered by third-party AI services. When you send a chat message, photo, or voice recording, that content is sent to those providers so they can generate replies, images, and speech for you. Please don't share anything you wouldn't want processed by an AI service." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las compañeras de Velora funcionan con servicios de IA de terceros. Cuando envías un mensaje, una foto o una grabación de voz, ese contenido se envía a esos proveedores para generar respuestas, imágenes y voz para ti. No compartas nada que no quieras que procese un servicio de IA."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veloraのコンパニオンは第三者のAIサービスで動作しています。チャットメッセージ、写真、音声録音を送信すると、その内容は返信、画像、音声を生成するためにそれらのプロバイダーへ送信されます。AIサービスに処理されたくないものは共有しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora의 컴패니언은 타사 AI 서비스로 구동됩니다. 채팅 메시지, 사진 또는 음성 녹음을 보내면 해당 콘텐츠가 답장, 이미지, 음성을 생성하기 위해 그 제공업체로 전송됩니다. AI 서비스가 처리하기를 원하지 않는 내용은 공유하지 마세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As companheiras da Velora são movidas por serviços de IA de terceiros. Quando você envia uma mensagem, foto ou gravação de voz, esse conteúdo é enviado a esses provedores para gerar respostas, imagens e fala para você. Não compartilhe nada que você não queira que seja processado por um serviço de IA."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora 的角色由第三方 AI 服务驱动。当你发送聊天消息、照片或语音时，这些内容会发送给第三方服务商，用于为你生成回复、图片和语音。请不要分享任何你不希望被 AI 服务处理的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora 的角色由第三方 AI 服務驅動。當你傳送聊天訊息、照片或語音時，這些內容會傳送給第三方服務商，用於為你產生回覆、圖片和語音。請不要分享任何你不希望被 AI 服務處理的內容。"
+          }
+        }
+      }
+    },
+    "Read our Privacy Policy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lee nuestra Política de Privacidad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライバシーポリシーを読む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인정보 처리방침 읽기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leia nossa Política de Privacidade"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阅读我们的隐私政策"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閱讀我們的隱私政策"
+          }
+        }
+      }
+    },
+    "I agree" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acepto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동의합니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eu concordo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我同意"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我同意"
+          }
+        }
+      }
+    },
+    "Not now" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora no"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はしない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agora não"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫不"
+          }
+        }
+      }
+    },
+    "AI features are off" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las funciones de IA están desactivadas"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI機能はオフです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 기능이 꺼져 있습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os recursos de IA estão desativados"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 功能已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 功能已關閉"
+          }
+        }
+      }
+    },
+    "Without this consent, Velora can't send your messages, photos, or voice to AI services, so companions can't reply. You can change your mind anytime." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin este consentimiento, Velora no puede enviar tus mensajes, fotos o voz a servicios de IA, así que las compañeras no pueden responder. Puedes cambiar de opinión cuando quieras."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この同意がないと、Veloraはあなたのメッセージ、写真、音声をAIサービスに送信できないため、コンパニオンは返信できません。いつでも気が変わったら戻れます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 동의가 없으면 Velora는 메시지, 사진 또는 음성을 AI 서비스로 보낼 수 없어 컴패니언이 답장할 수 없습니다. 언제든지 마음을 바꿀 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem este consentimento, a Velora não pode enviar suas mensagens, fotos ou voz para serviços de IA, então as companheiras não conseguem responder. Você pode mudar de ideia a qualquer momento."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有这份同意，Velora 无法把你的消息、照片或语音发送给 AI 服务，角色也就无法回复。你随时可以改变主意。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有這份同意，Velora 無法把你的訊息、照片或語音傳送給 AI 服務，角色也就無法回覆。你隨時可以改變主意。"
+          }
+        }
+      }
+    },
+    "Listening… tap the waveform button to stop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escuchando… toca el botón de onda para detener"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聞き取り中…波形ボタンをタップして停止"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "듣는 중… 파형 버튼을 눌러 중지"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvindo… toque no botão de onda para parar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在聆听…点波形按钮停止"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在聆聽…點波形按鈕停止"
+          }
+        }
+      }
+    },
+    "Use your microphone?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Usar tu micrófono?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マイクを使用しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마이크를 사용할까요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar seu microfone?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用你的麦克风？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用你的麥克風？"
+          }
+        }
+      }
+    },
+    "Velora records only while voice input is on, to turn your speech into chat text. Recording stops when you tap the waveform button or leave this chat." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora graba solo mientras la entrada de voz está activada, para convertir tu voz en texto de chat. La grabación se detiene cuando tocas el botón de onda o sales de este chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veloraは音声入力がオンの間だけ録音し、あなたの声をチャットテキストに変換します。波形ボタンをタップするか、このチャットを離れると録音は停止します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora는 음성 입력이 켜져 있는 동안에만 녹음하여 음성을 채팅 텍스트로 변환합니다. 파형 버튼을 누르거나 이 채팅을 나가면 녹음이 중지됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Velora grava apenas enquanto a entrada de voz está ativada, para transformar sua fala em texto de chat. A gravação para quando você toca no botão de onda ou sai deste chat."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora 只在语音输入开启时录音，把你的语音转成聊天文字。点波形按钮或离开这个聊天，录音就会停止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora 只在語音輸入開啟時錄音，把你的語音轉成聊天文字。點波形按鈕或離開這個聊天，錄音就會停止。"
           }
         }
       }
