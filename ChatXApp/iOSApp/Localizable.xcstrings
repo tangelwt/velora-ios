@@ -12148,6 +12148,47 @@
         }
       }
     },
+    "The subscription renews automatically for %@ per %@ unless cancelled at least 24 hours before the end of the current period. Manage or cancel in your Apple Account settings." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La suscripción se renueva automáticamente por %@ al %@ a menos que se cancele al menos 24 horas antes de que finalice el periodo actual. Administra o cancela en los ajustes de tu cuenta de Apple."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の期間終了の24時間前までに解約しない限り、%@ / %@ で自動更新されます。管理・解約はAppleアカウントの設定から行えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 이용 기간 종료 최소 24시간 전에 해지하지 않으면 %@에 %@씩 자동으로 갱신됩니다. Apple 계정 설정에서 관리하거나 해지할 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A assinatura é renovada automaticamente por %@ por %@, a menos que seja cancelada pelo menos 24 horas antes do fim do período atual. Gerencie ou cancele nas configurações da sua Conta Apple."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除非在当前订阅周期结束前至少 24 小时取消，否则将以 %@ / %@ 自动续订。可在 Apple 账户设置中管理或取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除非在目前訂閱週期結束前至少 24 小時取消，否則將以 %@ / %@ 自動續訂。可在「Apple 帳戶」設定中管理或取消。"
+          }
+        }
+      }
+    },
     "Pear" : {
       "extractionState" : "manual",
       "localizations" : {

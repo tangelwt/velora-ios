@@ -73,9 +73,16 @@ final class AppleAuthManager {
             VeloraAnalytics.appleSignInCompleted()
 
             Task {
+                // Bind the whole post-sign-in chain to this identity: if
+                // the user signs out or switches Apple ID while linking,
+                // the late steps must not run under the next account.
+                guard self.userIdentifier == userId else { return }
                 await linkToServer(identityToken: identityToken, displayName: name ?? self.displayName, email: mail ?? self.email)
+                guard self.userIdentifier == userId else { return }
                 await ProactivePreferencesStore.shared.refresh()
+                guard self.userIdentifier == userId else { return }
                 await PushNotificationManager.shared.prepareRemoteNotifications()
+                guard self.userIdentifier == userId else { return }
                 await performRestore()
             }
 
@@ -133,9 +140,12 @@ final class AppleAuthManager {
     }
 
     func restoreFromServer() async -> RestoreResult? {
-        guard userIdentifier != nil else { return nil }
+        guard let appleUserId = userIdentifier else { return nil }
+        let account = AccountLocalCache.accountID
         do {
             let result = try await proactiveService.restoreAccount()
+            guard userIdentifier == appleUserId,
+                  AccountLocalCache.isStillCurrent(account) else { return nil }
             print("[AppleAuth] Restore result: \(result.data?.restored == true ? "data restored" : "new account")")
             return result
         } catch {
@@ -172,14 +182,21 @@ final class AppleAuthManager {
     /// restoreCompanions skips ids already present locally.
     func restoreByDeviceId() async {
         guard hasCloudRestore() else { return }
+        // Capture the account before the fetch: everything below writes
+        // into the CURRENT account's namespace, so a switch during the
+        // fetch would land this account's cloud data in the next one's
+        // cache. Discard the late result instead.
+        let account = AccountLocalCache.accountID
         let deviceId = PushNotificationManager.userId
         guard let result = try? await proactiveService.fetchMyData(deviceId: deviceId),
-              let data = result.data else { return }
+              let data = result.data,
+              AccountLocalCache.isStillCurrent(account) else { return }
         let restoredCompanionCount = restoreCompanions(data.companions ?? [])
         let restoredOverrideCount = restoreOfficialAvatarOverrides(data.companions ?? [])
         _ = restoreMemories(data.memories ?? [])
         restoreFavorites(data)
-        await restoreProfileAvatar(data)
+        await restoreProfileAvatar(data, account: account)
+        guard AccountLocalCache.isStillCurrent(account) else { return }
 
         if restoredCompanionCount > 0 || restoredOverrideCount > 0 {
             NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
@@ -199,23 +216,29 @@ final class AppleAuthManager {
 
     /// Me-page profile avatar: download the cloud copy to the local file
     /// MeScreen reads, if we don't already have one.
-    private func restoreProfileAvatar(_ data: RestoreData) async {
-        guard let avatarURL = data.profile_avatar_url, !avatarURL.isEmpty,
+    private func restoreProfileAvatar(_ data: RestoreData, account: String?) async {
+        guard AccountLocalCache.isStillCurrent(account),
+              let avatarURL = data.profile_avatar_url, !avatarURL.isEmpty,
               let url = URL(string: avatarURL),
               let avatarID = AccountLocalCache.profileAvatarID() else { return }
         let localURL = CompanionAvatarStore().fileURL(for: "\(avatarID).jpg")
         if (try? Data(contentsOf: localURL)) == nil,
            let (imgData, response) = try? await URLSession.shared.data(from: url),
            (response as? HTTPURLResponse)?.statusCode == 200,
-           UIImage(data: imgData) != nil {
+           UIImage(data: imgData) != nil,
+           // The avatar file id is per account; after a switch this
+           // download belongs to the previous account, not the new file.
+           AccountLocalCache.isStillCurrent(account) {
             _ = try? CompanionAvatarStore().saveAvatarData(imgData, id: avatarID)
         }
     }
 
     private func performRestore() async {
+        let account = AccountLocalCache.accountID
         guard let result = await restoreFromServer(),
               let data = result.data,
-              data.restored == true else { return }
+              data.restored == true,
+              AccountLocalCache.isStillCurrent(account) else { return }
 
         // 能量/会员不用在这儿搬：钱包在服务器上认 App Store 账号（session
         // bootstrap 会把新手机指回同一个账户），换机自动跟随（老板决定 #3）。
@@ -228,7 +251,8 @@ final class AppleAuthManager {
         let restoredOverrideCount = restoreOfficialAvatarOverrides(data.companions ?? [])
         let restoredMemoryCount = restoreMemories(data.memories ?? [])
         restoreFavorites(data)
-        await restoreProfileAvatar(data)
+        await restoreProfileAvatar(data, account: account)
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         print("[AppleAuth] Restored \(restoredCompanionCount) companions, \(restoredOverrideCount) official overrides, \(restoredMemoryCount) memories")
 
         if restoredCompanionCount > 0 || restoredOverrideCount > 0 {

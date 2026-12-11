@@ -334,12 +334,14 @@ struct GlobalCompanionPrototypeRootView: View {
                         loadUserCreatedCompanions()
                         selectedCompanion = updated
                         if let b64 = veloraAvatarUploadB64(updated.avatarSource) {
+                            let account = AccountLocalCache.accountID
                             Task {
                                 do {
                                     let url = try await ProactiveService().uploadAvatar(
                                         imageB64: b64,
                                         replacingURL: previousRemoteURL
                                     )
+                                    guard AccountLocalCache.isStillCurrent(account) else { return }
                                     let prompt: String
                                     if case .generatedImage(_, let p) = updated.avatarSource { prompt = p } else { prompt = "" }
                                     let persisted = updated.withAvatar(
@@ -363,10 +365,13 @@ struct GlobalCompanionPrototypeRootView: View {
                                         personality: persisted.systemPromptProfile,
                                         voiceId: persisted.voiceId,
                                         avatarUrl: url,
-                                        visibility: "Public"
+                                        visibility: "Public",
+                                        expectedAccount: account
                                     )
                                 } catch {
-                                    runtime.statusMessage = String(localized: "Avatar saved on this device only — it may not survive a reinstall.")
+                                    if AccountLocalCache.isStillCurrent(account) {
+                                        runtime.statusMessage = String(localized: "Avatar saved on this device only — it may not survive a reinstall.")
+                                    }
                                 }
                             }
                         }
@@ -818,15 +823,17 @@ private extension GlobalCompanionPrototypeRootView {
         VeloraAnalytics.companionCreated(id: profile.id, name: profile.displayName)
         VeloraAnalytics.setCompanionCount(companions.count)
 
+        let account = AccountLocalCache.accountID
         Task {
             await PushNotificationManager.shared.syncCompanion(
                 id: profile.id,
                 name: profile.displayName,
                 personality: profile.systemPromptProfile,
                 voiceId: profile.voiceId,
-                visibility: profile.isPubliclyVisible ? "public" : "private"
+                visibility: profile.isPubliclyVisible ? "public" : "private",
+                expectedAccount: account
             )
-            if draft.visibility == "Public" {
+            if draft.visibility == "Public", AccountLocalCache.isStillCurrent(account) {
                 // Public means IN THE CLOUD POOL, not a local badge (owner
                 // rule, re-affirmed 2026-07-18 after this was found to be
                 // display-only: creation never called submit, and the manual
@@ -948,24 +955,38 @@ private final class VeloraRuntimeState {
     }
 
     func loadCompanionStats() async {
-        guard let stats = try? await proactiveService.fetchCompanionStats() else { return }
+        let account = AccountLocalCache.accountID
+        guard let stats = try? await proactiveService.fetchCompanionStats(),
+              AccountLocalCache.isStillCurrent(account) else { return }
         companionStats = Dictionary(uniqueKeysWithValues: stats.map { ($0.companion_id, $0) })
     }
 
     func refresh() async {
         guard let container else { return }
+        // Bind the refresh to the account that started it: a balance/tier
+        // response for account A must never overwrite account B's UI after
+        // a switch. A nil capture means the session had not bootstrapped
+        // yet (launch), so the account it resolves to is accepted.
+        let startAccount = AccountLocalCache.accountID
+        func stillCurrent() -> Bool {
+            startAccount == nil || AccountLocalCache.isStillCurrent(startAccount)
+        }
         await loadStoreProductsIfNeeded()
+        guard stillCurrent() else { return }
         if let billing = container.billingService {
             do {
                 let account = try await Self.withSessionRetry {
                     try await billing.account()
                 }
+                guard stillCurrent() else { return }
                 tier = Tier.fromServer(account.tier)
                 hasLoadedEntitlements = true
                 coinBalance = account.energyBalance
                 trialExpiresAt = Self.parseServerDate(account.trialExpiresAt)
                 isTrialPro = tier == .pro && trialExpiresAt.map { $0 > .now } == true
-                serverQuota = try? await billing.quota()
+                let quota = try? await billing.quota()
+                guard stillCurrent() else { return }
+                serverQuota = quota
             } catch {
                 // Deliberately NOT downgrading to .free here. The account call
                 // fails for transient reasons too — most often at launch, when
@@ -975,16 +996,19 @@ private final class VeloraRuntimeState {
                 // session, which is what put the Live page into a paywall loop
                 // (owner report 2026-07-25). Keep the last known entitlement
                 // and let the next refresh correct it.
-                statusMessage = nil
+                if stillCurrent() { statusMessage = nil }
             }
         } else {
             let ents = await container.iapService.entitlements()
+            guard stillCurrent() else { return }
             tier = ents.tier
             isTrialPro = ents.tier == .pro
                 && ents.activeSubscriptionId == nil
                 && (ents.plusTrialExpiresAt ?? .distantPast) > .now
             trialExpiresAt = ents.plusTrialExpiresAt
-            coinBalance = await container.iapService.packBalance(for: IAPProductCatalog.coinBucket)
+            let balance = await container.iapService.packBalance(for: IAPProductCatalog.coinBucket)
+            guard stillCurrent() else { return }
+            coinBalance = balance
         }
         VeloraAnalytics.setUserTier(tier.rawValue)
 
@@ -1000,10 +1024,15 @@ private final class VeloraRuntimeState {
 
     private func loadStoreProductsIfNeeded() async {
         guard let container, storeProducts.isEmpty, !isLoadingStoreProducts else { return }
+        let account = AccountLocalCache.accountID
         isLoadingStoreProducts = true
         defer { isLoadingStoreProducts = false }
         do {
             let products = try await container.iapService.products()
+            // Intro-offer eligibility is per Apple Account: products loaded
+            // for the previous identity must not repopulate the cache that
+            // accountDidChange just cleared for the new one.
+            guard account == nil || AccountLocalCache.isStillCurrent(account) else { return }
             guard !products.isEmpty else {
                 print("[IAP] App Store returned no configured products.")
                 return
@@ -1064,6 +1093,7 @@ private final class VeloraRuntimeState {
 
     func purchase(productId: String) async -> Bool {
         guard let container else { return false }
+        let account = AccountLocalCache.accountID
         if !isStoreProductAvailable(productId) {
             await loadStoreProductsIfNeeded()
         }
@@ -1079,6 +1109,7 @@ private final class VeloraRuntimeState {
             case .success(let transaction):
                 let verified = await appEntitlements.sync(transaction: transaction)
                 await refresh()
+                guard AccountLocalCache.isStillCurrent(account) else { return verified }
                 if verified {
                     statusMessage = transaction.environment == .sandbox
                         ? String(localized: "Sandbox purchase verified.")
@@ -1119,17 +1150,21 @@ private final class VeloraRuntimeState {
 
     func restorePurchases() async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         isPurchasing = true
         defer { isPurchasing = false }
         do {
             try await container.iapService.restore()
             let didVerify = await appEntitlements.reconcile()
             await refresh()
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             statusMessage = didVerify
                 ? String(localized: "Purchases restored.")
                 : String(localized: "Restore completed, but purchase verification is pending. We'll retry automatically.")
         } catch {
-            statusMessage = String(localized: "Restore failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Restore failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -1184,6 +1219,7 @@ private final class VeloraRuntimeState {
     /// skipped — they own it, they aren't "adopting" it.
     private func reportUsageOnce(companion: CompanionProfile) {
         guard companion.isOfficial || companion.id.hasPrefix("pub-") else { return }
+        let account = AccountLocalCache.accountID
         let key = "velora.usageReportedCompanionIds"
         var reported = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         guard !reported.contains(companion.id) else { return }
@@ -1197,6 +1233,9 @@ private final class VeloraRuntimeState {
                 )
                 await loadCompanionStats()
             } catch {
+                // Roll back only in the namespace that recorded it; after a
+                // switch this key belongs to the next account.
+                guard AccountLocalCache.isStillCurrent(account) else { return }
                 var saved = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
                 saved.remove(companion.id)
                 AccountLocalCache.set(Array(saved).sorted(), forLegacyKey: key)
@@ -1210,6 +1249,7 @@ private final class VeloraRuntimeState {
 
     func loadPublicCompanions(using service: (any CreatorCompanionService)? = nil) async {
         guard let service = service ?? container?.creatorCompanionService else { return }
+        let account = AccountLocalCache.accountID
         let request = UUID()
         publicFeedRequest = request
         isLoadingPublicCompanions = true
@@ -1222,7 +1262,8 @@ private final class VeloraRuntimeState {
             let page = try await Self.withDiscoverSession {
                 try await service.initialDiscoverPage(limit: PublicCompanionCache.pageSize)
             }
-            guard publicFeedRequest == request, !Task.isCancelled else { return }
+            guard publicFeedRequest == request, !Task.isCancelled,
+                  account == nil || AccountLocalCache.isStillCurrent(account) else { return }
             fetchedPublicCompanions = []
             switch page {
             case .server(let page):
@@ -1241,6 +1282,7 @@ private final class VeloraRuntimeState {
     func loadNextPublicPage(_ cursor: String, using service: (any CreatorCompanionService)? = nil) async {
         guard let service = service ?? container?.creatorCompanionService,
               cursor == nextPublicCursor, !isLoadingPublicCompanions, !isLoadingNextPublicPage else { return }
+        let account = AccountLocalCache.accountID
         let request = publicFeedRequest
         isLoadingNextPublicPage = true
         defer {
@@ -1252,12 +1294,15 @@ private final class VeloraRuntimeState {
                 let page = try await Self.withDiscoverSession {
                     try await service.discoverFeedPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
                 }
-                guard publicFeedRequest == request, !Task.isCancelled, var snapshot = discoverFeed else { return }
+                guard publicFeedRequest == request, !Task.isCancelled,
+                      account == nil || AccountLocalCache.isStillCurrent(account),
+                      var snapshot = discoverFeed else { return }
                 try snapshot.append(page, after: cursor)
                 applyDiscoverSnapshot(snapshot)
             } else {
                 let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
-                guard publicFeedRequest == request, !Task.isCancelled else { return }
+                guard publicFeedRequest == request, !Task.isCancelled,
+                      account == nil || AccountLocalCache.isStillCurrent(account) else { return }
                 guard page.nextCursor != cursor else { throw CreatorCompanionError.invalidResponse }
                 applyPublicPage(page)
             }
@@ -1418,6 +1463,7 @@ private final class VeloraRuntimeState {
 
     func submitForPublication(_ companion: CompanionProfile) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         // asset:// and local:// only resolve on THIS device — publishing one
         // gives every other device an avatar link that can never load (owner
         // bug 2026-07-24: Morgana's photo never downloaded). Compiled
@@ -1442,6 +1488,7 @@ private final class VeloraRuntimeState {
                 sourceId: companion.id,
                 userId: PushNotificationManager.userId
             ))
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             statusMessage = result.status == "published"
                 ? "Published to Creator Market."
                 : "Submitted for review."
@@ -1462,7 +1509,9 @@ private final class VeloraRuntimeState {
             // after going private").
             NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
         } catch {
-            statusMessage = String(localized: "Submit failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Submit failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -1470,11 +1519,13 @@ private final class VeloraRuntimeState {
     /// survives as hidden — owner policy) and flips to private locally.
     func unpublishCompanion(_ companion: CompanionProfile) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         do {
             try await container.creatorCompanionService.unpublish(CompanionUnpublishRequest(
                 sourceId: companion.id,
                 userId: PushNotificationManager.userId
             ))
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             if case let .published(_, publicID, _) = companion.publishState {
                 discoverFeed?.remove(companionID: publicID)
                 publicCompanions.removeAll { $0.id == publicID }
@@ -1485,6 +1536,7 @@ private final class VeloraRuntimeState {
             // state) should still be flippable to private locally.
             print("[Creator] unpublish server call failed: \(error)")
         }
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         updateStoredPublishState(companion, to: .privateOnly)
         statusMessage = String(localized: "Now private — removed from the public pool.")
         await loadPublicCompanions()
@@ -1510,6 +1562,7 @@ private final class VeloraRuntimeState {
         // Apple ID to be on the server's owner allowlist.
         if companion.id.hasPrefix("pub-") {
             guard let container else { return false }
+            let account = AccountLocalCache.accountID
             do {
                 let publicID = String(companion.id.dropFirst("pub-".count))
                 try await container.creatorCompanionService.moderate(
@@ -1517,6 +1570,7 @@ private final class VeloraRuntimeState {
                     status: "hidden",
                     reason: "owner takedown"
                 )
+                guard AccountLocalCache.isStillCurrent(account) else { return true }
                 statusMessage = String(localized: "Taken down platform-wide.")
                 discoverFeed?.remove(companionID: publicID)
                 publicCompanions.removeAll { $0.id == publicID }
@@ -1524,7 +1578,9 @@ private final class VeloraRuntimeState {
                 await loadPublicCompanions()
                 return true
             } catch {
-                statusMessage = String(localized: "Take down failed: \(userFacingErrorMessage(error))")
+                if AccountLocalCache.isStillCurrent(account) {
+                    statusMessage = String(localized: "Take down failed: \(userFacingErrorMessage(error))")
+                }
                 return false
             }
         }
@@ -1551,25 +1607,33 @@ private final class VeloraRuntimeState {
 
     func reportPublicCompanion(_ companion: PublicCompanionDTO, reason: String = "unsafe content") async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         do {
             try await container.creatorCompanionService.report(CompanionReportRequest(
                 companionId: companion.id,
                 reason: reason
             ))
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             statusMessage = String(localized: "Report submitted.")
             await loadPublicCompanions()
         } catch {
-            statusMessage = String(localized: "Report failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Report failed: \(error.localizedDescription)")
+            }
         }
     }
 
     func blockPublicCreator(_ companion: PublicCompanionDTO) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         do {
             try await container.creatorCompanionService.blockCreator(
                 creatorId: companion.creatorId,
                 blocked: true
             )
+            // The local blocklist is per account: A's late block must not
+            // land in B's namespace.
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             // The public pool listing is anonymous, so the server cannot apply
             // a personal blocklist there — remember it locally and filter the
             // pool on this device (the server record still backs moderation).
@@ -1579,13 +1643,17 @@ private final class VeloraRuntimeState {
             statusMessage = String(localized: "Creator blocked.")
             await loadPublicCompanions()
         } catch {
-            statusMessage = String(localized: "Block failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Block failed: \(error.localizedDescription)")
+            }
         }
     }
 
     func consumeCoinsIfNeeded(cost: Int) async -> Bool {
         guard let container else { return false }
+        let startAccount = AccountLocalCache.accountID
         await refresh()
+        guard AccountLocalCache.isStillCurrent(startAccount) else { return false }
         guard coinBalance >= cost else {
             statusMessage = String(localized: "Not enough Energy.")
             return false
@@ -1597,10 +1665,14 @@ private final class VeloraRuntimeState {
                     reason: "gift",
                     referenceID: UUID().uuidString
                 )
-                coinBalance = account.energyBalance
+                if AccountLocalCache.isStillCurrent(startAccount) {
+                    coinBalance = account.energyBalance
+                }
                 return true
             } catch {
-                statusMessage = String(localized: "Payment failed: \(error.localizedDescription)")
+                if AccountLocalCache.isStillCurrent(startAccount) {
+                    statusMessage = String(localized: "Payment failed: \(error.localizedDescription)")
+                }
                 return false
             }
         }
@@ -1627,6 +1699,8 @@ private final class VeloraRuntimeState {
         onDelta: @MainActor @escaping (String) -> Void
     ) async -> Bool {
         guard let container else { return false }
+        let account = AccountLocalCache.accountID
+        let memoryNamespace = AccountLocalCache.memoryNamespace(for: companion)
         let text = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || imageData != nil else { return false }
 
@@ -1664,24 +1738,30 @@ private final class VeloraRuntimeState {
                     assistantReply += text
                     onDelta(text)
                 case .moderationBlock(let message):
-                    statusMessage = message
+                    if AccountLocalCache.isStillCurrent(account) { statusMessage = message }
                     return false
                 case .memoryUpdate, .moodUpdate, .toolUse:
                     continue
                 case .done:
-                    extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion)
-                    await refresh()
+                    if AccountLocalCache.isStillCurrent(account) {
+                        extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
+                        await refresh()
+                    }
                     return true
                 }
             }
-            await refresh()
-            extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion)
+            if AccountLocalCache.isStillCurrent(account) {
+                await refresh()
+                extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
+            }
             return true
         } catch is CancellationError {
-            statusMessage = nil
+            if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
         } catch {
-            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            }
             return false
         }
     }
@@ -1694,6 +1774,7 @@ private final class VeloraRuntimeState {
         onDelta: @MainActor @escaping (String) -> Void
     ) async -> Bool {
         guard let container else { return false }
+        let account = AccountLocalCache.accountID
 
         // Never judge the allowance on a tier that hasn't loaded yet: opening a
         // call in the first moments after launch read .free and refused the
@@ -1758,7 +1839,7 @@ private final class VeloraRuntimeState {
                     assistantReply += text
                     onDelta(text)
                 case .moderationBlock(let message):
-                    statusMessage = message
+                    if AccountLocalCache.isStillCurrent(account) { statusMessage = message }
                     return false
                 case .memoryUpdate, .moodUpdate, .toolUse:
                     continue
@@ -1770,10 +1851,12 @@ private final class VeloraRuntimeState {
             await refresh()
             return true
         } catch is CancellationError {
-            statusMessage = nil
+            if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
         } catch {
-            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            }
             return false
         }
     }
@@ -1789,6 +1872,7 @@ private final class VeloraRuntimeState {
         onDelta: @MainActor @escaping (String) -> Void
     ) async -> Bool {
         guard let container else { return false }
+        let account = AccountLocalCache.accountID
 
         isStreaming = true
         defer { isStreaming = false }
@@ -1823,7 +1907,7 @@ private final class VeloraRuntimeState {
                     assistantReply += text
                     onDelta(text)
                 case .moderationBlock(let message):
-                    statusMessage = message
+                    if AccountLocalCache.isStillCurrent(account) { statusMessage = message }
                     return false
                 case .memoryUpdate, .moodUpdate, .toolUse:
                     continue
@@ -1833,10 +1917,12 @@ private final class VeloraRuntimeState {
             }
             return true
         } catch is CancellationError {
-            statusMessage = nil
+            if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
         } catch {
-            statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
+            }
             return false
         }
     }
@@ -1853,6 +1939,7 @@ private final class VeloraRuntimeState {
     /// the user asked for presents the upgrade screen.
     func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
@@ -1868,15 +1955,16 @@ private final class VeloraRuntimeState {
         do {
             container.ttsService.setVoice(companion.voiceId)
             try await container.ttsService.speak(text: text)
-            incrementMonthlyTTSMessages()
+            incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
         } catch {
-            statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) { statusMessage = String(localized: "TTS failed: \(error.localizedDescription)") }
         }
     }
 
     func previewVoice(_ voiceType: String, text: String) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
@@ -1892,10 +1980,10 @@ private final class VeloraRuntimeState {
         do {
             container.ttsService.setVoice(voiceType)
             try await container.ttsService.speak(text: text)
-            incrementMonthlyTTSMessages()
+            incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
         } catch {
-            statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) { statusMessage = String(localized: "TTS failed: \(error.localizedDescription)") }
         }
     }
 
@@ -1904,7 +1992,16 @@ private final class VeloraRuntimeState {
         return ProactiveInbox.shared.merge(cached.isEmpty && includesGreeting ? FigmaChatMessage.seed(for: companion) : cached, for: companion.id)
     }
 
-    func saveChatMessages(_ messages: [FigmaChatMessage], for companion: CompanionProfile) {
+    /// `expectedAccount` binds an async write-back to the account that
+    /// started it (outer nil = synchronous caller, current namespace is
+    /// correct by construction). A stale account's thread must never be
+    /// saved into the next account's chat-history namespace.
+    func saveChatMessages(
+        _ messages: [FigmaChatMessage],
+        for companion: CompanionProfile,
+        expectedAccount: String?? = nil
+    ) {
+        if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
@@ -1944,6 +2041,7 @@ private final class VeloraRuntimeState {
 
     func generateCompanionImage(for companion: CompanionProfile, quality: ImageGenerateRequest.Quality = .standard) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.imageDecision(quality: imageTier, imagesUsedThisMonth: monthlyImagesTotal()) {
@@ -1975,10 +2073,13 @@ private final class VeloraRuntimeState {
                 costAuthorization: imageCostAuthorization(for: quality),
                 inputImageB64: reference
             ))
+            // Discard the late result after an account switch: the record,
+            // counter, and UI pointers belong to the starting account.
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             lastGeneratedImageURL = response.url
             lastGeneratedImageCompanionId = companion.id
             modelContext?.insert(ImageGenerationRecord(
-                accountID: AccountLocalCache.accountID ?? "",
+                accountID: account ?? "",
                 companionId: companion.id,
                 prompt: "A tasteful portrait of \(companion.displayName), romantic AI companion aesthetic. \(VeloraImageStyle.freshColor)",
                 style: companion.roomScene,
@@ -1987,12 +2088,14 @@ private final class VeloraRuntimeState {
                 remoteURL: response.url.absoluteString
             ))
             try? modelContext?.save()
-            incrementMonthlyImageCount(quality: quality)
+            incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
             statusMessage = String(localized: "Image generated.")
             VeloraAnalytics.imageGenerated(companionId: companion.id, quality: quality.rawValue)
             await refresh()
         } catch {
-            statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -2047,6 +2150,7 @@ private final class VeloraRuntimeState {
     /// from the 60/month pool, free = standard for Energy.
     func generateChatPhoto(for companion: CompanionProfile, description: String) async -> String? {
         guard let container else { return nil }
+        let account = AccountLocalCache.accountID
         let quality: ImageGenerateRequest.Quality = tier == .pro ? .hd : .standard
         let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
@@ -2096,11 +2200,14 @@ private final class VeloraRuntimeState {
                 costAuthorization: imageCostAuthorization(for: quality),
                 inputImageB64: reference
             ))
-            incrementMonthlyImageCount(quality: quality)
+            guard AccountLocalCache.isStillCurrent(account) else { return nil }
+            incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
             await refresh()
             return response.url.absoluteString
         } catch {
-            statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+            }
             return nil
         }
     }
@@ -2108,7 +2215,9 @@ private final class VeloraRuntimeState {
     /// Same, from Call/Live: the photo lands in the persisted chat thread
     /// so it's waiting when the call ends.
     func generateChatPhotoDetached(for companion: CompanionProfile, description: String) async {
-        guard let url = await generateChatPhoto(for: companion, description: description) else { return }
+        let account = AccountLocalCache.accountID
+        guard let url = await generateChatPhoto(for: companion, description: description),
+              AccountLocalCache.isStillCurrent(account) else { return }
         var thread = loadChatMessages(for: companion)
         thread.append(FigmaChatMessage(
             id: FigmaChatMessage.nextId(), fromUser: false,
@@ -2116,7 +2225,7 @@ private final class VeloraRuntimeState {
             time: FigmaChatMessage.currentTimeString(),
             photoAspect: PhotoTag.isLandscape(description) ? 16.0 / 9.0 : 9.0 / 16.0
         ))
-        saveChatMessages(thread, for: companion)
+        saveChatMessages(thread, for: companion, expectedAccount: .some(account))
     }
 
     /// Switching voices is FREE for paid users (owner 2026-07-17: a
@@ -2138,6 +2247,7 @@ private final class VeloraRuntimeState {
     /// Returns the new avatar source, or nil when blocked/failed.
     func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil) async -> CompanionAvatarSource? {
         guard let container else { return nil }
+        let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.imageDecision(quality: .standard, imagesUsedThisMonth: monthlyImagesTotal()) {
         case .allowed:
@@ -2178,18 +2288,22 @@ private final class VeloraRuntimeState {
                 costAuthorization: imageCostAuthorization(for: .standard),
                 inputImageB64: referenceB64
             ))
-            incrementMonthlyImageCount(quality: .standard)
+            guard AccountLocalCache.isStillCurrent(account) else { return nil }
+            incrementMonthlyImageCount(quality: .standard, expectedAccount: .some(account))
             VeloraAnalytics.imageGenerated(companionId: companion.id, quality: ImageGenerateRequest.Quality.standard.rawValue)
             await refresh()
             return .generatedImage(urlString: response.url.absoluteString, prompt: prompt)
         } catch {
-            statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
+            }
             return nil
         }
     }
 
     func submitVideo(for companion: CompanionProfile, durationSeconds: Int = 5) async {
         guard let container else { return }
+        let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         switch policy.videoDecision(durationSeconds: durationSeconds) {
         case .allowed:
@@ -2215,17 +2329,21 @@ private final class VeloraRuntimeState {
                 aspectRatio: .nineToSixteen,
                 costAuthorization: VideoCostAuthorization(tier: tier.rawValue, creditBucket: bucket)
             ))
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             lastVideoJobId = jobId
             persistVideoRecord(
                 jobId: jobId,
                 prompt: prompt,
                 durationSeconds: durationSeconds,
-                quality: quality
+                quality: quality,
+                account: account
             )
             statusMessage = String(localized: "Video submitted.")
             await refresh()
         } catch {
-            statusMessage = String(localized: "Video failed: \(error.localizedDescription)")
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Video failed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -2247,15 +2365,22 @@ private final class VeloraRuntimeState {
         return ((try? modelContext.fetch(descriptor)) ?? []).map { $0.toValue() }
     }
 
-    private func extractMemories(userMessage: String, companionResponse: String, companion: CompanionProfile) {
-        guard let container, let modelContext,
-              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return }
+    private func extractMemories(
+        userMessage: String,
+        companionResponse: String,
+        companion: CompanionProfile,
+        namespace: String?,
+        account: String?
+    ) {
+        guard let container, let modelContext, let namespace,
+              AccountLocalCache.isStillCurrent(account) else { return }
         guard !companionResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let extractor = MemoryExtractor(
             llm: container.llmService,
             modelContext: modelContext,
             companionId: companion.id,
-            namespace: namespace
+            namespace: namespace,
+            expectedAccount: account
         )
         extractor.extractMemories(userMessage: userMessage, companionResponse: companionResponse)
     }
@@ -2264,11 +2389,12 @@ private final class VeloraRuntimeState {
         jobId: String,
         prompt: String,
         durationSeconds: Int,
-        quality: VideoSubmitRequest.Quality
+        quality: VideoSubmitRequest.Quality,
+        account: String?
     ) {
-        guard let modelContext else { return }
+        guard let modelContext, AccountLocalCache.isStillCurrent(account) else { return }
         let record = VideoGenerationRecord(
-            accountID: AccountLocalCache.accountID ?? "",
+            accountID: account ?? "",
             jobId: jobId,
             prompt: prompt,
             mode: VideoSubmitRequest.Mode.textToVideo.rawValue,
@@ -2359,7 +2485,8 @@ private final class VeloraRuntimeState {
         return AccountLocalCache.integer(forLegacyKey: monthlyKey("velora.ttsMessages"))
     }
 
-    private func incrementMonthlyTTSMessages() {
+    private func incrementMonthlyTTSMessages(expectedAccount: String?? = nil) {
+        if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
         let key = monthlyKey("velora.ttsMessages")
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
@@ -2388,7 +2515,8 @@ private final class VeloraRuntimeState {
         return VideoCostAuthorization(tier: tier.rawValue, creditBucket: bucket)
     }
 
-    private func incrementMonthlyImageCount(quality: ImageGenerateRequest.Quality) {
+    private func incrementMonthlyImageCount(quality: ImageGenerateRequest.Quality, expectedAccount: String?? = nil) {
+        if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
         let key = monthlyKey("velora.images.\(quality.rawValue)")
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
@@ -7269,10 +7397,12 @@ private struct CreateCompanionScreen: View {
 
     @MainActor
     private func generateNames(replaceCurrentName: Bool) async {
+        let account = AccountLocalCache.accountID
         isGeneratingNames = true
         nameGenerationError = nil
         do {
             let suggestions = try await dependencies.nameSuggestionService.suggestNames(for: creationParameters)
+            guard AccountLocalCache.isStillCurrent(account) else { isGeneratingNames = false; return }
             nameSuggestions = suggestions
             if replaceCurrentName, let first = suggestions.first {
                 name = first
@@ -7281,13 +7411,16 @@ private struct CreateCompanionScreen: View {
                 nameGenerationError = "No names returned. Type a custom name."
             }
         } catch {
-            nameGenerationError = "Name generation failed. Type a custom name or retry."
+            if AccountLocalCache.isStillCurrent(account) {
+                nameGenerationError = "Name generation failed. Type a custom name or retry."
+            }
         }
         isGeneratingNames = false
     }
 
     @MainActor
     private func generateAvatars(regenerate: Bool) async {
+        let account = AccountLocalCache.accountID
         if regenerate {
             avatarRegenerateCount += 1
         }
@@ -7302,6 +7435,7 @@ private struct CreateCompanionScreen: View {
                 regenerateCount: avatarRegenerateCount,
                 referenceImageB64: reference
             )
+            guard AccountLocalCache.isStillCurrent(account) else { isGeneratingAvatars = false; return }
             avatarCandidates = candidates
             if let first = candidates.first {
                 // Keep selectedAvatarImage: it's the live face-lock reference,
@@ -7321,7 +7455,9 @@ private struct CreateCompanionScreen: View {
                 avatarGenerationError = "No avatar candidates returned. Upload a photo or retry."
             }
         } catch {
-            avatarGenerationError = "Avatar generation failed. Upload a photo or retry."
+            if AccountLocalCache.isStillCurrent(account) {
+                avatarGenerationError = "Avatar generation failed. Upload a photo or retry."
+            }
         }
         isGeneratingAvatars = false
     }
@@ -7389,12 +7525,14 @@ private struct CreateCompanionScreen: View {
     @MainActor
     private func loadAvatar(from item: PhotosPickerItem?) async {
         guard let item else { return }
+        let account = AccountLocalCache.accountID
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let image = UIImage(data: data) else {
-                avatarStatus = "Could not read this image."
+                if AccountLocalCache.isStillCurrent(account) { avatarStatus = "Could not read this image." }
                 return
             }
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
             let id = UUID().uuidString
             let saved = try CompanionAvatarStore().saveAvatarData(jpegData, id: id)
@@ -7412,7 +7550,9 @@ private struct CreateCompanionScreen: View {
             avatarCandidates = []
             avatarStatus = String(localized: "Photo saved — Regenerate will keep this face.")
         } catch {
-            avatarStatus = "Photo import failed: \(error.localizedDescription)"
+            if AccountLocalCache.isStillCurrent(account) {
+                avatarStatus = "Photo import failed: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -9491,9 +9631,9 @@ private struct ChatConvoScreen: View {
             var rawReply = ""
             let sent = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text, imageData: imageData) { delta in
                 rawReply += delta
-                appendAssistantDelta(delta, to: assistantId)
+                appendAssistantDelta(delta, to: assistantId, account: account)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: replyText, replyToMessageID: replyToMessageID, account: account)
@@ -9504,9 +9644,9 @@ private struct ChatConvoScreen: View {
             // showing "..." forever since only the failure path replaced it.
             if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
                 messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
-                runtime.saveChatMessages(messages, for: companion)
+                runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
-            let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text)
+            let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text, account: account)
             if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled {
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: nil, replyToMessageID: replyToMessageID, account: account)
             }
@@ -9519,7 +9659,7 @@ private struct ChatConvoScreen: View {
     ) {
         if let index = messages.firstIndex(where: { $0.id == userMessageID }) {
             messages[index].didCompleteUserTurn = true
-            runtime.saveChatMessages(messages, for: companion)
+            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
         }
         let turn = ProactiveCompletedTurn(id: id, userText: userText, assistantText: assistantText, replyToMessageID: replyToMessageID)
         onSuccessfulUserMessage(account, turn)
@@ -9527,7 +9667,8 @@ private struct ChatConvoScreen: View {
 
     /// The model asked to attach a photo ([photo: …] tag in the raw
     /// stream — display surfaces never show it). Generate and append.
-    private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String) async -> Bool {
+    private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String, account: String? = nil) async -> Bool {
+        let account = account ?? AccountLocalCache.accountID
         let intentOK = PhotoRequestIntent.isExplicitRequest(userText)
         let (_, description) = PhotoTag.extract(from: rawReply)
         guard intentOK, let description else { return false }
@@ -9542,7 +9683,8 @@ private struct ChatConvoScreen: View {
         ))
 
         let url = await runtime.generateChatPhoto(for: companion, description: description)
-        guard let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return false }
+        guard AccountLocalCache.isStillCurrent(account),
+              let index = messages.firstIndex(where: { $0.id == placeholderId }) else { return false }
         if let url {
             messages[index] = FigmaChatMessage(
                 id: placeholderId, fromUser: false,
@@ -9559,12 +9701,13 @@ private struct ChatConvoScreen: View {
                 time: FigmaChatMessage.currentTimeString()
             )
         }
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
         return url != nil
     }
 
     private func streamAssistantReply(previousMessages: [FigmaChatMessage], userText: String) {
         guard !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !runtime.isStreaming else { return }
+        let account = AccountLocalCache.accountID
         let assistantId = FigmaChatMessage.nextId()
         messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
         runtime.saveChatMessages(messages, for: companion)
@@ -9572,27 +9715,28 @@ private struct ChatConvoScreen: View {
             var rawReply = ""
             _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: userText) { delta in
                 rawReply += delta
-                appendAssistantDelta(delta, to: assistantId)
+                appendAssistantDelta(delta, to: assistantId, account: account)
             }
-            guard !Task.isCancelled else { return }
-            _ = await deliverRequestedPhoto(from: rawReply, requestedBy: userText)
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+            _ = await deliverRequestedPhoto(from: rawReply, requestedBy: userText, account: account)
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
             // completion) — without this, the placeholder bubble is left
             // showing "..." forever since only the failure path replaced it.
             if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
                 messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
-                runtime.saveChatMessages(messages, for: companion)
+                runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
             replyTask = nil
         }
     }
 
-    private func appendAssistantDelta(_ delta: String, to id: Int) {
-        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+    private func appendAssistantDelta(_ delta: String, to id: Int, account: String?) {
+        guard AccountLocalCache.isStillCurrent(account),
+              let index = messages.firstIndex(where: { $0.id == id }) else { return }
         let combined = EmotionTags.strip(messages[index].textContent + delta)
         messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(combined), time: messages[index].time)
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
 
@@ -10550,6 +10694,7 @@ private struct Live2DRoomScreen: View {
 
     @MainActor
     private func speakGiftReaction(_ gift: LiveGift) async {
+        let account = AccountLocalCache.accountID
         speechRecognizer.pauseListening()
         let assistantId = FigmaChatMessage.nextId()
         let priorMessages = messages
@@ -10563,11 +10708,11 @@ private struct Live2DRoomScreen: View {
             giftCost: gift.cost
         ) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion)
+            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             await speakAloud(reply)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -10637,6 +10782,7 @@ private struct Live2DRoomScreen: View {
 
     @MainActor
     private func speakOpening() async {
+        let account = AccountLocalCache.accountID
         let assistantId = FigmaChatMessage.nextId()
         let priorMessages = messages
         messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
@@ -10644,11 +10790,11 @@ private struct Live2DRoomScreen: View {
         var reply = ""
         let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion)
+            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             await speakAloud(reply, userInitiated: false)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -10659,6 +10805,7 @@ private struct Live2DRoomScreen: View {
     @MainActor
     private func handleUtterance(_ text: String) async {
         guard !runtime.isStreaming else { return }
+        let account = AccountLocalCache.accountID
         // No pauseListening here — the mic stays open through the whole turn
         // (thinking + speaking); AEC handles the echo.
 
@@ -10672,12 +10819,12 @@ private struct Live2DRoomScreen: View {
         var reply = ""
         _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if reply.isEmpty {
             reply = runtime.statusMessage ?? "I couldn't reply just now."
-            updateAssistantMessage(id: assistantId, text: reply)
+            updateAssistantMessage(id: assistantId, text: reply, account: account)
         }
         await speakAloud(reply)
         if callActive, !isTextInputMode {
@@ -10736,10 +10883,11 @@ private struct Live2DRoomScreen: View {
         // the recognizer clears it once real user speech is accepted.
     }
 
-    private func updateAssistantMessage(id: Int, text: String) {
-        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+    private func updateAssistantMessage(id: Int, text: String, account: String?) {
+        guard AccountLocalCache.isStillCurrent(account),
+              let index = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
 
@@ -10981,6 +11129,7 @@ private struct VoiceCallScreen: View {
 
     @MainActor
     private func speakOpening() async {
+        let account = AccountLocalCache.accountID
         let assistantId = FigmaChatMessage.nextId()
         let priorMessages = messages
         messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
@@ -10988,11 +11137,11 @@ private struct VoiceCallScreen: View {
         var reply = ""
         let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion)
+            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             await speakAloud(reply, userInitiated: false)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -11010,6 +11159,7 @@ private struct VoiceCallScreen: View {
     @MainActor
     private func handleUtterance(_ text: String) async {
         guard callActive, !runtime.isStreaming else { return }
+        let account = AccountLocalCache.accountID
         // No pauseListening — mic stays open through the whole turn.
 
         let previousMessages = messages
@@ -11022,12 +11172,12 @@ private struct VoiceCallScreen: View {
         var reply = ""
         _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply))
+            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if reply.isEmpty {
             reply = runtime.statusMessage ?? "I couldn't reply just now."
-            updateAssistantMessage(id: assistantId, text: reply)
+            updateAssistantMessage(id: assistantId, text: reply, account: account)
         }
         await speakAloud(reply)
         if callActive {
@@ -11071,10 +11221,11 @@ private struct VoiceCallScreen: View {
         // currentSpokenText intentionally kept — see Live2D speakAloud note.
     }
 
-    private func updateAssistantMessage(id: Int, text: String) {
-        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+    private func updateAssistantMessage(id: Int, text: String, account: String?) {
+        guard AccountLocalCache.isStillCurrent(account),
+              let index = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
 
@@ -11500,9 +11651,14 @@ private struct PaywallScreen: View {
             ? String(localized: "year")
             : String(localized: "month")
         let trial = runtime.introductoryTrialDescription(for: plan.productId)
-        let baseTemplate = String(localized: "Payment is charged to your Apple Account at confirmation of purchase. The subscription renews automatically for %@ per %@ unless cancelled at least 24 hours before the end of the current period. Manage or cancel in your Apple Account settings.")
-        let base = String(format: baseTemplate, plan.price, period)
-        return trial.isEmpty ? base : "\(trial) \(base)"
+        if trial.isEmpty {
+            let baseTemplate = String(localized: "Payment is charged to your Apple Account at confirmation of purchase. The subscription renews automatically for %@ per %@ unless cancelled at least 24 hours before the end of the current period. Manage or cancel in your Apple Account settings.")
+            return String(format: baseTemplate, plan.price, period)
+        }
+        // Trial-eligible: only the trial-end charge sentence applies, so
+        // the renewal terms must not also claim payment at confirmation.
+        let renewalTemplate = String(localized: "The subscription renews automatically for %@ per %@ unless cancelled at least 24 hours before the end of the current period. Manage or cancel in your Apple Account settings.")
+        return "\(trial) \(String(format: renewalTemplate, plan.price, period))"
     }
 
     private var cta: some View {
@@ -12193,12 +12349,14 @@ private struct EditCompanionSheet: View {
     @MainActor
     private func loadEditPhoto(from item: PhotosPickerItem?) async {
         guard let item else { return }
+        let account = AccountLocalCache.accountID
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let image = UIImage(data: data) else {
-                saveError = "Could not read this image."
+                if AccountLocalCache.isStillCurrent(account) { saveError = "Could not read this image." }
                 return
             }
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
             let source = try CompanionAvatarStore().saveAvatarData(jpegData, id: UUID().uuidString)
             // Picking a second photo without saving in between orphaned the
@@ -12213,7 +12371,9 @@ private struct EditCompanionSheet: View {
             editAvatar = source
             saveError = nil
         } catch {
-            saveError = "Photo import failed: \(error.localizedDescription)"
+            if AccountLocalCache.isStillCurrent(account) {
+                saveError = "Photo import failed: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -12352,6 +12512,7 @@ private struct EditCompanionSheet: View {
 
     @MainActor
     private func regenerateAvatar() async {
+        let account = AccountLocalCache.accountID
         isRegeneratingAvatar = true
         defer { isRegeneratingAvatar = false }
         // Uploaded photo present → face-locked to it; otherwise fall back to the
@@ -12367,16 +12528,18 @@ private struct EditCompanionSheet: View {
             reference = await runtime.avatarReferenceB64(for: previewCompanion)
         }
         if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference) {
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             editGeneratedSource = newAvatar
             editAvatar = newAvatar
             saveError = nil
-        } else {
+        } else if AccountLocalCache.isStillCurrent(account) {
             saveError = runtime.statusMessage ?? "Avatar generation failed. Try again."
         }
     }
 
     @MainActor
     private func save() async {
+        let account = AccountLocalCache.accountID
         let trimmedName = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = (canEditName && !trimmedName.isEmpty) ? trimmedName : companion.displayName
 
@@ -12386,6 +12549,7 @@ private struct EditCompanionSheet: View {
             isSaving = true
             let paid = await runtime.chargeVoiceSwitch()
             isSaving = false
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             guard paid else {
                 saveError = runtime.statusMessage ?? "Couldn't charge the voice change."
                 return
@@ -12671,8 +12835,9 @@ private struct VeloraMemoryList: View {
         context.delete(item)
         try? context.save()
         let cid = companionId
+        let account = BackendAuth.sessionUserID
         Task {
-            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId)
+            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId, expectedAccount: account)
         }
     }
 
@@ -12685,8 +12850,9 @@ private struct VeloraMemoryList: View {
             "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
         ]]
         let cid = companionId
+        let account = BackendAuth.sessionUserID
         Task {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload)
+            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload, expectedAccount: account)
         }
     }
 
@@ -13560,8 +13726,10 @@ private struct MeScreen: View {
     @MainActor
     private func applySelectedAvatar(_ item: PhotosPickerItem?) async {
         guard let item else { return }
+        let account = AccountLocalCache.accountID
         guard let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data) else { return }
+              let image = UIImage(data: data),
+              AccountLocalCache.isStillCurrent(account) else { return }
         let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
         if let avatarID = AccountLocalCache.profileAvatarID() {
             _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: avatarID)
@@ -13578,6 +13746,9 @@ private struct MeScreen: View {
             let service = ProactiveService()
             do {
                 let url = try await service.uploadAvatar(imageB64: jpegData.base64EncodedString())
+                // Recording A's avatar URL against B's account would make
+                // B's restore fetch A's photo.
+                guard AccountLocalCache.isStillCurrent(account) else { return }
                 try await service.setProfileAvatar(
                     userId: PushNotificationManager.userId,
                     avatarURL: url
@@ -14003,6 +14174,15 @@ enum AccountLocalCache {
     static var accountID: String? {
         let id = BackendAuth.sessionUserID
         return (id?.isEmpty == false) ? id : nil
+    }
+
+    /// Late-result guard for async work: capture `accountID` when a request
+    /// starts and re-check before writing its result into cache or UI. An
+    /// account switch / sign-out / deletion in between makes the captured
+    /// account stale, and the result must be discarded instead of landing
+    /// in the next account's namespace.
+    static func isStillCurrent(_ capturedAccountID: String?) -> Bool {
+        capturedAccountID == accountID
     }
 
     /// True when the current account owns the pre-isolation legacy data,

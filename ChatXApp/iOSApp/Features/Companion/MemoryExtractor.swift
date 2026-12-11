@@ -11,15 +11,22 @@ final class MemoryExtractor {
     private let modelContext: ModelContext
     private let namespace: String
     private let companionId: String
+    /// Account that owned the conversation when extraction started. The
+    /// namespace is already account-scoped, but the server sync rides the
+    /// current session — after a switch it would upload this account's
+    /// memories under the next identity, so late results are discarded.
+    private let expectedAccount: String?
 
     init(llm: any LLMService = DependencyContainer.live.llmService,
          modelContext: ModelContext,
          companionId: String,
-         namespace: String = StoredMemoryItem.defaultNamespace) {
+         namespace: String = StoredMemoryItem.defaultNamespace,
+         expectedAccount: String? = nil) {
         self.llm = llm
         self.modelContext = modelContext
         self.companionId = companionId
         self.namespace = namespace
+        self.expectedAccount = expectedAccount
     }
 
     func extractMemories(userMessage: String, companionResponse: String) {
@@ -29,6 +36,7 @@ final class MemoryExtractor {
         Task {
             do {
                 let memories = try await callLLMForExtraction(userMessage: trimmed, companionResponse: companionResponse)
+                guard BackendAuth.sessionUserID == expectedAccount else { return }
                 for memory in memories {
                     await saveMemory(memory)
                 }
@@ -126,8 +134,9 @@ final class MemoryExtractor {
             "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
         ]]
         let cid = companionId
+        let account = expectedAccount
         Task.detached {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: syncPayload)
+            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: syncPayload, expectedAccount: account)
         }
     }
 

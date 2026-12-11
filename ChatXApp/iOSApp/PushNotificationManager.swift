@@ -174,7 +174,11 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         return await iap.packBalance(for: "coin")
     }
 
-    func syncCompanion(id: String, name: String, personality: String, voiceId: String, avatarUrl: String = "", visibility: String) async {
+    func syncCompanion(id: String, name: String, personality: String, voiceId: String, avatarUrl: String = "", visibility: String, expectedAccount: String?? = nil) async {
+        // Async callers bind the sync to the account that started it; the
+        // request rides the current session, so a switch in between would
+        // upload the previous account's companion under the new identity.
+        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
         do {
             try await proactiveService.syncCompanions(userId: Self.userId, companions: [
                 [
@@ -204,7 +208,8 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         }
     }
 
-    func syncMemories(companionId: String, memories: [[String: String]]) async {
+    func syncMemories(companionId: String, memories: [[String: String]], expectedAccount: String?? = nil) async {
+        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
         do {
             try await proactiveService.syncMemories(
                 userId: Self.userId,
@@ -216,7 +221,8 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         }
     }
 
-    func deleteMemory(companionId: String, memoryId: String) async {
+    func deleteMemory(companionId: String, memoryId: String, expectedAccount: String?? = nil) async {
+        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
         do {
             try await proactiveService.deleteMemory(
                 userId: Self.userId,

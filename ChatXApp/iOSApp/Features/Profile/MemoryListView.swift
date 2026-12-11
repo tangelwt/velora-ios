@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import ChatXCore
+import ChatXNetworking
 import ChatXStorage
 
 struct MemoryListView: View {
@@ -140,8 +141,9 @@ struct MemoryListView: View {
         context.delete(item)
         try? context.save()
         let cid = companionId
+        let account = BackendAuth.sessionUserID
         Task {
-            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId)
+            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId, expectedAccount: account)
         }
     }
 
@@ -154,8 +156,9 @@ struct MemoryListView: View {
             "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
         ]]
         let cid = companionId
+        let account = BackendAuth.sessionUserID
         Task {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload)
+            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload, expectedAccount: account)
         }
     }
 }

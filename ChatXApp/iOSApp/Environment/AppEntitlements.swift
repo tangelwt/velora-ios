@@ -77,6 +77,14 @@ final class AppEntitlements {
     @discardableResult
     func reconcile() async -> Bool {
         guard let iapService else { return false }
+        // Balance/tier write-backs bind to the starting account; a switch
+        // mid-reconcile must not let the old account's snapshot overwrite
+        // the new account's UI. Nil capture = session not bootstrapped
+        // yet (launch), accept the account it resolves to.
+        let startAccount = BackendAuth.sessionUserID
+        func stillCurrent() -> Bool {
+            startAccount == nil || BackendAuth.sessionUserID == startAccount
+        }
         if let billingService {
             var didReconcile = await drainDeferredSyncs()
             for transaction in await iapService.currentTransactions() {
@@ -85,20 +93,22 @@ final class AppEntitlements {
                 }
             }
             do {
-                apply(try await billingService.account())
+                let account = try await billingService.account()
+                if stillCurrent() { apply(account) }
             } catch {
                 // A gateway/session outage must not turn a paid subscriber
                 // into Free. Preserve the cached tier; when StoreKit can still
                 // see an active subscription, refresh that local fallback too.
                 let local = await iapService.entitlements()
-                if local.tier != .free {
+                if stillCurrent(), local.tier != .free {
                     tier = local.tier
                     trialExpiresAt = local.plusTrialExpiresAt
                 }
                 didReconcile = false
                 print("[Billing] Account refresh failed: \(error)")
             }
-            firstPurchaseEligible = await iapService.isFirstPurchaseEligible()
+            let eligible = await iapService.isFirstPurchaseEligible()
+            if stillCurrent() { firstPurchaseEligible = eligible }
             return didReconcile
         } else {
             await iapService.activateNewUserBenefits(now: .now)
@@ -106,11 +116,15 @@ final class AppEntitlements {
                 await iapService.finish(transactionId: transaction.transactionId)
             }
             let entitlements = await iapService.entitlements()
+            guard stillCurrent() else { return false }
             tier = entitlements.tier
             firstPurchaseEligible = !entitlements.firstPurchaseUsed
             trialExpiresAt = entitlements.plusTrialExpiresAt
-            energyBalance = await iapService.packBalance(for: IAPProductCatalog.coinBucket)
-            firstPurchaseEligible = await iapService.isFirstPurchaseEligible()
+            let balance = await iapService.packBalance(for: IAPProductCatalog.coinBucket)
+            guard stillCurrent() else { return false }
+            energyBalance = balance
+            let eligible = await iapService.isFirstPurchaseEligible()
+            if stillCurrent() { firstPurchaseEligible = eligible }
             return true
         }
     }
@@ -144,8 +158,10 @@ final class AppEntitlements {
             await iapService.finish(transactionId: transaction.transactionId)
             return true
         }
+        let account = BackendAuth.sessionUserID
         do {
-            apply(try await billingService.sync(signedTransaction: transaction.jws))
+            let snapshot = try await billingService.sync(signedTransaction: transaction.jws)
+            if BackendAuth.sessionUserID == account { apply(snapshot) }
             await iapService.finish(transactionId: transaction.transactionId)
             return true
         } catch {
@@ -154,7 +170,7 @@ final class AppEntitlements {
             // configuration faults without silently dropping a consumable.
             // If the queue cannot be written durably, leave the StoreKit
             // transaction unfinished so StoreKit redelivers it next launch.
-            let queued = deferSync(transaction.jws)
+            let queued = deferSync(transaction.jws, accountID: account)
             print("[Billing] Sync failed, \(queued ? "queued for retry" : "queue write failed; leaving transaction unfinished"): \(error)")
             if queued {
                 await iapService.finish(transactionId: transaction.transactionId)
@@ -180,20 +196,36 @@ final class AppEntitlements {
             .appendingPathComponent("deferred-signed-transactions.json")
     }
 
-    private var deferredSyncs: [String] {
+    /// One queued receipt, tagged with the account whose session it must
+    /// be replayed under. Replaying account A's receipt under account B's
+    /// session would credit the wrong wallet, so entries wait until their
+    /// own account signs in again — never discarded, never cross-sent.
+    /// `accountID == nil` marks entries queued before tagging existed
+    /// (legacy file/UserDefaults formats); they are claimed by the first
+    /// account to drain after the update, the same one-time claim the
+    /// pre-isolation local data uses, so paid receipts are not stranded.
+    private struct DeferredSyncEntry: Codable, Equatable {
+        var accountID: String?
+        var jws: String
+    }
+
+    private var deferredSyncs: [DeferredSyncEntry] {
         loadDeferredSyncs()
     }
 
-    private func loadDeferredSyncs() -> [String] {
-        var queue: [String] = []
-        if let data = try? Data(contentsOf: Self.deferredSyncFileURL),
-           let stored = try? JSONDecoder().decode([String].self, from: data) {
-            queue = stored
+    private func loadDeferredSyncs() -> [DeferredSyncEntry] {
+        var queue: [DeferredSyncEntry] = []
+        if let data = try? Data(contentsOf: Self.deferredSyncFileURL) {
+            if let stored = try? JSONDecoder().decode([DeferredSyncEntry].self, from: data) {
+                queue = stored
+            } else if let legacy = try? JSONDecoder().decode([String].self, from: data) {
+                queue = legacy.map { DeferredSyncEntry(accountID: nil, jws: $0) }
+            }
         }
         let legacy = UserDefaults.standard.stringArray(forKey: Self.deferredSyncKey) ?? []
         if !legacy.isEmpty {
-            for jws in legacy where !queue.contains(jws) {
-                queue.append(jws)
+            for jws in legacy where !queue.contains(where: { $0.jws == jws }) {
+                queue.append(DeferredSyncEntry(accountID: nil, jws: jws))
             }
             // Only drop the legacy copy once the merged queue is durably in
             // the file; otherwise a later read merges it again (deduplicated).
@@ -205,7 +237,7 @@ final class AppEntitlements {
     }
 
     @discardableResult
-    private func persistDeferredSyncs(_ queue: [String]) -> Bool {
+    private func persistDeferredSyncs(_ queue: [DeferredSyncEntry]) -> Bool {
         do {
             let fileURL = Self.deferredSyncFileURL
             try FileManager.default.createDirectory(
@@ -228,10 +260,10 @@ final class AppEntitlements {
     }
 
     @discardableResult
-    private func deferSync(_ jws: String) -> Bool {
+    private func deferSync(_ jws: String, accountID: String?) -> Bool {
         var queue = deferredSyncs
-        guard !queue.contains(jws) else { return true }
-        queue.append(jws)
+        guard !queue.contains(where: { $0.jws == jws }) else { return true }
+        queue.append(DeferredSyncEntry(accountID: accountID, jws: jws))
         return persistDeferredSyncs(queue)
     }
 
@@ -261,14 +293,25 @@ final class AppEntitlements {
         guard let billingService else { return true }
         var attempted: Set<String> = []
         var allDelivered = true
-        while let jws = deferredSyncs.first(where: { !attempted.contains($0) }) {
-            attempted.insert(jws)
+        // Only this session's own receipts replay. Entries belonging to
+        // another account stay queued for their owner's next sign-in;
+        // untagged legacy entries are claimed by the current account.
+        while let currentAccount = BackendAuth.sessionUserID,
+              let entry = deferredSyncs.first(where: {
+                  !attempted.contains($0.jws)
+                      && ($0.accountID == nil || $0.accountID == currentAccount)
+              }) {
+            attempted.insert(entry.jws)
             do {
-                apply(try await billingService.sync(signedTransaction: jws))
+                let snapshot = try await billingService.sync(signedTransaction: entry.jws)
+                // Apply only if the session is still the receipt's account;
+                // the removal below is still correct after a switch — the
+                // server confirmed it under the session that sent it.
+                if BackendAuth.sessionUserID == currentAccount { apply(snapshot) }
                 // Server confirmed this receipt: remove exactly it from the
                 // current queue, preserving anything enqueued meanwhile.
                 var queue = deferredSyncs
-                queue.removeAll { $0 == jws }
+                queue.removeAll { $0.jws == entry.jws }
                 if !persistDeferredSyncs(queue) {
                     // The receipt stays on disk and will be replayed; server
                     // sync is idempotent per transaction, so this is safe.
@@ -296,7 +339,9 @@ final class AppEntitlements {
     /// Drops the previous identity's cached entitlement on sign-out or an
     /// account switch. The next reconcile repopulates it from the server /
     /// StoreKit for whoever is signed in now; the deferred-receipt queue is
-    /// deliberately kept (paid receipts must survive identity changes).
+    /// deliberately kept, each entry tagged with its account so it only
+    /// replays under its owner's session (paid receipts must survive
+    /// identity changes without being credited to the wrong wallet).
     func resetCachedAccountState() {
         tier = .free
         energyBalance = 0

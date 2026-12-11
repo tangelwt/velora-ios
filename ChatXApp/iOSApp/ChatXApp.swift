@@ -186,9 +186,13 @@ struct ChatXAppMain: App {
         // account's local profiles must never be uploaded under a new
         // identity.
         guard let account = AccountLocalCache.accountID else { return }
+        // Load this account's profiles now, not inside the detached task:
+        // profileStore() resolves the CURRENT account, so a switch before
+        // the task runs would read (and claim legacy data for) the wrong
+        // namespace.
+        let userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
+        let all = CompanionProfile.officialDiscover + userCreated
         Task.detached {
-            let userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
-            let all = CompanionProfile.officialDiscover + userCreated
             for c in all {
                 guard BackendAuth.sessionUserID == account else { return }
                 await PushNotificationManager.shared.syncCompanion(
@@ -196,7 +200,8 @@ struct ChatXAppMain: App {
                     name: c.displayName,
                     personality: c.systemPromptProfile,
                     voiceId: c.voiceId,
-                    visibility: c.isPubliclyVisible ? "public" : "private"
+                    visibility: c.isPubliclyVisible ? "public" : "private",
+                    expectedAccount: account
                 )
             }
         }
