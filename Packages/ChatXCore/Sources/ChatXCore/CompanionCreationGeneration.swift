@@ -83,9 +83,9 @@ public enum CharacterPromptBuilder {
         let origin = parameters.hasFantasyOrigin
             ? ", \(parameters.fantasyOrigin) fantasy elements"
             : ""
-        let ageDesc = parameters.age <= 22
-            ? "a youthful \(parameters.age)-year-old"
-            : "a \(parameters.age)-year-old"
+        // Always state the adult age plainly; no "youthful" framing
+        // (batch 3 age-ambiguity tightening).
+        let ageDesc = "a \(parameters.age)-year-old adult"
         return [
             "\(parameters.visualStyle) portrait of \(ageDesc)\(parameters.heritage.isEmpty ? "" : " \(parameters.heritage)") \(parameters.identity)",
             bodyPhrase(for: parameters),
@@ -187,10 +187,15 @@ public protocol AvatarGenerationService: Sendable {
     /// along as a face-lock reference: generation keeps that face. nil means
     /// free generation (owner's three rules 2026-07-18: no image → free,
     /// system image → free, uploaded image → face-locked).
+    /// `faceLockAuthorized` must be true when `referenceImageB64` is a
+    /// user-uploaded real photo: the user has affirmed it is their own
+    /// photo or one they are authorized to use (no celebrities, no
+    /// minors). Callers must not pass a reference without it.
     func generateAvatars(
         for parameters: CompanionCreationParameters,
         regenerateCount: Int,
-        referenceImageB64: String?
+        referenceImageB64: String?,
+        faceLockAuthorized: Bool
     ) async throws -> [CompanionAvatarCandidate]
 }
 
@@ -202,7 +207,8 @@ public extension AvatarGenerationService {
         try await generateAvatars(
             for: parameters,
             regenerateCount: regenerateCount,
-            referenceImageB64: nil
+            referenceImageB64: nil,
+            faceLockAuthorized: false
         )
     }
 }
@@ -238,7 +244,8 @@ public struct MockAvatarGenerationService: AvatarGenerationService {
     public func generateAvatars(
         for parameters: CompanionCreationParameters,
         regenerateCount: Int,
-        referenceImageB64: String?
+        referenceImageB64: String?,
+        faceLockAuthorized: Bool
     ) async throws -> [CompanionAvatarCandidate] {
         try await Task.sleep(nanoseconds: 650_000_000)
         let prompt = CharacterPromptBuilder.avatarPrompt(for: parameters)

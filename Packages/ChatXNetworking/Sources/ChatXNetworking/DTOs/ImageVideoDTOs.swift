@@ -30,6 +30,12 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
     /// avatar rides along as a FLUX.2 reference image so every photo is
     /// the SAME person.
     public let inputImageB64: String?
+    /// Batch 3 face-lock authorization: true only when the reference
+    /// image is a user-uploaded real photo and the user explicitly
+    /// affirmed they may use it (own photo or authorized; no
+    /// celebrities, no minors). Nil for free generation and for
+    /// companion-avatar references.
+    public let faceLockAuthorized: Bool?
 
     public enum AspectRatio: String, Codable, Sendable, CaseIterable {
         case nineToSixteen = "9:16"
@@ -55,6 +61,7 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         case nonce
         case costAuthorization = "cost_authorization"
         case inputImageB64 = "input_image"
+        case faceLockAuthorized = "face_lock_authorized"
     }
 
     public init(
@@ -64,7 +71,8 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         quality: Quality,
         nonce: UUID = UUID(),
         costAuthorization: VideoCostAuthorization? = nil,
-        inputImageB64: String? = nil
+        inputImageB64: String? = nil,
+        faceLockAuthorized: Bool? = nil
     ) {
         self.prompt = prompt
         self.style = style
@@ -73,6 +81,7 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         self.nonce = nonce
         self.costAuthorization = costAuthorization
         self.inputImageB64 = inputImageB64
+        self.faceLockAuthorized = faceLockAuthorized
     }
 }
 

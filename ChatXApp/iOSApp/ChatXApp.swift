@@ -12,6 +12,7 @@ struct ChatXAppMain: App {
     @UIApplicationDelegateAdaptor(VeloraAppDelegate.self) var appDelegate
     @State private var container: DependencyContainer = .live
     @AppStorage("chatx.theme") private var themePref: ThemePref = .pureWhite
+    @AppStorage(AgeGate.confirmedVersionKey) private var ageGateConfirmedVersion: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @State private var accountRecoveryNotice: AccountRecoveryNotice?
     @State private var accountRecoveryNoticeShown = false
@@ -69,7 +70,11 @@ struct ChatXAppMain: App {
                 .environment(\.dependencyContainer, container)
                 .preferredColorScheme(themePref == .pureWhite ? .light : .dark)
                 .injectTheme()
-                .task {
+                .task(id: ageGateConfirmedVersion) {
+                    // Age gate first: no session, billing, or sync work
+                    // runs before the 18+ affirmation. Confirming bumps
+                    // the stored version, which re-runs this task.
+                    guard ageGateConfirmedVersion >= AgeGate.currentVersion else { return }
                     // Session first: every billing/entitlement call needs the
                     // bearer token, and the companion screen's own .task starts
                     // refreshing the account in parallel with this one. Waiting
@@ -87,7 +92,7 @@ struct ChatXAppMain: App {
                     syncCompanionsToServer()
                 }
                 .onChange(of: scenePhase) { phase in
-                    guard phase == .active else { return }
+                    guard phase == .active, AgeGate.isConfirmed else { return }
                     Task { await refreshGatewaySession() }
                 }
                 .alert(

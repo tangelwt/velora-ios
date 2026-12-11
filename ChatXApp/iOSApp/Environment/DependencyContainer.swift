@@ -67,13 +67,6 @@ public final class DependencyContainer: Sendable {
             ))
         }
 
-        // One-time trial reset — remove this block after owner confirms it worked.
-        let trialResetKey = "velora.trialReset.v2"
-        if !UserDefaults.standard.bool(forKey: trialResetKey) {
-            LiveIAPStateStore.deleteAll()
-            UserDefaults.standard.set(true, forKey: trialResetKey)
-        }
-
         // IAP — Phase 1.4 起切到 StoreKit 2 实现。
         // 必须用单例（构造时启动 Transaction.updates listener，多实例会丢消息）。
         let deviceAccountToken = UUID(uuidString: PushNotificationManager.userId)

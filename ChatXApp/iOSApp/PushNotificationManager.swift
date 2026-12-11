@@ -47,6 +47,19 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         return newId
     }
 
+    /// Account deletion only: drop the stable device id (Keychain +
+    /// UserDefaults mirror) so the next launch mints a brand-new
+    /// identity instead of reconnecting to the deleted account.
+    /// Ordinary sign-out must NOT call this.
+    static func resetDeviceId() {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ] as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: userIdKey)
+    }
+
     private static func keychainDeviceId() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

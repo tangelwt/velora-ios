@@ -20,7 +20,8 @@ public final class BackendAvatarGenerationService: AvatarGenerationService, @unc
     public func generateAvatars(
         for parameters: CompanionCreationParameters,
         regenerateCount: Int,
-        referenceImageB64: String?
+        referenceImageB64: String?,
+        faceLockAuthorized: Bool
     ) async throws -> [CompanionAvatarCandidate] {
         let basePrompt = CharacterPromptBuilder.avatarPrompt(for: parameters)
         let negativePrompt = CharacterPromptBuilder.avatarNegativePrompt(for: parameters)
@@ -39,7 +40,8 @@ public final class BackendAvatarGenerationService: AvatarGenerationService, @unc
             style: parameters.visualStyle,
             aspectRatio: .nineToSixteen,
             quality: .standard,
-            inputImageB64: referenceImageB64
+            inputImageB64: referenceImageB64,
+            faceLockAuthorized: referenceImageB64 != nil && faceLockAuthorized ? true : nil
         )
         let response = try await imageService.generate(request)
         let candidate = CompanionAvatarCandidate(

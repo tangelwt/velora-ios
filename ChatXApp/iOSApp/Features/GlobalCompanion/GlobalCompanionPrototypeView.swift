@@ -69,8 +69,9 @@ struct GlobalCompanionPrototypeRootView: View {
             guard case let .published(_, publicID, _) = companion.publishState else { return nil }
             return publicID
         })
+        let reportedIDs = ReportedCompanionStore.ids()
         let community = runtime.publicCompanions
-            .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) }
+            .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) && !reportedIDs.contains($0.id) }
             .map(\.asProfile)
         return localCompanionsForDisplay + community
     }
@@ -86,6 +87,7 @@ struct GlobalCompanionPrototypeRootView: View {
             return (publicID, profile)
         }, uniquingKeysWith: { first, _ in first })
         let blockedCreators = BlockedCreatorStore.ids()
+        let reportedIDs = ReportedCompanionStore.ids()
         return feed.items.enumerated().compactMap { index, item in
             let profile: CompanionProfile
             if item.isOfficial {
@@ -93,7 +95,8 @@ struct GlobalCompanionPrototypeRootView: View {
                 profile = official
             } else {
                 guard let community = item.companion, community.id == item.id, !community.isOfficial,
-                      community.status == "published", !blockedCreators.contains(community.creatorId) else { return nil }
+                      community.status == "published", !blockedCreators.contains(community.creatorId),
+                      !reportedIDs.contains(community.id) else { return nil }
                 profile = owned[item.id] ?? community.asProfile
             }
             return DiscoverCardEntry(
@@ -1353,7 +1356,7 @@ private final class VeloraRuntimeState {
         let merged = PublicCompanionFeed.merge(
             cached: publicCompanions, fetched: fetched, isComplete: snapshot.nextCursor == nil
         )
-        publicCompanions = BlockedCreatorStore.filtered(merged)
+        publicCompanions = ReportedCompanionStore.filtered(BlockedCreatorStore.filtered(merged))
         PublicCompanionCache.save(publicCompanions)
     }
 
@@ -1466,7 +1469,7 @@ private final class VeloraRuntimeState {
             cached: publicCompanions, fetched: isComplete ? fetchedPublicCompanions : page.companions,
             isComplete: isComplete
         )
-        publicCompanions = BlockedCreatorStore.filtered(merged)
+        publicCompanions = ReportedCompanionStore.filtered(BlockedCreatorStore.filtered(merged))
         PublicCompanionCache.save(publicCompanions)
     }
 
@@ -1617,6 +1620,13 @@ private final class VeloraRuntimeState {
     func reportPublicCompanion(_ companion: PublicCompanionDTO, reason: String = "unsafe content") async {
         guard let container else { return }
         let account = AccountLocalCache.accountID
+        // Hide the card right away on this device; the server report
+        // below still goes out for moderation. Even if the request
+        // fails, the user has said they don't want to see this card.
+        ReportedCompanionStore.report(companion.id)
+        publicCompanions.removeAll { $0.id == companion.id }
+        discoverFeed?.remove(companionID: companion.id)
+        PublicCompanionCache.save(publicCompanions)
         do {
             try await container.creatorCompanionService.report(CompanionReportRequest(
                 companionId: companion.id,
@@ -2277,7 +2287,7 @@ private final class VeloraRuntimeState {
     /// reference photo (edit sheet); without it a switch during that fetch
     /// would capture the new account here and send the old reference
     /// under the new session.
-    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
+    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
         guard let container else { return nil }
         let account: String?
         if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
@@ -2322,7 +2332,8 @@ private final class VeloraRuntimeState {
                 aspectRatio: .nineToSixteen,
                 quality: .standard,
                 costAuthorization: imageCostAuthorization(for: .standard),
-                inputImageB64: referenceB64
+                inputImageB64: referenceB64,
+                faceLockAuthorized: referenceB64 != nil && faceLockAuthorized ? true : nil
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
             incrementMonthlyImageCount(quality: .standard, expectedAccount: .some(account))
@@ -2977,7 +2988,7 @@ private struct VeloraEnergyPill: View {
                 Image(systemName: showsUpgrade ? "crown.fill" : "bolt.fill")
                     .font(.system(size: 14, weight: .semibold))
                 if showsUpgrade {
-                    Text("升级")
+                    Text(String(localized: "Upgrade"))
                         .tracking(1)
                 } else {
                     Text(VeloraRedesign.thousands(max(0, balance)))
@@ -5035,6 +5046,30 @@ enum BlockedCreatorStore {
     }
 }
 
+/// Companions this account has reported. Reporting hides the card
+/// immediately on this device (batch 3) instead of waiting for server
+/// moderation to take it down; the server report still backs moderation.
+enum ReportedCompanionStore {
+    private static let key = "velora.reportedCompanionIDs"
+
+    static func report(_ companionId: String) {
+        guard !companionId.isEmpty else { return }
+        var ids = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
+        ids.insert(companionId)
+        AccountLocalCache.set(Array(ids).sorted(), forLegacyKey: key)
+    }
+
+    static func filtered(_ companions: [PublicCompanionDTO]) -> [PublicCompanionDTO] {
+        let ids = ids()
+        guard !ids.isEmpty else { return companions }
+        return companions.filter { !ids.contains($0.id) }
+    }
+
+    static func ids() -> Set<String> {
+        Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
+    }
+}
+
 /// Last known public pool in display order, available before the first network request.
 enum PublicCompanionCache {
     static let pageSize = 24
@@ -5049,7 +5084,7 @@ enum PublicCompanionCache {
     static func load() -> [PublicCompanionDTO] {
         guard let data = UserDefaults.standard.data(forKey: poolKey),
               let list = try? JSONDecoder().decode([PublicCompanionDTO].self, from: data) else { return [] }
-        return BlockedCreatorStore.filtered(PublicCompanionFeed.merge(cached: [], fetched: list, isComplete: true))
+        return ReportedCompanionStore.filtered(BlockedCreatorStore.filtered(PublicCompanionFeed.merge(cached: [], fetched: list, isComplete: true)))
     }
 }
 
@@ -5120,7 +5155,7 @@ private struct CompanionGridCard: View {
             switch self {
             case .hot: return "HOT"
             case .new: return "NEW"
-            case .curated: return "精选"
+            case .curated: return String(localized: "Curated")
             }
         }
     }
@@ -6183,6 +6218,40 @@ private struct PublicCompanionCard: View {
     }
 }
 
+/// Batch 3 face-lock authorization: uploading a real photo and
+/// generating with its face requires an explicit affirmation first —
+/// own photo or authorized use only, no celebrities, no minors.
+/// Upload pickers stay disabled until this is checked.
+private struct FaceLockAuthorizationRow: View {
+    @Binding var authorized: Bool
+
+    var body: some View {
+        Button {
+            authorized.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: authorized ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(authorized ? VeloraRedesign.rose : VeloraRedesign.textMuted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "Photo authorization"))
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(VeloraRedesign.text)
+                    Text(String(localized: "I confirm this is my own photo, or a photo I am authorized to use. I will not upload photos of celebrities or anyone under 18."))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(VeloraRedesign.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(authorized ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 private struct CreateCompanionScreen: View {
     let runtime: VeloraRuntimeState
     let onBack: () -> Void
@@ -6197,8 +6266,9 @@ private struct CreateCompanionScreen: View {
     @State private var visualStyle = "Photoreal"
     @State private var genderIdentity = "Female"
     @State private var heritage = "White"
-    // Owner rule 2026-07-19: every step's default = its FIRST option.
-    @State private var ageRange = "18-21"
+    // Owner rule 2026-07-19: every step's default = its FIRST option —
+    // except Age (batch 3): the default is 22-27, not the youngest band.
+    @State private var ageRange = "22-27"
     @State private var bodyType = "Slim"
     @State private var selectedVibeTags: Set<String> = ["Confident & Bossy"]
     @State private var relationshipDynamic = "Secret Romance"
@@ -6209,6 +6279,7 @@ private struct CreateCompanionScreen: View {
     @State private var visibility = "Public"
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var selectedAvatarImage: UIImage?
+    @State private var faceLockAuthorized = false
     /// The uploaded photo's saved avatarSource, kept while a face-locked
     /// generation overwrites `avatarSource` — X on the generated image
     /// falls back to this instead of blank.
@@ -6222,6 +6293,7 @@ private struct CreateCompanionScreen: View {
     @State private var showingCustomArchetypeInput = false
     @State private var customStepText = ""
     @State private var customStepTarget: CreationStep?
+    @State private var customStepError: String?
     @State private var nameSuggestions: [String] = []
     @State private var avatarCandidates: [CompanionAvatarCandidate] = []
     @State private var isGeneratingNames = false
@@ -6319,9 +6391,11 @@ private struct CreateCompanionScreen: View {
                 subtitle: String(localized: "Describe it in a few words."),
                 placeholder: String(localized: "Type your own"),
                 text: $customStepText,
+                errorText: customStepError,
                 onDone: { commitCustomStep() },
                 onCancel: {
                     customStepText = ""
+                    customStepError = nil
                     customStepTarget = nil
                 }
             )
@@ -6722,6 +6796,8 @@ private struct CreateCompanionScreen: View {
                             .veloraGlass(in: Capsule())
                     }
                     .buttonStyle(VeloraPressButtonStyle())
+                    .disabled(!faceLockAuthorized)
+                    .opacity(faceLockAuthorized ? 1 : 0.45)
                 }
                 Spacer()
             }
@@ -6973,6 +7049,8 @@ private struct CreateCompanionScreen: View {
                     .foregroundStyle(VeloraRedesign.textSecondary)
             }
 
+            FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
+
             HStack(spacing: 10) {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Label("Upload Photo", systemImage: "photo")
@@ -6983,6 +7061,8 @@ private struct CreateCompanionScreen: View {
                         .veloraGlass(in: Capsule())
                 }
                 .buttonStyle(VeloraPressButtonStyle())
+                .disabled(!faceLockAuthorized)
+                .opacity(faceLockAuthorized ? 1 : 0.45)
 
                 Button {
                     Task { await generateAvatars(regenerate: true) }
@@ -7152,15 +7232,15 @@ private struct CreateCompanionScreen: View {
     private var bottomHint: String {
         switch step {
         case .heritage, .bodyType, .fantasyOrigin:
-            return String(localized: "选好一个，自动进入下一步 · 也可以 Skip")
+            return String(localized: "Pick one to continue · Skip is OK too")
         case .advanced:
-            return String(localized: "调好后点 Next，也可以 Skip")
+            return String(localized: "Tap Next when ready, or Skip")
         case .profile:
             return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? String(localized: "起好名字后点 Next")
-                : String(localized: "确认无误，就让她来到你身边")
+                ? String(localized: "Name her, then tap Next")
+                : String(localized: "All set — bring her to your side")
         default:
-            return String(localized: "选好一个，自动进入下一步")
+            return String(localized: "Pick one to continue")
         }
     }
 
@@ -7308,6 +7388,7 @@ private struct CreateCompanionScreen: View {
     private func selectCustomOrApply(_ value: String, for targetStep: CreationStep, apply: @escaping (String) -> Void) {
         if value == "Custom" {
             customStepText = ""
+            customStepError = nil
             customStepTarget = targetStep
         } else {
             apply(value)
@@ -7321,6 +7402,14 @@ private struct CreateCompanionScreen: View {
             customStepTarget = nil
             return
         }
+        // Batch 3: a custom age must be unambiguously adult. Anything
+        // under 18 — numeric or in words — is rejected here and never
+        // reaches the prompt or the submit request.
+        if target == .ageRange, !Self.isAdultCustomAge(clean) {
+            customStepError = String(localized: "Companions must be adults. Enter an age of 18 or older.")
+            return
+        }
+        customStepError = nil
         switch target {
         case .visualStyle: visualStyle = clean
         case .genderIdentity: genderIdentity = clean
@@ -7339,6 +7428,31 @@ private struct CreateCompanionScreen: View {
         scheduleAutoAdvance()
     }
 
+    /// True only when custom age text is unambiguously 18+: every number
+    /// in it is >= 18 and it carries no minor-coded wording. Free text
+    /// with no number at all (e.g. "mature") is rejected too — the age
+    /// must be stated, not implied.
+    private static func isAdultCustomAge(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let minorWords = [
+            "teen", "underage", "minor", "child", "kid", "schoolgirl",
+            "schoolboy", "school girl", "school boy", "loli", "shota",
+            "未成年", "少年", "少女", "儿童", "小孩", "十几岁", "学生妹"
+        ]
+        if minorWords.contains(where: { lower.contains($0) }) { return false }
+        let numberWords: [String: Int] = [
+            "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+            "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+            "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+            "fifteen": 15, "sixteen": 16, "seventeen": 17
+        ]
+        let words = lower.split { !$0.isLetter }.map(String.init)
+        if words.contains(where: { numberWords[$0] != nil }) { return false }
+        let numbers = lower.split { !$0.isNumber }.compactMap { Int($0) }
+        guard let youngest = numbers.min() else { return false }
+        return youngest >= 18
+    }
+
     /// Bottom-sheet replacement for the two native custom-input alerts
     /// (Custom Archetype + per-step Custom). A native `.alert` only offers
     /// a single-line TextField in a small window, so long custom text was
@@ -7350,6 +7464,7 @@ private struct CreateCompanionScreen: View {
         let subtitle: String
         let placeholder: String
         @Binding var text: String
+        var errorText: String? = nil
         let onDone: () -> Void
         let onCancel: () -> Void
 
@@ -7360,9 +7475,9 @@ private struct CreateCompanionScreen: View {
                 Text(title)
                     .font(VeloraRedesign.display(28, .semibold))
                     .foregroundStyle(VeloraRedesign.text)
-                Text(subtitle)
+                Text(errorText ?? subtitle)
                     .font(VeloraRedesign.sans(15, .medium))
-                    .foregroundStyle(VeloraRedesign.textSecondary)
+                    .foregroundStyle(errorText == nil ? VeloraRedesign.textSecondary : VeloraRedesign.rose)
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(placeholder)
@@ -7470,6 +7585,12 @@ private struct CreateCompanionScreen: View {
         // Owner's three rules: no image → free, system image → free,
         // uploaded photo → generation locks to that face until its X is tapped.
         let reference = selectedAvatarImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
+        // Face-lock generation requires the authorization affirmation.
+        if reference != nil, !faceLockAuthorized {
+            isGeneratingAvatars = false
+            avatarStatus = String(localized: "Please confirm the photo authorization first.")
+            return
+        }
         // Pre-send account check (see generateCompanionImage): the uploaded
         // reference photo belongs to the starting account.
         guard AccountLocalCache.isStillCurrent(account) else { isGeneratingAvatars = false; return }
@@ -7477,7 +7598,8 @@ private struct CreateCompanionScreen: View {
             let candidates = try await dependencies.avatarGenerationService.generateAvatars(
                 for: creationParameters,
                 regenerateCount: avatarRegenerateCount,
-                referenceImageB64: reference
+                referenceImageB64: reference,
+                faceLockAuthorized: reference != nil && faceLockAuthorized
             )
             guard AccountLocalCache.isStillCurrent(account) else { isGeneratingAvatars = false; return }
             avatarCandidates = candidates
@@ -12189,6 +12311,7 @@ private struct EditCompanionSheet: View {
     // X peels: generated result → uploaded photo → original avatar.
     @State private var editPhotoItem: PhotosPickerItem?
     @State private var editUploadedImage: UIImage?
+    @State private var faceLockAuthorized = false
     @State private var editUploadedSource: CompanionAvatarSource?
     @State private var editGeneratedSource: CompanionAvatarSource?
     @State private var isRegeneratingAvatar = false
@@ -12335,6 +12458,7 @@ private struct EditCompanionSheet: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(isRegeneratingAvatar)
+                        FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
                         PhotosPicker(selection: $editPhotoItem, matching: .images) {
                             HStack(spacing: 6) {
                                 Image(systemName: "photo")
@@ -12348,6 +12472,8 @@ private struct EditCompanionSheet: View {
                             .background(Color.white.opacity(0.10), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .disabled(!faceLockAuthorized)
+                        .opacity(faceLockAuthorized ? 1 : 0.45)
                         if editUploadedImage != nil {
                             Text("Regenerate keeps this face.")
                                 .font(.system(size: 11, weight: .semibold))
@@ -12567,11 +12693,15 @@ private struct EditCompanionSheet: View {
         // from and fell through to a hardcoded prompt — regenerating Ren (male,
         // anime) returned a photorealistic woman (owner report 2026-08-07).
         // avatarReferenceB64 resolves bundled/local/remote avatars alike.
+        if editUploadedImage != nil, !faceLockAuthorized {
+            saveError = String(localized: "Please confirm the photo authorization first.")
+            return
+        }
         var reference = editUploadedImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
         if reference == nil {
             reference = await runtime.avatarReferenceB64(for: previewCompanion)
         }
-        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, expectedAccount: .some(account)) {
+        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: editUploadedImage != nil && faceLockAuthorized, expectedAccount: .some(account)) {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             editGeneratedSource = newAvatar
             editAvatar = newAvatar
@@ -13447,6 +13577,10 @@ private struct ProfileScreen: View {
             }
             try? modelContext.save()
         }
+        // Fresh identity after deletion: clear the stable device id
+        // (guest credential + session were cleared by deleteAccount).
+        // Ordinary sign-out keeps it — see PushNotificationManager.
+        PushNotificationManager.resetDeviceId()
         auth.signOut()
         CompanionNicknameStore.shared.reloadForCurrentAccount()
         runtime.reloadSavedCompanionIDs()
@@ -14364,7 +14498,8 @@ enum AccountLocalCache {
         let legacyKeys: Set<String> = [
             "velora.savedCompanionIDs", "velora.companionNicknames",
             "velora.officialOverrides", "velora.officialHiddenIds",
-            "velora.blockedCreatorIDs", "velora.usageReportedCompanionIds",
+            "velora.blockedCreatorIDs", "velora.reportedCompanionIDs",
+            "velora.usageReportedCompanionIds",
             "velora.retiredLocalOfficialDuplicates.v1",
             "velora.retiredStaleAvatarOverrides.v2",
             "velora.retiredRenAvatarOverride.v1"
