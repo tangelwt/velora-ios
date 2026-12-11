@@ -21,6 +21,16 @@ public struct BackendAccountSnapshot: Codable, Sendable, Equatable {
 public enum BackendSessionError: Error, LocalizedError {
     case invalidResponse
     case accountChanged
+    /// Server error_code IDENTITY_PROOF_REQUIRED: the account is bound to
+    /// Apple/StoreKit and guest-style login was refused, even after one
+    /// retry with a freshly fetched signed App Transaction.
+    case identityProofRequired
+    /// Server error_code ACCOUNT_RECOVERY_REQUIRED: a legacy asset-holding
+    /// guest account is locked pending account recovery.
+    case accountRecoveryRequired
+    /// Server error_code GUEST_CREDENTIAL_REQUIRED: the account is bound to
+    /// a guest credential this device could not present.
+    case guestCredentialRequired
     case server(status: Int, message: String)
 
     public var errorDescription: String? {
@@ -29,6 +39,8 @@ public enum BackendSessionError: Error, LocalizedError {
             return "The Velora server returned an invalid response."
         case .accountChanged:
             return "Your Velora account changed. Reopen this conversation before sending another message."
+        case .identityProofRequired, .accountRecoveryRequired, .guestCredentialRequired:
+            return "Your Velora account needs recovery before it can sign in on this device."
         case .server(_, let message):
             return message
         }
@@ -86,14 +98,15 @@ public actor BackendSession {
         let id = UUID()
         let task = Task {
             defer { if attempt?.id == id { attempt = nil } }
-            let payload = try await Self.requestSession(
-                installationID: installationID, signedAppTransaction: await appTransaction(),
+            let payload = try await Self.requestSessionRecovering(
+                installationID: installationID, appTransaction: appTransaction,
                 baseURL: baseURL, session: session
             )
             guard attempt?.id == id, BackendCredentialStore.save(
                 token: payload.sessionToken, userID: payload.userId,
                 installationID: installationID.uuidString.lowercased(),
-                sessionInstallationID: payload.installationId ?? installationID.uuidString.lowercased(), generation: generation
+                sessionInstallationID: payload.installationId ?? installationID.uuidString.lowercased(),
+                guestCredential: payload.guestCredential, generation: generation
             ) else { throw BackendSessionError.accountChanged }
             return BackendAccountSnapshot(
                 userId: payload.userId, tier: payload.tier, energyBalance: payload.energyBalance,
@@ -104,18 +117,64 @@ public actor BackendSession {
         return try await task.value
     }
 
+    /// One session request, with the error_code recovery paths from the
+    /// guest-credential contract. Never falls back to a silent new guest:
+    /// IDENTITY_PROOF_REQUIRED retries once with a freshly fetched signed
+    /// App Transaction, GUEST_CREDENTIAL_REQUIRED retries once if a stored
+    /// credential appeared since the first attempt, and
+    /// ACCOUNT_RECOVERY_REQUIRED surfaces immediately for the recovery UI.
+    private static func requestSessionRecovering(
+        installationID: UUID,
+        appTransaction: @escaping @Sendable () async -> String?,
+        baseURL: URL,
+        session: URLSession
+    ) async throws -> SessionPayload {
+        let credential = BackendCredentialStore.guestCredential
+        let transaction = await appTransaction()
+        do {
+            return try await requestSession(
+                installationID: installationID, signedAppTransaction: transaction,
+                guestCredential: credential, baseURL: baseURL, session: session
+            )
+        } catch BackendSessionError.identityProofRequired {
+            let retryTransaction = await appTransaction()
+            guard let retryTransaction, !retryTransaction.isEmpty, retryTransaction != transaction else {
+                throw BackendSessionError.identityProofRequired
+            }
+            return try await requestSession(
+                installationID: installationID, signedAppTransaction: retryTransaction,
+                guestCredential: credential, baseURL: baseURL, session: session
+            )
+        } catch BackendSessionError.guestCredentialRequired {
+            guard credential == nil, let stored = BackendCredentialStore.guestCredential else {
+                throw BackendSessionError.guestCredentialRequired
+            }
+            return try await requestSession(
+                installationID: installationID, signedAppTransaction: transaction,
+                guestCredential: stored, baseURL: baseURL, session: session
+            )
+        }
+    }
+
     private static func requestSession(
         installationID: UUID,
         signedAppTransaction: String?,
+        guestCredential: String?,
         baseURL: URL,
         session: URLSession
     ) async throws -> SessionPayload {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/auth/session"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body = ["installation_id": installationID.uuidString.lowercased()]
+        var body: [String: Any] = [
+            "installation_id": installationID.uuidString.lowercased(),
+            "guest_credential_supported": true
+        ]
         if let signedAppTransaction, !signedAppTransaction.isEmpty {
             body["signed_app_transaction"] = signedAppTransaction
+        }
+        if let guestCredential, !guestCredential.isEmpty {
+            body["guest_credential"] = guestCredential
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 20
@@ -125,10 +184,19 @@ public actor BackendSession {
             throw BackendSessionError.invalidResponse
         }
         guard (200...299).contains(http.statusCode) else {
-            throw BackendSessionError.server(
-                status: http.statusCode,
-                message: GatewayErrorPayload.message(from: data) ?? "Velora session failed (\(http.statusCode))."
-            )
+            switch GatewayErrorPayload.errorCode(from: data) {
+            case "IDENTITY_PROOF_REQUIRED":
+                throw BackendSessionError.identityProofRequired
+            case "ACCOUNT_RECOVERY_REQUIRED":
+                throw BackendSessionError.accountRecoveryRequired
+            case "GUEST_CREDENTIAL_REQUIRED":
+                throw BackendSessionError.guestCredentialRequired
+            default:
+                throw BackendSessionError.server(
+                    status: http.statusCode,
+                    message: GatewayErrorPayload.message(from: data) ?? "Velora session failed (\(http.statusCode))."
+                )
+            }
         }
 
         let envelope = try JSONDecoder().decode(SessionEnvelope.self, from: data)
@@ -140,6 +208,19 @@ public actor BackendSession {
 
     public nonisolated func clearCredentials() {
         BackendCredentialStore.clear()
+    }
+
+    /// Stores a guest credential obtained through account recovery. The
+    /// next bootstrap presents it automatically.
+    public nonisolated func storeGuestCredential(_ credential: String) {
+        BackendCredentialStore.saveGuestCredential(credential)
+    }
+
+    /// Drops the stored guest credential. Only for account deletion: the
+    /// credential is the account's only proof on this device, so clearing
+    /// it on ordinary sign-out would lock a credential-bound guest out.
+    public nonisolated func clearGuestCredential() {
+        BackendCredentialStore.clearGuestCredential()
     }
 
     public func refresh(
@@ -180,6 +261,10 @@ private struct SessionPayload: Decodable, Sendable {
     let tier: String
     let energyBalance: Int
     let trialExpiresAt: String?
+    /// Plaintext guest credential, returned only in the response that
+    /// issues it. Must be persisted to the Keychain immediately.
+    let guestCredential: String?
+    let guestCredentialBound: Bool?
 
     enum CodingKeys: String, CodingKey {
         case sessionToken = "session_token"
@@ -188,6 +273,8 @@ private struct SessionPayload: Decodable, Sendable {
         case tier
         case energyBalance = "energy_balance"
         case trialExpiresAt = "trial_expires_at"
+        case guestCredential = "guest_credential"
+        case guestCredentialBound = "guest_credential_bound"
     }
 }
 
@@ -207,6 +294,7 @@ enum BackendCredentialStore {
     private static let userAccount = "server-user-id"
     private static let installationAccount = "installation-id"
     private static let sessionInstallationAccount = "session-installation-id"
+    private static let guestCredentialAccount = "guest-credential"
 
     private final class AuthorizationState: @unchecked Sendable {
         let lock = NSLock()
@@ -223,6 +311,21 @@ enum BackendCredentialStore {
     }
     static var generation: UUID { state.lock.withLock { state.generation } }
 
+    /// Guest credential bound to this device's guest account, if any.
+    /// Same Keychain service/accessibility as the device identity, so it
+    /// survives uninstall/reinstall on this device.
+    static var guestCredential: String? {
+        state.lock.withLock { read(account: guestCredentialAccount).flatMap { $0.isEmpty ? nil : $0 } }
+    }
+
+    static func saveGuestCredential(_ credential: String) {
+        state.lock.withLock { write(credential, account: guestCredentialAccount) }
+    }
+
+    static func clearGuestCredential() {
+        state.lock.withLock { delete(account: guestCredentialAccount) }
+    }
+
     static var chatCredential: BackendChatCredential {
         state.lock.withLock {
             let authorization = read(account: tokenAccount).flatMap { $0.isEmpty ? nil : "Bearer \($0)" }
@@ -230,13 +333,19 @@ enum BackendCredentialStore {
         }
     }
 
-    static func save(token: String, userID: String, installationID: String, sessionInstallationID: String, generation: UUID) -> Bool {
+    static func save(
+        token: String, userID: String, installationID: String, sessionInstallationID: String,
+        guestCredential: String? = nil, generation: UUID
+    ) -> Bool {
         state.lock.withLock {
             guard state.generation == generation else { return false }
             write(token, account: tokenAccount)
             write(userID, account: userAccount)
             write(installationID, account: installationAccount)
             write(sessionInstallationID, account: sessionInstallationAccount)
+            if let guestCredential, !guestCredential.isEmpty {
+                write(guestCredential, account: guestCredentialAccount)
+            }
             return true
         }
     }
@@ -248,6 +357,10 @@ enum BackendCredentialStore {
             delete(account: userAccount)
             delete(account: installationAccount)
             delete(account: sessionInstallationAccount)
+            // The guest credential deliberately survives sign-out: it is the
+            // only proof a credential-bound guest account has on this
+            // device, and deleting it would force account recovery. It is
+            // removed only on account deletion (clearGuestCredential).
         }
     }
 
@@ -298,6 +411,10 @@ enum GatewayErrorPayload {
         decode(data)?.message
     }
 
+    static func errorCode(from data: Data) -> String? {
+        decode(data)?.errorCode
+    }
+
     static func decode(_ data: Data) -> Payload? {
         try? JSONDecoder().decode(Payload.self, from: data)
     }
@@ -305,6 +422,13 @@ enum GatewayErrorPayload {
     struct Payload: Decodable {
         let code: Int?
         let message: String?
+        let errorCode: String?
+
+        enum CodingKeys: String, CodingKey {
+            case code
+            case message
+            case errorCode = "error_code"
+        }
 
         var isSessionRejection: Bool {
             guard code == 401, let message else { return false }

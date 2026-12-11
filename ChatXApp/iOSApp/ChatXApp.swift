@@ -13,6 +13,9 @@ struct ChatXAppMain: App {
     @State private var container: DependencyContainer = .live
     @AppStorage("chatx.theme") private var themePref: ThemePref = .pureWhite
     @Environment(\.scenePhase) private var scenePhase
+    @State private var accountRecoveryNotice: AccountRecoveryNotice?
+    @State private var accountRecoveryNoticeShown = false
+    @State private var recoveryCredentialInput = ""
 
     init() {
         // 立刻同步主题到 UIKit，避免启动时深色闪屏
@@ -87,10 +90,55 @@ struct ChatXAppMain: App {
                     guard phase == .active else { return }
                     Task { await refreshGatewaySession() }
                 }
+                .alert(
+                    "Account Recovery Needed",
+                    isPresented: Binding(
+                        get: { accountRecoveryNotice != nil },
+                        set: { if !$0 { accountRecoveryNotice = nil } }
+                    ),
+                    presenting: accountRecoveryNotice
+                ) { notice in
+                    if notice == .identityProofRequired {
+                        Button("OK", role: .cancel) {}
+                    } else {
+                        TextField("Recovery credential", text: $recoveryCredentialInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Recover Account") { submitRecoveryCredential() }
+                        Button("Cancel", role: .cancel) { recoveryCredentialInput = "" }
+                    }
+                } message: { notice in
+                    if notice == .identityProofRequired {
+                        Text("We couldn't verify your account with the App Store, so we didn't sign you in as a new guest. Please check your App Store sign-in and reopen Velora, or contact support to recover your account.")
+                    } else {
+                        Text("We couldn't verify this device's account, so we didn't sign you in as a new guest. Your data is preserved on our server. If support gave you a recovery credential, enter it below.")
+                    }
+                }
         }
         .modelContainer(PersistenceController.shared.container)
     }
 
+    /// Why bootstrap refused to sign in and needs the recovery prompt
+    /// instead of silently continuing as a new guest.
+    private enum AccountRecoveryNotice: Identifiable {
+        case identityProofRequired
+        case accountRecoveryRequired
+        case guestCredentialRequired
+
+        var id: Self { self }
+    }
+
+    private func submitRecoveryCredential() {
+        let credential = recoveryCredentialInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        recoveryCredentialInput = ""
+        guard !credential.isEmpty else { return }
+        BackendSession.shared.storeGuestCredential(credential)
+        // Allow the prompt to reappear if the credential is rejected.
+        accountRecoveryNoticeShown = false
+        Task { await refreshGatewaySession() }
+    }
+
+    @MainActor
     private func refreshGatewaySession() async {
         guard container.billingService != nil,
               let installationID = UUID(uuidString: PushNotificationManager.userId) else { return }
@@ -105,9 +153,31 @@ struct ChatXAppMain: App {
                     await ProactiveInbox.shared.sync(preferences.inboxCompanions, expectedAccount: proactive.account)
                 }
             }
+        } catch let error as BackendSessionError {
+            print("[Session] Bootstrap failed: \(error)")
+            presentAccountRecoveryNoticeIfNeeded(for: error)
         } catch {
             print("[Session] Bootstrap failed: \(error)")
         }
+    }
+
+    /// Shows the account-recovery prompt at most once per launch; bootstrap
+    /// also runs on every foreground, and a locked account would otherwise
+    /// re-alert each time.
+    @MainActor
+    private func presentAccountRecoveryNoticeIfNeeded(for error: BackendSessionError) {
+        guard !accountRecoveryNoticeShown else { return }
+        switch error {
+        case .identityProofRequired:
+            accountRecoveryNotice = .identityProofRequired
+        case .accountRecoveryRequired:
+            accountRecoveryNotice = .accountRecoveryRequired
+        case .guestCredentialRequired:
+            accountRecoveryNotice = .guestCredentialRequired
+        default:
+            return
+        }
+        accountRecoveryNoticeShown = true
     }
 
     private func syncCompanionsToServer() {

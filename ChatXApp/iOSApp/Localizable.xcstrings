@@ -23595,6 +23595,206 @@
           }
         }
       }
+    },
+    "Account Recovery Needed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuperación de cuenta necesaria"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウントの復旧が必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정 복구가 필요합니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuperação de conta necessária"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要恢复账号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要恢復帳號"
+          }
+        }
+      }
+    },
+    "Recover Account" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuperar cuenta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウントを復旧"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정 복구"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recuperar conta"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复账号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復帳號"
+          }
+        }
+      }
+    },
+    "Recovery credential" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credencial de recuperación"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復旧用認証情報"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 자격 증명"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credencial de recuperação"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复凭据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復憑據"
+          }
+        }
+      }
+    },
+    "We couldn't verify this device's account, so we didn't sign you in as a new guest. Your data is preserved on our server. If support gave you a recovery credential, enter it below." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudimos verificar la cuenta de este dispositivo, así que no iniciamos sesión como invitado nuevo. Tus datos se conservan en nuestro servidor. Si soporte te dio una credencial de recuperación, ingrésala abajo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスのアカウントを確認できなかったため、新しいゲストとしてログインしていません。データはサーバーに保持されています。サポートから復旧用認証情報を受け取っている場合は、以下に入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기의 계정을 확인할 수 없어 새 게스트로 로그인하지 않았습니다. 데이터는 서버에 안전하게 보관되어 있습니다. 고객 지원에서 복구 자격 증명을 받았다면 아래에 입력하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar a conta deste dispositivo, então não entramos como um novo convidado. Seus dados estão preservados no nosso servidor. Se o suporte forneceu uma credencial de recuperação, insira-a abaixo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我们无法验证这台设备的账号，因此没有把你当作新游客登录。你的数据保存在服务器上，没有丢失。如果你从客服处拿到了恢复凭据，请在下方输入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我們無法驗證這台裝置的帳號，因此沒有把你當作新訪客登入。你的資料保存在伺服器上，沒有遺失。如果你從客服處拿到了恢復憑據，請在下方輸入。"
+          }
+        }
+      }
+    },
+    "We couldn't verify your account with the App Store, so we didn't sign you in as a new guest. Please check your App Store sign-in and reopen Velora, or contact support to recover your account." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No pudimos verificar tu cuenta con App Store, así que no iniciamos sesión como invitado nuevo. Comprueba tu inicio de sesión en App Store y vuelve a abrir Velora, o contacta con soporte para recuperar tu cuenta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Storeでアカウントを確認できなかったため、新しいゲストとしてログインしていません。App Storeのサインイン状態を確認してVeloraを開き直すか、サポートに連絡してアカウントを復旧してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store에서 계정을 확인할 수 없어 새 게스트로 로그인하지 않았습니다. App Store 로그인 상태를 확인하고 Velora를 다시 열거나, 고객 지원에 문의해 계정을 복구하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar sua conta na App Store, então não entramos como um novo convidado. Verifique seu login na App Store e reabra o Velora, ou entre em contato com o suporte para recuperar sua conta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我们无法通过 App Store 验证你的账号，因此没有把你当作新游客登录。请检查 App Store 的登录状态后重新打开 Velora，或联系客服恢复账号。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我們無法透過 App Store 驗證你的帳號，因此沒有把你當作新訪客登入。請檢查 App Store 的登入狀態後重新開啟 Velora，或聯繫客服恢復帳號。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

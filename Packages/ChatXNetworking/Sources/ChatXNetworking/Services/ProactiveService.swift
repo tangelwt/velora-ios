@@ -133,6 +133,7 @@ public final class ProactiveService: Sendable {
     public func deleteAccount(userId: String) async throws {
         try await post(path: "v1/auth/delete", body: ["user_id": userId])
         BackendSession.shared.clearCredentials()
+        BackendSession.shared.clearGuestCredential()
     }
 
     /// Deletes one companion's server backup so it does not resurrect on the
