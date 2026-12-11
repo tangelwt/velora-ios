@@ -7703,7 +7703,7 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "CEO": return CreationOptionArt(imageName: "velora_valentina", symbol: "briefcase.fill")
     case "Rockstar": return CreationOptionArt(imageName: "velora_sua", symbol: "music.note")
     case "Tattoo Artist": return CreationOptionArt(imageName: "velora_hadria", symbol: "paintbrush.fill")
-    case "Bartender": return CreationOptionArt(imageName: "velora_jovana", symbol: "wineglass.fill")
+    case "Bartender": return CreationOptionArt(imageName: "redesign_create_role_bartender", symbol: "wineglass.fill")
     // Origin — fantasy origins with a matching portrait.
     case "Vampire": return CreationOptionArt(imageName: "velora_dante", symbol: "moon.fill")
     case "Witch": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
@@ -7758,21 +7758,21 @@ private func creationOptionArt(for title: String) -> CreationOptionArt {
     case "Flirty": return CreationOptionArt(imageName: "velora_ruby", symbol: "star.fill")
     case "Spicy": return CreationOptionArt(imageName: "redesign_create_spice_spicy", symbol: "flame.fill")
     // Role — the job, pictured.
-    case "Yoga Instructor": return CreationOptionArt(imageName: "velora_yuki", symbol: "leaf.fill")
-    case "Personal Trainer": return CreationOptionArt(imageName: "velora_minjun", symbol: "dumbbell.fill")
-    case "Detective": return CreationOptionArt(imageName: "velora_dorian", symbol: "magnifyingglass")
+    case "Yoga Instructor": return CreationOptionArt(imageName: "redesign_create_role_yoga_instructor", symbol: "leaf.fill")
+    case "Personal Trainer": return CreationOptionArt(imageName: "redesign_create_role_personal_trainer", symbol: "dumbbell.fill")
+    case "Detective": return CreationOptionArt(imageName: "redesign_create_role_detective", symbol: "magnifyingglass")
     // Origin — fantasy origins with a matching portrait.
     case "Human": return CreationOptionArt(imageName: "velora_renata", symbol: "person.fill")
     case "Elf": return CreationOptionArt(imageName: "velora_lyra", symbol: "leaf.fill")
-    case "Space Royalty": return CreationOptionArt(imageName: "velora_morgana", symbol: "moon.stars.fill")
+    case "Space Royalty": return CreationOptionArt(imageName: "redesign_create_origin_space_royalty", symbol: "moon.stars.fill")
     // Visibility — public face vs private face.
-    case "Public": return CreationOptionArt(imageName: "velora_sua", symbol: "globe")
-    case "Private": return CreationOptionArt(imageName: "velora_elise", symbol: "lock.fill")
-    // No fitting photo in the bundle — gradient + SF Symbol, never emoji.
-    // (Android Body / Digital AI: no robot/AI art.)
+    case "Public": return CreationOptionArt(imageName: "redesign_create_visibility_public", symbol: "globe")
+    case "Private": return CreationOptionArt(imageName: "redesign_create_visibility_private", symbol: "lock.fill")
+    // Comic / Android Body / Digital AI — purpose-generated art
+    // (owner-generated 2026-12-11 for Android Body / Digital AI).
     case "Comic": return CreationOptionArt(imageName: "redesign_create_comic", symbol: "bolt.fill")
-    case "Android Body": return CreationOptionArt(imageName: nil, symbol: "cpu")
-    case "Digital AI": return CreationOptionArt(imageName: nil, symbol: "network")
+    case "Android Body": return CreationOptionArt(imageName: "redesign_create_origin_android", symbol: "cpu")
+    case "Digital AI": return CreationOptionArt(imageName: "redesign_create_origin_digital_ai", symbol: "network")
     default: return CreationOptionArt(imageName: nil, symbol: "sparkles")
     }
 }
