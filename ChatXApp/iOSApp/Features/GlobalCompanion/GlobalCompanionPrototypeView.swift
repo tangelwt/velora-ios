@@ -4386,9 +4386,11 @@ private struct DiscoverScreen: View {
                 guard seenProfileIDs.insert(card.id).inserted else { continue }
                 picks.append(card)
             }
+            #if DEBUG
             if !unresolvedIDs.isEmpty {
                 print("[Discover] Unresolved showcase ids: \(unresolvedIDs.joined(separator: ", "))")
             }
+            #endif
             if picks.count < 4 {
                 for card in feedCards where picks.count < 4 {
                     guard seenProfileIDs.insert(card.id).inserted else { continue }
