@@ -29,6 +29,7 @@ public enum LLMError: Error, LocalizedError {
 public enum ImageError: Error {
     case invalidURL
     case httpError(Int)
+    case insufficientEnergy
     case generationFailed(String)
 }
 

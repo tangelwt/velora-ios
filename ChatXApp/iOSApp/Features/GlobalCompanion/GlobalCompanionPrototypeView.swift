@@ -6394,7 +6394,7 @@ private struct CreateCompanionScreen: View {
     @State private var isGeneratingNames = false
     @State private var isGeneratingAvatars = false
     @State private var nameGenerationError: String?
-    @State private var avatarGenerationError: String?
+    @State private var avatarGenerationError: AvatarGenerationFailure?
     @State private var avatarRegenerateCount = 0
     @State private var isRevealingAvatars = false
     @State private var loadingPulseOpacity: Double = 0.32
@@ -6406,6 +6406,11 @@ private struct CreateCompanionScreen: View {
         case plans, energy
 
         var id: Self { self }
+    }
+
+    private enum AvatarGenerationFailure {
+        case insufficientEnergy
+        case retry(String)
     }
 
     private var hasViewableAvatar: Bool {
@@ -7021,9 +7026,7 @@ private struct CreateCompanionScreen: View {
                 if isGeneratingAvatars {
                     avatarLoadingStack
                 } else if let avatarGenerationError {
-                    generationErrorRow(message: avatarGenerationError) {
-                        Task { await generateAvatars(regenerate: true) }
-                    }
+                    generationErrorRow(avatarGenerationError)
                 } else if let candidate = avatarCandidates.first {
                     AvatarCandidatePreview(urlString: candidate.urlString)
                         .blur(radius: isRevealingAvatars ? 16 : 0)
@@ -7260,17 +7263,31 @@ private struct CreateCompanionScreen: View {
         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.35), radius: 16, x: 0, y: 6)
     }
 
-    private func generationErrorRow(message: String, retry: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color(hex: 0xffc857))
-            Text(message)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.textSecondary)
-                .lineLimit(2)
-            Spacer()
-            Button("Retry", action: retry)
+    private func generationErrorRow(_ failure: AvatarGenerationFailure) -> some View {
+        let message: String
+        let actionTitle: LocalizedStringKey
+        let action: () -> Void
+        switch failure {
+        case .insufficientEnergy:
+            message = String(localized: "Not enough Energy. An avatar costs \(IAPProductCatalog.standardImageCost) Energy.")
+            actionTitle = "Top up Energy"
+            action = { storeDestination = .energy }
+        case .retry(let reason):
+            message = reason
+            actionTitle = "Retry"
+            action = { Task { await generateAvatars(regenerate: true) } }
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0xffc857))
+                Text(message)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(actionTitle, action: action)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(VeloraRedesign.text)
                 .buttonStyle(.plain)
@@ -7770,11 +7787,15 @@ private struct CreateCompanionScreen: View {
                     }
                 }
             } else {
-                avatarGenerationError = String(localized: "No avatar candidates returned. Please retry.")
+                avatarGenerationError = .retry(String(localized: "No avatar candidates returned. Please retry."))
+            }
+        } catch ImageError.insufficientEnergy {
+            if AccountLocalCache.isStillCurrent(account) {
+                avatarGenerationError = .insufficientEnergy
             }
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                avatarGenerationError = String(localized: "Avatar generation failed. Please retry.")
+                avatarGenerationError = .retry(String(localized: "Avatar generation failed. Please retry."))
             }
         }
         isGeneratingAvatars = false

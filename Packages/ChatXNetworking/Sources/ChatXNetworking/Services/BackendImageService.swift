@@ -46,7 +46,7 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             return try await generate(request, canRefreshSession: false)
         }
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw ImageError.httpError((response as? HTTPURLResponse)?.statusCode ?? 0)
+            throw Self.responseError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
         }
         let result = try JSONDecoder().decode(BackendImageResponse.self, from: data)
         guard result.code == 10000,
@@ -61,6 +61,13 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             costCents: 0,
             referenceAssetID: result.data?.reference_asset_id
         )
+    }
+
+    static func responseError(statusCode: Int, data: Data) -> ImageError {
+        if statusCode == 402, (try? JSONDecoder().decode(BackendImageResponse.self, from: data))?.code == 40230 {
+            return .insufficientEnergy
+        }
+        return .httpError(statusCode)
     }
 
     /// Manual JSON body for `POST /v1/image/generate`. Every DTO field

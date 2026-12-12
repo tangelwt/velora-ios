@@ -189,6 +189,18 @@ final class DTOSerializationTests: XCTestCase {
         XCTAssertNil(freeBody["reference_asset_id"])
     }
 
+    func test_image_response_distinguishes_energy_shortage_from_other_payment_errors() {
+        let lowEnergy = Data(#"{"code":40230,"message":"Not enough Energy."}"#.utf8)
+        guard case .insufficientEnergy = BackendImageService.responseError(statusCode: 402, data: lowEnergy) else {
+            return XCTFail("Expected an insufficient Energy error")
+        }
+
+        let missingAcknowledgment = Data(#"{"code":40210,"message":"Confirm the image cost before generation."}"#.utf8)
+        guard case .httpError(402) = BackendImageService.responseError(statusCode: 402, data: missingAcknowledgment) else {
+            return XCTFail("Expected a generic payment error")
+        }
+    }
+
     func test_tts_request_defaults_to_google_gemini_tts() {
         let request = TTSSynthesizeRequest(text: "Hi, I missed you.", voice: "Kore", speed: 1.0)
 

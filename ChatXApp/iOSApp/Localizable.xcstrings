@@ -13789,6 +13789,46 @@
         }
       }
     },
+    "Not enough Energy. An avatar costs %lld Energy." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No tienes Energía suficiente. Generar un avatar cuesta %lld de Energía."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エナジーが足りません。アバターの生成にはエナジーが%lld必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에너지가 부족해요. 아바타를 생성하려면 에너지 %lld이 필요해요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Energia insuficiente. Gerar um avatar custa %lld de Energia."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量不足。生成头像需要 %lld 能量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量不足。產生頭像需要 %lld 能量。"
+          }
+        }
+      }
+    },
     "Notifications" : {
       "localizations" : {
         "es" : {
@@ -20475,7 +20515,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "储值能量"
+            "value" : "充值能量"
           }
         },
         "zh-Hant" : {
