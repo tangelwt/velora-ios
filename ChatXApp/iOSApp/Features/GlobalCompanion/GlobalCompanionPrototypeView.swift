@@ -58,7 +58,13 @@ struct GlobalCompanionPrototypeRootView: View {
                 needsAvatar = urlString.isEmpty
             }
             guard needsAvatar else { return profile }
-            return profile.withAvatar(.generatedImage(urlString: avatarURL, prompt: ""), remoteURL: avatarURL)
+            // Display-only substitution of the same avatar's public copy —
+            // the saved stable ID still describes this image.
+            return profile.withAvatar(
+                .generatedImage(urlString: avatarURL, prompt: ""),
+                remoteURL: avatarURL,
+                referenceAssetID: profile.avatarReferenceAssetID
+            )
         }
     }
 
@@ -340,16 +346,22 @@ struct GlobalCompanionPrototypeRootView: View {
                             let account = AccountLocalCache.accountID
                             Task {
                                 do {
-                                    let url = try await ProactiveService().uploadAvatar(
+                                    let uploaded = try await ProactiveService().uploadAvatarWithAssetID(
                                         imageB64: b64,
                                         replacingURL: previousRemoteURL
                                     )
+                                    let url = uploaded.url
                                     guard AccountLocalCache.isStillCurrent(account) else { return }
                                     let prompt: String
                                     if case .generatedImage(_, let p) = updated.avatarSource { prompt = p } else { prompt = "" }
+                                    // Keep the generation-time stable ID when
+                                    // there is one (it cites the registered
+                                    // synthetic source); the upload ID only
+                                    // fills in for avatars with no saved ID.
                                     let persisted = updated.withAvatar(
                                         .generatedImage(urlString: url, prompt: prompt),
-                                        remoteURL: url
+                                        remoteURL: url,
+                                        referenceAssetID: updated.avatarReferenceAssetID ?? uploaded.assetID
                                     )
                                     OfficialOverrideStore.saveOverride(persisted)
                                     loadUserCreatedCompanions()
@@ -822,7 +834,9 @@ private extension GlobalCompanionPrototypeRootView {
                 isOfficial: true,
                 isUserCreated: true,
                 isPremium: profile.isPremium,
-                publishState: profile.publishState
+                publishState: profile.publishState,
+                remoteAvatarURL: profile.remoteAvatarURL,
+                avatarReferenceAssetID: profile.avatarReferenceAssetID
             )
         }
         var userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
@@ -2153,9 +2167,13 @@ private final class VeloraRuntimeState {
     /// reference image. Downscaled to keep the payload small.
     /// Reference image for identity-locked generation, with provenance:
     /// `assetID` is set only when the bytes were actually loaded from the
-    /// companion's own server-hosted generated avatar
-    /// (`https://www.velora.black/avatars/<file>`), so the gateway can
-    /// confirm the synthetic source via `reference_asset_id`. Bundled,
+    /// companion's own server-hosted generated avatar, so the gateway can
+    /// confirm the synthetic source via `reference_asset_id`. The stable
+    /// content-hash ID saved on the profile at generation/upload time
+    /// wins; the `/avatars/<file>` filename derived from the URL is only
+    /// a fallback for profiles saved before the ID was persisted — that
+    /// filename stops resolving after a re-upload or visibility switch
+    /// renames the file, which used to 403 normal generation. Bundled,
     /// local, provider-URL and fallback references carry no asset ID and
     /// keep the `face_lock_authorized: true` fallback at the call site.
     func avatarReference(for companion: CompanionProfile) async -> (b64: String, assetID: String?)? {
@@ -2174,7 +2192,10 @@ private final class VeloraRuntimeState {
                 } else if let (data, _) = try? await URLSession.shared.data(from: url) {
                     image = UIImage(data: data)
                     if image != nil {
-                        assetID = Self.serverAvatarAssetID(from: url)
+                        let savedID = companion.avatarReferenceAssetID?
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        assetID = (savedID?.isEmpty == false ? savedID : nil)
+                            ?? Self.serverAvatarAssetID(from: url)
                     }
                 }
             }
@@ -2339,7 +2360,7 @@ private final class VeloraRuntimeState {
     /// reference photo (edit sheet); without it a switch during that fetch
     /// would capture the new account here and send the old reference
     /// under the new session.
-    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, referenceAssetID: String? = nil, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
+    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, referenceAssetID: String? = nil, expectedAccount: String?? = nil) async -> (source: CompanionAvatarSource, referenceAssetID: String?)? {
         guard let container else { return nil }
         let account: String?
         if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
@@ -2392,7 +2413,10 @@ private final class VeloraRuntimeState {
             incrementMonthlyImageCount(quality: .standard, expectedAccount: .some(account))
             VeloraAnalytics.imageGenerated(companionId: companion.id, quality: ImageGenerateRequest.Quality.standard.rawValue)
             await refresh()
-            return .generatedImage(urlString: response.url.absoluteString, prompt: prompt)
+            return (
+                source: .generatedImage(urlString: response.url.absoluteString, prompt: prompt),
+                referenceAssetID: response.referenceAssetID
+            )
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
                 statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
@@ -6359,6 +6383,10 @@ private struct CreateCompanionScreen: View {
     /// falls back to this instead of blank.
     @State private var uploadedAvatarSource: CompanionAvatarSource?
     @State private var avatarSource: CompanionAvatarSource = .bundledAsset(name: "avatar_placeholder")
+    /// Stable server asset ID of the generated candidate currently in
+    /// `avatarSource`; saved onto the profile at creation. Cleared
+    /// whenever the avatar stops being that generated candidate.
+    @State private var avatarReferenceAssetID: String?
     @State private var avatarStatus: String?
     @State private var backstory = ""
     @State private var greeting = ""
@@ -7740,6 +7768,7 @@ private struct CreateCompanionScreen: View {
                 // Keep selectedAvatarImage: it's the live face-lock reference,
                 // shown again if the user X-es the generated result away.
                 avatarSource = .generatedImage(urlString: first.urlString, prompt: first.prompt)
+                avatarReferenceAssetID = first.referenceAssetID
                 avatarStatus = regenerate
                     ? String(localized: "Regenerated avatar selected.")
                     : String(localized: "Generated avatar selected.")
@@ -7813,6 +7842,7 @@ private struct CreateCompanionScreen: View {
             visualDirection: visualPrompt,
             voicePreference: voiceId,
             avatarSource: avatarSource,
+            avatarReferenceAssetID: avatarCandidates.first != nil ? avatarReferenceAssetID : nil,
             backstory: backstory.trimmingCharacters(in: .whitespacesAndNewlines),
             greeting: greetingText,
             exampleLine: exampleLine.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -7841,6 +7871,7 @@ private struct CreateCompanionScreen: View {
                 CompanionAvatarStore().deleteAvatar(previous)
             }
             avatarSource = saved
+            avatarReferenceAssetID = nil
             selectedAvatarImage = image
             uploadedAvatarSource = saved
             // The photo replaces whatever the system generated — and from now
@@ -7861,6 +7892,7 @@ private struct CreateCompanionScreen: View {
     private func clearTopAvatarLayer() {
         if avatarCandidates.first != nil {
             avatarCandidates = []
+            avatarReferenceAssetID = nil
             if let uploadedAvatarSource {
                 avatarSource = uploadedAvatarSource
                 avatarStatus = String(localized: "Back to your photo — Regenerate keeps this face.")
@@ -12550,6 +12582,9 @@ private struct EditCompanionSheet: View {
     @State private var faceLockAuthorized = false
     @State private var editUploadedSource: CompanionAvatarSource?
     @State private var editGeneratedSource: CompanionAvatarSource?
+    /// Stable server asset ID of `editGeneratedSource`, saved onto the
+    /// profile when the regenerated avatar is kept.
+    @State private var editGeneratedReferenceAssetID: String?
     @State private var isRegeneratingAvatar = false
     @State private var isSaving = false
     @State private var saveError: String?
@@ -12643,7 +12678,11 @@ private struct EditCompanionSheet: View {
             isOfficial: companion.isOfficial,
             isUserCreated: companion.isUserCreated,
             isPremium: companion.isPremium,
-            publishState: companion.publishState
+            publishState: companion.publishState,
+            remoteAvatarURL: companion.remoteAvatarURL,
+            avatarReferenceAssetID: editAvatar == companion.avatarSource
+                ? companion.avatarReferenceAssetID
+                : editGeneratedReferenceAssetID
         )
     }
 
@@ -12744,6 +12783,7 @@ private struct EditCompanionSheet: View {
     private func peelEditAvatarLayer() {
         if editGeneratedSource != nil {
             editGeneratedSource = nil
+            editGeneratedReferenceAssetID = nil
             editAvatar = editUploadedSource ?? companion.avatarSource
         } else if let editUploadedSource {
             CompanionAvatarStore().deleteAvatar(editUploadedSource)
@@ -12776,6 +12816,7 @@ private struct EditCompanionSheet: View {
             editUploadedImage = image
             editUploadedSource = source
             editGeneratedSource = nil
+            editGeneratedReferenceAssetID = nil
             editAvatar = source
             saveError = nil
         } catch {
@@ -12946,10 +12987,11 @@ private struct EditCompanionSheet: View {
         // companion's own current avatar, which carries its server asset
         // ID when it is a server-generated avatar and otherwise keeps
         // the authorization-flag fallback.
-        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: reference != nil, referenceAssetID: referenceAssetID, expectedAccount: .some(account)) {
+        if let regenerated = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: reference != nil, referenceAssetID: referenceAssetID, expectedAccount: .some(account)) {
             guard AccountLocalCache.isStillCurrent(account) else { return }
-            editGeneratedSource = newAvatar
-            editAvatar = newAvatar
+            editGeneratedSource = regenerated.source
+            editGeneratedReferenceAssetID = regenerated.referenceAssetID
+            editAvatar = regenerated.source
             saveError = nil
         } else if AccountLocalCache.isStillCurrent(account) {
             saveError = runtime.statusMessage ?? "Avatar generation failed. Try again."
@@ -12991,7 +13033,17 @@ private struct EditCompanionSheet: View {
             isOfficial: companion.isOfficial,
             isUserCreated: companion.isUserCreated,
             isPremium: companion.isPremium,
-            publishState: companion.publishState
+            publishState: companion.publishState,
+            remoteAvatarURL: editAvatar == companion.avatarSource ? companion.remoteAvatarURL : nil,
+            // The saved ID must always describe the avatar being saved:
+            // unchanged avatar keeps its ID, a kept regeneration carries
+            // the new generation's ID, anything else (uploaded photo)
+            // clears it so no stale ID outlives its avatar.
+            avatarReferenceAssetID: editAvatar == companion.avatarSource
+                ? companion.avatarReferenceAssetID
+                : (editGeneratedSource != nil && editAvatar == editGeneratedSource
+                    ? editGeneratedReferenceAssetID
+                    : nil)
         )
         // Owner rule 2026-08-03: replacing a local avatar shouldn't leave the
         // old file behind on disk. editGeneratedSource/editUploadedSource are
@@ -14936,7 +14988,11 @@ enum OfficialOverrideStore {
                 // fields always come from the current build.
                 if let overridden = over[seed.id] {
                     return seed
-                        .withAvatar(overridden.avatarSource, remoteURL: overridden.remoteAvatarURL)
+                        .withAvatar(
+                            overridden.avatarSource,
+                            remoteURL: overridden.remoteAvatarURL,
+                            referenceAssetID: overridden.avatarReferenceAssetID
+                        )
                         .withPublishState(overridden.publishState)
                 }
                 if case .privateOnly = seed.publishState {
@@ -14990,12 +15046,15 @@ private extension CompanionProfile {
             isUserCreated: isUserCreated,
             isPremium: isPremium,
             publishState: state,
-            remoteAvatarURL: remoteAvatarURL
+            remoteAvatarURL: remoteAvatarURL,
+            avatarReferenceAssetID: avatarReferenceAssetID
         )
     }
 
     /// Copy with a new avatar source and cloud URL — other fields preserved.
-    func withAvatar(_ source: CompanionAvatarSource, remoteURL: String?) -> CompanionProfile {
+    /// `referenceAssetID` is the stable server asset ID of the NEW avatar
+    /// (nil clears the old one — a stale ID must never outlive its avatar).
+    func withAvatar(_ source: CompanionAvatarSource, remoteURL: String?, referenceAssetID: String?) -> CompanionProfile {
         CompanionProfile(
             id: id,
             displayName: displayName,
@@ -15013,7 +15072,8 @@ private extension CompanionProfile {
             isUserCreated: isUserCreated,
             isPremium: isPremium,
             publishState: publishState,
-            remoteAvatarURL: remoteURL
+            remoteAvatarURL: remoteURL,
+            avatarReferenceAssetID: referenceAssetID
         )
     }
 }

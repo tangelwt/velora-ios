@@ -63,12 +63,18 @@ public struct CompanionAvatarCandidate: Identifiable, Codable, Equatable, Sendab
     public let urlString: String
     public let prompt: String
     public let negativePrompt: String
+    /// Stable server asset ID (`reference_asset_id`) of the generated
+    /// avatar, saved onto the profile at creation so later reference
+    /// generation cites the registered synthetic source. Nil for mock
+    /// candidates and older gateways that don't return it.
+    public let referenceAssetID: String?
 
-    public init(id: String, urlString: String, prompt: String, negativePrompt: String) {
+    public init(id: String, urlString: String, prompt: String, negativePrompt: String, referenceAssetID: String? = nil) {
         self.id = id
         self.urlString = urlString
         self.prompt = prompt
         self.negativePrompt = negativePrompt
+        self.referenceAssetID = referenceAssetID
     }
 }
 

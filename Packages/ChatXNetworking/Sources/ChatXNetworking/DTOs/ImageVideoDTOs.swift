@@ -38,12 +38,15 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
     /// likewise has the right to reuse it. Nil only for free generation
     /// with no reference image.
     public let faceLockAuthorized: Bool?
-    /// Server asset identifier (the single filename segment under
-    /// `/avatars/`) when the reference image is the companion's own
-    /// server-generated avatar. Lets the gateway confirm the synthetic
-    /// source itself instead of treating "has a reference image" as user
-    /// authorization. Nil for bundled/local references and for
-    /// user-uploaded photos, which keep using `faceLockAuthorized`.
+    /// Stable server asset ID (content hash) of the companion's own
+    /// server-generated avatar, as returned in `reference_asset_id` by
+    /// the generation/upload that produced it and saved on the profile.
+    /// Lets the gateway confirm the synthetic source itself instead of
+    /// treating "has a reference image" as user authorization. Falls
+    /// back to the `/avatars/` filename segment derived from the avatar
+    /// URL only when no saved ID exists. Nil for bundled/local
+    /// references and for user-uploaded photos, which keep using
+    /// `faceLockAuthorized`.
     public let referenceAssetID: String?
 
     public enum AspectRatio: String, Codable, Sendable, CaseIterable {
@@ -102,12 +105,17 @@ public struct ImageGenerateResponse: Codable, Sendable, Equatable {
     public let url: URL
     public let watermarked: Bool
     public let costCents: Int
+    /// Stable server asset ID of the generated image
+    /// (`data.reference_asset_id`), when the gateway returns one.
+    /// Callers generating a companion avatar save it on the profile.
+    public let referenceAssetID: String?
 
-    public init(imageId: UUID, url: URL, watermarked: Bool, costCents: Int) {
+    public init(imageId: UUID, url: URL, watermarked: Bool, costCents: Int, referenceAssetID: String? = nil) {
         self.imageId = imageId
         self.url = url
         self.watermarked = watermarked
         self.costCents = costCents
+        self.referenceAssetID = referenceAssetID
     }
 }
 

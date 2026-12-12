@@ -71,8 +71,20 @@ public final class ProactiveService: Sendable {
     /// this one supersedes) is deleted server-side so stale files don't pile
     /// up (owner request 2026-07-19).
     public func uploadAvatar(imageB64: String, replacingURL: String? = nil) async throws -> String {
+        try await uploadAvatarWithAssetID(imageB64: imageB64, replacingURL: replacingURL).url
+    }
+
+    /// Same upload, also returning the stable server asset ID
+    /// (`data.reference_asset_id`) so callers can save it on the
+    /// companion profile instead of deriving an ID from the URL
+    /// filename later.
+    public func uploadAvatarWithAssetID(imageB64: String, replacingURL: String? = nil) async throws -> (url: String, assetID: String?) {
         struct UploadResponse: Codable {
-            struct Payload: Codable { let url: String? }
+            struct Payload: Codable {
+                let url: String?
+                let asset_id: String?
+                let reference_asset_id: String?
+            }
             let code: Int?
             let data: Payload?
         }
@@ -83,7 +95,7 @@ public final class ProactiveService: Sendable {
         guard let url = decoded.data?.url, !url.isEmpty else {
             throw ProactiveError.serverError(0)
         }
-        return url
+        return (url: url, assetID: decoded.data?.reference_asset_id ?? decoded.data?.asset_id)
     }
 
     public func configureProactive(companionId: String, userId: String, enabled: Bool, style: String = "balanced") async throws {

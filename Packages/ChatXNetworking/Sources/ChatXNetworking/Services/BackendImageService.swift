@@ -58,7 +58,8 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             imageId: UUID(),
             url: imageURL,
             watermarked: false,
-            costCents: 0
+            costCents: 0,
+            referenceAssetID: result.data?.reference_asset_id
         )
     }
 
@@ -139,6 +140,7 @@ private struct BackendImageData: Decodable {
     let image_urls: [String]?
     let image_url: String?
     let url: String?
+    let reference_asset_id: String?
 
     var firstImageURL: String? {
         image_urls?.first ?? image_url ?? url

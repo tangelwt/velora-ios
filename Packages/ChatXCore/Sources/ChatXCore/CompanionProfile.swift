@@ -8,6 +8,13 @@ public struct CompanionProfileDraft: Codable, Equatable, Sendable {
     public let visualDirection: String
     public let voicePreference: String
     public let avatarSource: CompanionAvatarSource
+    /// Stable server asset ID (content hash) of the generated avatar,
+    /// returned as `reference_asset_id` by the gateway. Saved with the
+    /// profile so later reference-image generation can cite the
+    /// registered synthetic source directly instead of deriving an ID
+    /// from the avatar URL filename, which stops resolving after a
+    /// re-upload or visibility switch renames the file.
+    public let avatarReferenceAssetID: String?
     public let backstory: String
     public let greeting: String
     public let exampleLine: String
@@ -21,6 +28,7 @@ public struct CompanionProfileDraft: Codable, Equatable, Sendable {
         visualDirection: String,
         voicePreference: String,
         avatarSource: CompanionAvatarSource = .bundledAsset(name: "avatar_placeholder"),
+        avatarReferenceAssetID: String? = nil,
         backstory: String = "",
         greeting: String = "",
         exampleLine: String = "",
@@ -33,6 +41,7 @@ public struct CompanionProfileDraft: Codable, Equatable, Sendable {
         self.visualDirection = visualDirection
         self.voicePreference = voicePreference
         self.avatarSource = avatarSource
+        self.avatarReferenceAssetID = avatarReferenceAssetID
         self.backstory = backstory
         self.greeting = greeting
         self.exampleLine = exampleLine
@@ -47,6 +56,7 @@ public struct CompanionProfileDraft: Codable, Equatable, Sendable {
         case visualDirection
         case voicePreference
         case avatarSource
+        case avatarReferenceAssetID
         case backstory
         case greeting
         case exampleLine
@@ -63,6 +73,7 @@ public struct CompanionProfileDraft: Codable, Equatable, Sendable {
         voicePreference = try container.decode(String.self, forKey: .voicePreference)
         avatarSource = try container.decodeIfPresent(CompanionAvatarSource.self, forKey: .avatarSource)
             ?? .bundledAsset(name: "avatar_placeholder")
+        avatarReferenceAssetID = try container.decodeIfPresent(String.self, forKey: .avatarReferenceAssetID)
         backstory = try container.decodeIfPresent(String.self, forKey: .backstory) ?? ""
         greeting = try container.decodeIfPresent(String.self, forKey: .greeting) ?? ""
         exampleLine = try container.decodeIfPresent(String.self, forKey: .exampleLine) ?? ""
@@ -104,6 +115,14 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
     /// other users' devices load for public-pool characters and what account
     /// restore uses — local file paths mean nothing off this phone.
     public var remoteAvatarURL: String?
+    /// Stable server asset ID (content hash) of the current generated
+    /// avatar — see `CompanionProfileDraft.avatarReferenceAssetID`.
+    /// Persisted inside the profile, so it inherits the account
+    /// namespace of the profile store / official overrides and is
+    /// wiped with them on account deletion. Nil for bundled/local
+    /// avatars and for profiles saved before this field existed;
+    /// those keep the URL-derived ID + authorization-flag fallback.
+    public var avatarReferenceAssetID: String?
 
     public var name: String { displayName }
     public var tags: [String] { personalityTags }
@@ -133,7 +152,8 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
         isUserCreated: Bool,
         isPremium: Bool,
         publishState: CompanionPublishState = .privateOnly,
-        remoteAvatarURL: String? = nil
+        remoteAvatarURL: String? = nil,
+        avatarReferenceAssetID: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -152,6 +172,7 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
         self.isPremium = isPremium
         self.publishState = publishState
         self.remoteAvatarURL = remoteAvatarURL
+        self.avatarReferenceAssetID = avatarReferenceAssetID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -172,6 +193,7 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
         case isPremium
         case publishState
         case remoteAvatarURL
+        case avatarReferenceAssetID
     }
 
     public init(from decoder: Decoder) throws {
@@ -195,6 +217,7 @@ public struct CompanionProfile: Codable, Identifiable, Equatable, Sendable {
         publishState = try container.decodeIfPresent(CompanionPublishState.self, forKey: .publishState)
             ?? .privateOnly
         remoteAvatarURL = try container.decodeIfPresent(String.self, forKey: .remoteAvatarURL)
+        avatarReferenceAssetID = try container.decodeIfPresent(String.self, forKey: .avatarReferenceAssetID)
     }
 }
 
@@ -252,7 +275,8 @@ public extension CompanionProfile {
             isOfficial: false,
             isUserCreated: true,
             isPremium: false,
-            publishState: publishState(from: draft, id: id)
+            publishState: publishState(from: draft, id: id),
+            avatarReferenceAssetID: draft.avatarReferenceAssetID
         )
     }
 

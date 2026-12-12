@@ -48,7 +48,8 @@ public final class BackendAvatarGenerationService: AvatarGenerationService, @unc
             id: "\(response.imageId.uuidString)-\(regenerateCount)",
             urlString: response.url.absoluteString,
             prompt: prompt,
-            negativePrompt: negativePrompt
+            negativePrompt: negativePrompt,
+            referenceAssetID: response.referenceAssetID
         )
         return [candidate]
     }

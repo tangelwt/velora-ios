@@ -279,4 +279,47 @@ final class CompanionProfileTests: XCTestCase {
         XCTAssertTrue(profile.isPubliclyVisible)
         XCTAssertFalse(profile.canSubmitForPublication)
     }
+
+    func test_avatar_reference_asset_id_survives_creation_and_codable_round_trip() throws {
+        let draft = CompanionProfileDraft(
+            displayName: "Mira",
+            age: 25,
+            relationshipStyle: "Secret Romance",
+            personalityTags: ["Gentle"],
+            visualDirection: "Photoreal",
+            voicePreference: "Leda",
+            avatarSource: .generatedImage(urlString: "https://www.velora.black/avatars/abc.jpg", prompt: "p"),
+            avatarReferenceAssetID: "stable-content-hash"
+        )
+        let profile = CompanionProfile.privateCreated(from: draft, id: "custom-mira-asset")
+        XCTAssertEqual(profile.avatarReferenceAssetID, "stable-content-hash")
+
+        let decoded = try JSONDecoder().decode(
+            CompanionProfile.self,
+            from: JSONEncoder().encode(profile)
+        )
+        XCTAssertEqual(decoded.avatarReferenceAssetID, "stable-content-hash")
+        XCTAssertEqual(decoded, profile)
+    }
+
+    func test_profile_saved_before_asset_id_field_decodes_with_nil_id() throws {
+        // Shape of a profile persisted before avatarReferenceAssetID
+        // existed — must still load, with the URL-derived fallback.
+        let legacyJSON = """
+        {
+          "id": "custom-legacy", "displayName": "Legacy", "age": 25,
+          "subtitle": "s", "relationshipStyle": "r", "personalityTags": [],
+          "hobbies": [], "systemPromptProfile": "p",
+          "imageName": "avatar_placeholder", "roomScene": "dim_city_loft",
+          "voiceId": "Leda", "isOfficial": false, "isUserCreated": true,
+          "isPremium": false
+        }
+        """
+        let decoded = try JSONDecoder().decode(
+            CompanionProfile.self,
+            from: Data(legacyJSON.utf8)
+        )
+        XCTAssertNil(decoded.avatarReferenceAssetID)
+        XCTAssertNil(decoded.remoteAvatarURL)
+    }
 }
