@@ -232,6 +232,12 @@ struct GlobalCompanionPrototypeRootView: View {
         .onChange(of: screen) { _, screen in
             if screen != .chatconvo { proactiveExplanationCompanionID = nil }
         }
+        .task(id: isDiscoverVisible) {
+            // Wait for Discover to reopen before replacing an expired rotation.
+            guard isDiscoverVisible, !runtime.isLoadingPublicCompanions,
+                  let rotation = runtime.discoverFeed?.rotation, rotation.endsAt <= .now else { return }
+            await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+        }
         .onChange(of: showWelcomeGift) { _, isShown in
             if !isShown { openProactiveConversation() }
         }
@@ -274,6 +280,7 @@ struct GlobalCompanionPrototypeRootView: View {
         DiscoverScreen(
             companions: companions,
             serverCards: serverDiscoverCards,
+            serverRotation: runtime.discoverFeed?.rotation,
             companionStats: runtime.companionStats,
             publicCompanionsByID: Dictionary(
                 runtime.publicCompanions.map { ($0.id, $0) },
@@ -1346,6 +1353,12 @@ private final class VeloraRuntimeState {
             publicPagingFailed = false
         } catch let CreatorCompanionError.httpError(status) where status == 410 || (isServerFeed && status == 404) {
             guard publicFeedRequest == request, !Task.isCancelled else { return }
+            if status == 410, let rotation = discoverFeed?.rotation, rotation.endsAt <= .now {
+                // Keep the visible page in place. The next refresh or visit
+                // can start a new rotation without moving a scrolling grid.
+                nextPublicCursor = nil
+                return
+            }
             // A refresh temporarily removes the footer and cancels its task.
             Task { @MainActor in
                 guard publicFeedRequest == request else { return }
@@ -4261,6 +4274,7 @@ private struct ZoomableAvatarImage<Content: View>: View {
 private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
     let serverCards: [DiscoverCardEntry]?
+    let serverRotation: DiscoverFeedRotation?
     let companionStats: [String: CompanionStat]
     let publicCompanionsByID: [String: PublicCompanionDTO]
     /// Hide the PRO entry only for actual Pro subscribers — free users AND
@@ -4335,25 +4349,32 @@ private struct DiscoverScreen: View {
         return nil
     }
 
-    /// Featured hero rule (2026-12-11 #12): rotates daily among the top 5
-    /// feed cards — days since epoch modulo pool size, so everyone sees
-    /// the same hero on a given day and it changes every morning. Before
-    /// this the hero was always feedCards.first, so the top scorer
-    /// (Zuriela) sat there all day with no rotation. Never a hardcoded
-    /// character (owner decision: hero identity is not forced). The hero
-    /// is never repeated in showcase or grid.
+    private func card(withServerID id: String) -> DiscoverCardEntry? {
+        serverCards?.first { $0.attribution?.companionID == id }
+    }
+
+    /// Older feeds and offline catalogs use the daily rotation of the first five cards.
     private var featuredCard: DiscoverCardEntry? {
+        if let serverRotation {
+            guard let id = serverRotation.featuredID else { return nil }
+            return card(withServerID: id)
+        }
         guard !feedCards.isEmpty else { return nil }
         let pool = Array(feedCards.prefix(5))
         let dayNumber = Int(Date().timeIntervalSince1970 / 86400)
         return pool[dayNumber % pool.count]
     }
 
-    /// Tonight's picks: first 2 `hot` + first 2 `new` in feed order, hero
-    /// excluded. Short slots are filled from the remaining pool (never
-    /// curated) so the row still shows 4 whenever the feed has 4+ cards.
+    /// Older feeds fill the showcase from available hot, new, and ranked cards.
     private var showcaseCards: [DiscoverCardEntry] {
         let heroID = featuredCard?.id
+        if let serverRotation {
+            var seenProfileIDs = Set([heroID].compactMap { $0 })
+            return serverRotation.showcaseIDs.compactMap { id in
+                guard let card = card(withServerID: id), seenProfileIDs.insert(card.id).inserted else { return nil }
+                return card
+            }
+        }
         let pool = feedCards.filter { $0.id != heroID }
         let hot = pool.filter { slot(of: $0) == .hot }.prefix(2)
         let new = pool.filter { slot(of: $0) == .new }.prefix(2)
@@ -4721,8 +4742,7 @@ private struct DiscoverScreen: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// Tonight's picks: 2 hot + 2 new from the server ranking, two-column
-    /// grid, 3:3.8 cards, 14pt spacing (redesign 2026-12-10).
+    /// Tonight's picks in their assigned order.
     private var showcaseSection: some View {
         VStack(alignment: .leading, spacing: 11) {
             sectionHeading("Tonight's picks")

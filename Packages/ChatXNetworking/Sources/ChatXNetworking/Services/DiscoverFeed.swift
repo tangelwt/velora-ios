@@ -4,11 +4,39 @@ public struct DiscoverFeedPage: Decodable, Sendable {
     public let feedID: String
     public let items: [DiscoverFeedItem]
     public let nextCursor: String?
+    public let rotation: DiscoverFeedRotation?
 
     private enum CodingKeys: String, CodingKey {
         case feedID = "feed_id"
         case items
         case nextCursor = "next_cursor"
+        case rotation
+    }
+}
+
+public struct DiscoverFeedRotation: Decodable, Sendable {
+    public let featuredID: String?
+    public let showcaseIDs: [String]
+    public let endsAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case featuredID = "featured_id"
+        case showcaseIDs = "showcase_ids"
+        case endsAt = "ends_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        featuredID = try values.decodeIfPresent(String.self, forKey: .featuredID)
+        showcaseIDs = try values.decode([String].self, forKey: .showcaseIDs)
+        let value = try values.decode(String.self, forKey: .endsAt)
+        guard let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+            ?? (try? Date.ISO8601FormatStyle().parse(value)) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .endsAt, in: values, debugDescription: "Expected an ISO 8601 rotation end time."
+            )
+        }
+        endsAt = date
     }
 }
 
@@ -47,6 +75,7 @@ public struct DiscoverFeedItem: Decodable, Sendable, Identifiable {
 
 public struct DiscoverFeedSnapshot: Sendable {
     public let feedID: String
+    public let rotation: DiscoverFeedRotation?
     public private(set) var items: [DiscoverFeedItem] = []
     public private(set) var nextCursor: String?
     private var seenIDs: Set<String> = []
@@ -54,6 +83,7 @@ public struct DiscoverFeedSnapshot: Sendable {
 
     public init(page: DiscoverFeedPage) {
         feedID = page.feedID
+        rotation = page.rotation
         nextCursor = page.nextCursor
         appendItems(page.items)
     }

@@ -32,6 +32,43 @@ final class DiscoverFeedTests: XCTestCase {
         XCTAssertEqual(snapshot.nextCursor, "p3")
     }
 
+    func testFirstPageDecodesRotationOrderAndFractionalEndTime() async throws {
+        let data = try Self.feedEnvelope("rotated", ids: ["grid", "hero", "new", "hot"], rotation: [
+            "featured_id": "hero",
+            "showcase_ids": ["hot", "new"],
+            "ends_at": "2026-12-13T10:00:00.125Z"
+        ])
+        let service = service { request in
+            try Self.response(request, body: data)
+        }
+
+        let page = try await service.discoverFeedPage(limit: 24, cursor: nil)
+
+        XCTAssertEqual(page.rotation?.featuredID, "hero")
+        XCTAssertEqual(page.rotation?.showcaseIDs, ["hot", "new"])
+        XCTAssertEqual(page.rotation?.endsAt, Date(timeIntervalSince1970: 1_797_156_000.125))
+        XCTAssertEqual(page.items.map(\.id), ["grid", "hero", "new", "hot"])
+    }
+
+    func testAppendingPageWithoutRotationPreservesFirstPageRotation() throws {
+        let first = try page("feed", ids: ["hot", "grid"], next: "p2", rotation: [
+            "featured_id": NSNull(),
+            "showcase_ids": ["hot"],
+            "ends_at": "2026-12-13T10:00:00Z"
+        ])
+        let second = try page("feed", ids: ["extra"])
+        var snapshot = DiscoverFeedSnapshot(page: first)
+
+        try snapshot.append(second, after: "p2")
+
+        XCTAssertNil(second.rotation)
+        XCTAssertNotNil(snapshot.rotation)
+        XCTAssertNil(snapshot.rotation?.featuredID)
+        XCTAssertEqual(snapshot.rotation?.showcaseIDs, ["hot"])
+        XCTAssertEqual(snapshot.rotation?.endsAt, Date(timeIntervalSince1970: 1_797_156_000))
+        XCTAssertEqual(snapshot.items.map(\.id), ["hot", "grid", "extra"])
+    }
+
     func testRefreshReplacesOrderAndResetsDuplicateTracking() throws {
         var snapshot = DiscoverFeedSnapshot(page: try page("feed", ids: ["ren", "aria"], next: "p2"))
         try snapshot.append(page("feed", ids: ["ivy"]), after: "p2")
@@ -175,20 +212,25 @@ final class DiscoverFeedTests: XCTestCase {
         ])
     }
 
-    private func page(_ feedID: String, ids: [String], next: String? = nil) throws -> DiscoverFeedPage {
-        let envelope = try JSONSerialization.jsonObject(with: Self.feedEnvelope(feedID, ids: ids, next: next))
+    private func page(
+        _ feedID: String, ids: [String], next: String? = nil, rotation: [String: Any]? = nil
+    ) throws -> DiscoverFeedPage {
+        let envelope = try JSONSerialization.jsonObject(
+            with: Self.feedEnvelope(feedID, ids: ids, next: next, rotation: rotation)
+        )
         let payload = try XCTUnwrap((envelope as? [String: Any])?["data"])
         return try JSONDecoder().decode(DiscoverFeedPage.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 
-    private static func feedEnvelope(_ feedID: String, ids: [String] = [], next: String? = nil) throws -> Data {
+    private static func feedEnvelope(
+        _ feedID: String, ids: [String] = [], next: String? = nil, rotation: [String: Any]? = nil
+    ) throws -> Data {
         let items = ids.map { id -> [String: Any] in
             ["id": id, "is_official": true, "slot": "ranked", "reason_code": NSNull(), "companion": NSNull()]
         }
-        return try JSONSerialization.data(withJSONObject: [
-            "code": 0,
-            "data": ["feed_id": feedID, "items": items, "next_cursor": next as Any? ?? NSNull()]
-        ])
+        var data: [String: Any] = ["feed_id": feedID, "items": items, "next_cursor": next as Any? ?? NSNull()]
+        data["rotation"] = rotation
+        return try JSONSerialization.data(withJSONObject: ["code": 0, "data": data])
     }
 
     private func service(
