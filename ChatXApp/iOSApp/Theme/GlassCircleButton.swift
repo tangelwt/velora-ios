@@ -1,12 +1,10 @@
 import SwiftUI
 
-/// 圆形液态玻璃按钮的统一样式。AI 伴侣 / 视频对话 / 生图等页面顶栏都用这一套。
+/// 圆形按钮的统一样式。AI 伴侣 / 视频对话 / 生图等页面顶栏都用这一套。
 ///
-/// iOS 26 走真正的 Liquid Glass（`.glassEffect(.regular.tint(.clear))`）；
-/// iOS 17/18 fallback 到 ultraThinMaterial。两种实现外观接近，确保兼容。
-///
-/// 显式设置 `tint(.clear)` 是为了防止页面级的 `.tint(...)`（例如 AI 伴侣 tab 的
-/// warmAccent 紫色）渗透到玻璃材质里把按钮整体染色。
+/// 黑色透明底（black 0.60）+ 细边框，和输入框、veloraGlass 同一套
+/// 深色面（2026-12-13 业主定版）。旧版 Liquid Glass / ultraThinMaterial
+/// 在深色 UI 上读作白色毛玻璃，和整体不匹配，已弃用。
 struct GlassCircleButton: ViewModifier {
 
     var size: CGFloat = 40
@@ -14,22 +12,16 @@ struct GlassCircleButton: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(width: size, height: size)
-            .background {
-                if #available(iOS 26.0, *) {
-                    Circle().glassEffect(.regular.tint(.clear), in: Circle())
-                } else {
-                    Circle().fill(.ultraThinMaterial)
-                }
-            }
+            .background(Circle().fill(Color.black.opacity(0.60)))
             .overlay(
-                Circle().stroke(Color.gray.opacity(0.25), lineWidth: 0.5)
+                Circle().stroke(Color.white.opacity(0.11), lineWidth: 1)
             )
             .contentShape(Rectangle())
     }
 }
 
 extension View {
-    /// 套用统一的圆形液态玻璃按钮外观。
+    /// 套用统一的圆形深色按钮外观。
     /// 用法：`Image(systemName: "gear").glassCircleButton()`
     func glassCircleButton(size: CGFloat = 40) -> some View {
         self.modifier(GlassCircleButton(size: size))
