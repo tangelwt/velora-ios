@@ -9677,7 +9677,10 @@ private struct ChatConvoScreen: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .veloraGlass(in: Circle())
+                // Same black translucent fill as the composer capsule
+                // (owner 2026-12-12): the grey glass circle read as a
+                // different material next to the dark input.
+                .veloraInput(in: Circle())
                 .accessibilityLabel("Attach photo")
                 HStack(spacing: 8) {
                     TextField("Message \(companion.callName)...", text: $inputText)
@@ -9718,22 +9721,11 @@ private struct ChatConvoScreen: View {
         }
         .padding(.top, 8)
         .padding(.bottom, 8)
-        .background(
-            VeloraRedesign.background.opacity(isMessageFieldFocused ? 0.92 : 0)
-                // Always reach the true bottom edge of the screen (the fixed-height
-                // home-indicator strip) — without this, that strip shows the photo
-                // background's own color instead of the bar's color, regardless of
-                // the keyboard. Safe because this region has a small, fixed height,
-                // unlike the keyboard region below.
-                .ignoresSafeArea(edges: .bottom)
-                // Only while the message field is focused, ALSO extend behind the
-                // keyboard's safe area so its rounded top corners reveal this same
-                // color instead of the photo background. Gated on focus because the
-                // keyboard region's height is unpredictable when no keyboard is
-                // shown — ignoring it unconditionally makes this background taller
-                // than the bar's real content even at rest.
-                .ignoresSafeArea(.keyboard, edges: isMessageFieldFocused ? .bottom : [])
-        )
+        // No band background (owner 2026-12-12): the bar used to paint an
+        // opaque rectangle behind the composer while the keyboard was up,
+        // cutting off the companion photo. Only the capsule itself (and
+        // the plus button) carry the black translucent input fill; the
+        // photo shows through everywhere else, keyboard up or down.
     }
 
     private var canSend: Bool {
@@ -11072,7 +11064,8 @@ private struct Live2DRoomScreen: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 18)
-        .background(VeloraRedesign.background.opacity(0.88))
+        // No band background (owner 2026-12-12, same fix as chat): only
+        // the input panel itself is dark translucent.
     }
 
     private func sendGift(_ gift: LiveGift) {
