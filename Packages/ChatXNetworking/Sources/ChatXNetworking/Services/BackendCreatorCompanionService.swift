@@ -166,6 +166,9 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
         let (data, response) = try await performRequest(request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard acceptedStatusCodes.contains(statusCode) else {
+            if statusCode == 413, GatewayErrorPayload.errorCode(from: data) == "COMPANION_REVIEW_TEXT_TOO_LARGE" {
+                throw CreatorCompanionError.reviewTextTooLarge
+            }
             if let backend = try? JSONDecoder().decode(BackendErrorEnvelope.self, from: data) {
                 throw CreatorCompanionError.backend(backend.message)
             }

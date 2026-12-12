@@ -3,6 +3,26 @@ import XCTest
 @testable import ChatXNetworking
 
 final class DiscoverFeedTests: XCTestCase {
+    func testSubmitPreservesPublicReviewTextLimitError() async throws {
+        let service = service { request in
+            XCTAssertEqual(request.url?.path, "/v1/companions/submit")
+            let rejection = Data(#"{"code":413,"error_code":"COMPANION_REVIEW_TEXT_TOO_LARGE","message":"Character details are too long to review."}"#.utf8)
+            return try Self.response(request, status: 413, body: rejection)
+        }
+        let draft = CompanionSubmitRequest(
+            name: "Example", age: 25, subtitle: "A companion", tags: [], relationshipStyle: "Friend",
+            promptProfile: "A long profile", avatarURL: "", roomScene: "room", voiceId: "voice",
+            creatorDisplayName: "Creator"
+        )
+
+        do {
+            _ = try await service.submit(draft)
+            XCTFail("Expected a review text limit error")
+        } catch {
+            XCTAssertEqual(error as? CreatorCompanionError, .reviewTextTooLarge)
+        }
+    }
+
     func testSnapshotPreservesFirstOccurrenceInServerOrderAcrossPages() throws {
         var snapshot = DiscoverFeedSnapshot(page: try page("feed", ids: ["ren", "aria", "ren"], next: "p2"))
 

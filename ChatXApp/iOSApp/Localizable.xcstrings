@@ -1,6 +1,246 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This permanently deletes your account, characters, chats, and memories. Velora may retain limited App Store transaction and promotion records as described in the Privacy Policy. Cancel active subscriptions separately in App Store settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto elimina permanentemente tu cuenta, tus personajes, chats y recuerdos. Velora puede conservar registros limitados de transacciones y promociones de App Store según la Política de privacidad. Cancela por separado las suscripciones activas en los ajustes de App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウント、キャラクター、チャット、メモリーが完全に削除されます。プライバシーポリシーに記載のとおり、VeloraはApp Storeの取引やプロモーションに関する一部の記録を保持する場合があります。有効なサブスクリプションはApp Storeの設定で別途解約してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정, 캐릭터, 채팅 및 기억이 영구적으로 삭제됩니다. Velora는 개인정보 처리방침에 따라 일부 App Store 거래 및 프로모션 기록을 보관할 수 있습니다. 이용 중인 구독은 App Store 설정에서 별도로 취소하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isso exclui permanentemente sua conta, seus personagens, conversas e memórias. A Velora pode manter registros limitados de transações e promoções da App Store, conforme descrito na Política de Privacidade. Cancele as assinaturas ativas separadamente nos ajustes da App Store."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作将永久删除你的账户、角色、聊天记录和记忆。按照《隐私政策》，Velora 可能保留有限的 App Store 交易和优惠领取记录。仍有效的订阅需在 App Store 设置中单独取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此操作將永久刪除你的帳號、角色、聊天記錄和記憶。依《隱私權政策》，Velora 可能保留有限的 App Store 交易和優惠領取記錄。仍有效的訂閱需在 App Store 設定中另行取消。"
+          }
+        }
+      }
+    },
+    "Verify with Apple" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar con Apple"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appleで確認"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple로 확인"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar com a Apple"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Apple 验证"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透過 Apple 驗證"
+          }
+        }
+      }
+    },
+    "Sign in with the Apple Account you already linked to Velora." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicia sesión con la Cuenta de Apple que ya vinculaste a Velora."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veloraに連携済みのApple Accountでサインインしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velora에 이미 연결한 Apple 계정으로 로그인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre com a Conta Apple que você já vinculou ao Velora."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请使用已关联至 Velora 的 Apple 账户登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請使用已連結至 Velora 的 Apple 帳號登入。"
+          }
+        }
+      }
+    },
+    "Account verification failed. Try again or contact support." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo verificar la cuenta. Inténtalo de nuevo o contacta con soporte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウントの確認に失敗しました。もう一度お試しいただくか、サポートにお問い合わせください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정을 확인하지 못했습니다. 다시 시도하거나 지원팀에 문의하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar a conta. Tente novamente ou entre em contato com o suporte."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "账户验证失败。请重试或联系支持团队。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帳號驗證失敗。請重試或聯絡支援團隊。"
+          }
+        }
+      }
+    },
+    "Shorten the character details before submitting for public review." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acorta los detalles del personaje antes de enviarlo a revisión para su publicación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開審査に提出する前に、キャラクターの詳細を短くしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공개 검토를 요청하기 전에 캐릭터 세부 정보를 줄여 주세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encurte os detalhes do personagem antes de enviá-lo para análise de publicação."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请缩短角色资料后再提交公开审核。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請縮短角色資料後再送交公開審查。"
+          }
+        }
+      }
+    },
+    "Unlimited companions, her voice, her photos, and she messages first. Cancel anytime." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compañeras ilimitadas, su voz, sus fotos y mensajes que ella envía primero. Cancela cuando quieras."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンパニオンの数は無制限。彼女の声や写真を楽しめて、彼女からメッセージも届きます。いつでも解約できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무제한 컴패니언, 그녀의 목소리와 사진, 먼저 보내는 메시지까지. 언제든지 취소할 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Companheiras ilimitadas, a voz e as fotos dela, e ela manda mensagem primeiro. Cancele quando quiser."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不限数量的伴侣、她的语音和照片，还有她主动发来的消息。可随时取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不限數量的伴侶、她的語音和照片，還有她主動傳來的訊息。可隨時取消。"
+          }
+        }
+      }
+    },
     "" : {
       "localizations" : {
         "es" : {

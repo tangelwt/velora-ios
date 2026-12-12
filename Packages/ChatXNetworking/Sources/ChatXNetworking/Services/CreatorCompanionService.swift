@@ -63,4 +63,5 @@ public enum CreatorCompanionError: Error, Sendable, Equatable {
     case httpError(Int)
     case invalidResponse
     case backend(String)
+    case reviewTextTooLarge
 }

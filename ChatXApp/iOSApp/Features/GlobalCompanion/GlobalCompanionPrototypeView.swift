@@ -904,6 +904,7 @@ private final class VeloraRuntimeState {
     private var hasLoadedEntitlements = false
     var coinBalance: Int = 0
     var statusMessage: String?
+    private(set) var publicationReviewErrors: [String: String] = [:]
     /// Incremented whenever a free user hits an upgrade-gated action; the
     /// root view observes it and presents the paywall. A counter (not a Bool)
     /// so repeated hits re-trigger even if the user dismissed the paywall.
@@ -1500,6 +1501,7 @@ private final class VeloraRuntimeState {
     func submitForPublication(_ companion: CompanionProfile) async {
         guard let container else { return }
         let account = AccountLocalCache.accountID
+        publicationReviewErrors[companion.id] = nil
         // asset:// and local:// only resolve on THIS device — publishing one
         // gives every other device an avatar link that can never load (owner
         // bug 2026-07-24: Morgana's photo never downloaded). Compiled
@@ -1548,6 +1550,10 @@ private final class VeloraRuntimeState {
             // and silently no-ops (owner bug 2026-07-24: "public did nothing
             // after going private").
             NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
+        } catch CreatorCompanionError.reviewTextTooLarge {
+            if AccountLocalCache.isStillCurrent(account) {
+                publicationReviewErrors[companion.id] = String(localized: "Shorten the character details before submitting for public review.")
+            }
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
                 statusMessage = String(localized: "Submit failed: \(error.localizedDescription)")
@@ -1560,6 +1566,7 @@ private final class VeloraRuntimeState {
     func unpublishCompanion(_ companion: CompanionProfile) async {
         guard let container else { return }
         let account = AccountLocalCache.accountID
+        publicationReviewErrors[companion.id] = nil
         do {
             try await container.creatorCompanionService.unpublish(CompanionUnpublishRequest(
                 sourceId: companion.id,
@@ -2567,6 +2574,7 @@ private final class VeloraRuntimeState {
         lastVideoJobId = nil
         lastVideoRecordId = nil
         storeProducts = [:]
+        publicationReviewErrors.removeAll()
         paidRestoreTriggered = false
         reloadSavedCompanionIDs()
         appEntitlements.resetCachedAccountState()
@@ -5710,6 +5718,12 @@ private struct CharacterDetailScreen: View {
             // together, so every character is presented identically.
             if canManageVisibility {
                 visibilityPanel.padding(.bottom, 16)
+            }
+            if let error = runtime.publicationReviewErrors[companion.id] {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.destructive)
+                    .padding(.bottom, 16)
             }
             // Owner-only platform takedown: shown to the owner account on any
             // PUBLIC character (so it can be exercised on the owner's own and
@@ -13740,12 +13754,12 @@ private struct ProfileScreen: View {
             .ignoresSafeArea()
         }
         .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
-            Button("Delete Everything", role: .destructive) {
+            Button("Delete Account", role: .destructive) {
                 Task { await deleteAccount() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently erases your account and all data on our servers — companions, chats, and memories. Active subscriptions must be cancelled separately in your App Store settings. This cannot be undone.")
+            Text("This permanently deletes your account, characters, chats, and memories. Velora may retain limited App Store transaction and promotion records as described in the Privacy Policy. Cancel active subscriptions separately in App Store settings.")
         }
     }
 
@@ -13774,6 +13788,7 @@ private struct ProfileScreen: View {
             AccountLocalCache.purgeDefaults(account: account)
             profileStore.removeAll()
             ProactivePreferencesStore.shared.purge(account: account)
+            AppEntitlements.shared.purgeDeferredSyncs(for: account)
 
             let avatarStore = CompanionAvatarStore()
             for profile in ownedProfiles + ownedOverrides {
@@ -14000,7 +14015,7 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                Text("Unlimited companions, her voice, her photos, and she messages first. Seven days free — cancel anytime.")
+                Text("Unlimited companions, her voice, her photos, and she messages first. Cancel anytime.")
                     .font(VeloraRedesign.sans(13.5, .semibold))
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .lineSpacing(8.8)

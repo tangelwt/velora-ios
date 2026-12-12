@@ -55,6 +55,7 @@ public actor BackendSession {
         let installationID: UUID
         let baseURL: URL
         let generation: UUID
+        let isGuestRecovery: Bool
         let task: Task<BackendAccountSnapshot, Error>
     }
 
@@ -83,25 +84,78 @@ public actor BackendSession {
         }
     }
 
+    /// Exchanges the user's Sign in with Apple proof for a credential on the
+    /// account already associated with this installation.
+    public func recoverGuestCredential(
+        installationID: UUID,
+        identityToken: String,
+        baseURL: URL = GatewayBaseURL.current,
+        session: URLSession = .shared
+    ) async throws -> BackendAccountSnapshot {
+        guard !identityToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw BackendSessionError.identityProofRequired
+        }
+        return try await startBootstrap(
+            installationID: installationID, baseURL: baseURL, session: session, identityToken: identityToken
+        ) { nil }
+    }
+
     private func startBootstrap(
         installationID: UUID,
         baseURL: URL,
         session: URLSession,
+        identityToken: String? = nil,
         appTransaction: @escaping @Sendable () async -> String?
     ) async throws -> BackendAccountSnapshot {
         let generation = BackendCredentialStore.generation
         rememberedInstallation = (installationID, generation)
         if let attempt, attempt.installationID == installationID, attempt.baseURL == baseURL, attempt.generation == generation {
-            return try await attempt.task.value
+            guard identityToken != nil else { return try await attempt.task.value }
+            guard !attempt.isGuestRecovery else { throw BackendSessionError.accountChanged }
+            // A foreground bootstrap may already be in flight. Let it finish
+            // before exchanging the proof, which invalidates existing sessions.
+            do {
+                _ = try await attempt.task.value
+            } catch let error as BackendSessionError {
+                switch error {
+                case .identityProofRequired, .guestCredentialRequired: break
+                default: throw error
+                }
+            }
+            guard BackendCredentialStore.generation == generation else { throw BackendSessionError.accountChanged }
+            return try await startBootstrap(
+                installationID: installationID, baseURL: baseURL, session: session,
+                identityToken: identityToken, appTransaction: appTransaction
+            )
         }
 
         let id = UUID()
         let task = Task {
             defer { if attempt?.id == id { attempt = nil } }
-            let payload = try await Self.requestSessionRecovering(
-                installationID: installationID, appTransaction: appTransaction,
-                baseURL: baseURL, session: session
-            )
+            let payload: SessionPayload
+            if let identityToken {
+                let migration = try await Self.requestGuestCredential(
+                    installationID: installationID, identityToken: identityToken, baseURL: baseURL, session: session
+                )
+                guard attempt?.id == id, BackendCredentialStore.generation == generation else {
+                    throw BackendSessionError.accountChanged
+                }
+                // Persist the one-time secret before login so a transient
+                // session request failure does not strand the recovered account.
+                guard BackendCredentialStore.saveGuestCredential(migration.credential, generation: generation) else {
+                    throw BackendSessionError.invalidResponse
+                }
+                payload = try await Self.requestBoundGuestSession(
+                    installationID: installationID, guestCredential: migration.credential,
+                    baseURL: baseURL, session: session
+                )
+                guard payload.userId == migration.userID else { throw BackendSessionError.accountChanged }
+            } else {
+                payload = try await Self.requestSessionRecovering(
+                    installationID: installationID, appTransaction: appTransaction,
+                    baseURL: baseURL, session: session
+                )
+            }
             guard attempt?.id == id, BackendCredentialStore.save(
                 token: payload.sessionToken, userID: payload.userId,
                 installationID: installationID.uuidString.lowercased(),
@@ -113,15 +167,18 @@ public actor BackendSession {
                 trialExpiresAt: payload.trialExpiresAt, subscriptionExpiresAt: nil
             )
         }
-        attempt = BootstrapAttempt(id: id, installationID: installationID, baseURL: baseURL, generation: generation, task: task)
+        attempt = BootstrapAttempt(
+            id: id, installationID: installationID, baseURL: baseURL, generation: generation,
+            isGuestRecovery: identityToken != nil, task: task
+        )
         return try await task.value
     }
 
     /// One session request, with the error_code recovery paths from the
     /// guest-credential contract. Never falls back to a silent new guest:
-    /// IDENTITY_PROOF_REQUIRED retries once with a freshly fetched signed
-    /// App Transaction, GUEST_CREDENTIAL_REQUIRED retries once if a stored
-    /// credential appeared since the first attempt, and
+    /// IDENTITY_PROOF_REQUIRED can retry with refreshed StoreKit proof or a
+    /// saved guest credential. GUEST_CREDENTIAL_REQUIRED retries once if a
+    /// stored credential appeared since the first attempt, and
     /// ACCOUNT_RECOVERY_REQUIRED surfaces immediately for the recovery UI.
     private static func requestSessionRecovering(
         installationID: UUID,
@@ -138,11 +195,22 @@ public actor BackendSession {
             )
         } catch BackendSessionError.identityProofRequired {
             let retryTransaction = await appTransaction()
-            guard let retryTransaction, !retryTransaction.isEmpty, retryTransaction != transaction else {
+            if let retryTransaction, !retryTransaction.isEmpty, retryTransaction != transaction {
+                do {
+                    return try await requestSession(
+                        installationID: installationID, signedAppTransaction: retryTransaction,
+                        guestCredential: credential, baseURL: baseURL, session: session
+                    )
+                } catch BackendSessionError.identityProofRequired {
+                    // Apple-linked accounts can authenticate with their bound guest credential.
+                }
+            }
+            guard transaction?.isEmpty == false || retryTransaction?.isEmpty == false,
+                  let credential else {
                 throw BackendSessionError.identityProofRequired
             }
-            return try await requestSession(
-                installationID: installationID, signedAppTransaction: retryTransaction,
+            return try await requestBoundGuestSession(
+                installationID: installationID,
                 guestCredential: credential, baseURL: baseURL, session: session
             )
         } catch BackendSessionError.guestCredentialRequired {
@@ -154,6 +222,60 @@ public actor BackendSession {
                 guestCredential: stored, baseURL: baseURL, session: session
             )
         }
+    }
+
+    static func requestGuestCredential(
+        installationID: UUID,
+        identityToken: String,
+        baseURL: URL,
+        session: URLSession
+    ) async throws -> GuestCredentialMigration {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/auth/guest-credential/migrate"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 20
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "installation_id": installationID.uuidString.lowercased(),
+            "guest_credential_supported": true,
+            "identity_token": identityToken
+        ])
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BackendSessionError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            if GatewayErrorPayload.errorCode(from: data) == "GUEST_MIGRATION_PROOF_REQUIRED" {
+                throw BackendSessionError.identityProofRequired
+            }
+            throw BackendSessionError.server(
+                status: http.statusCode,
+                message: GatewayErrorPayload.message(from: data) ?? "Velora account recovery failed (\(http.statusCode))."
+            )
+        }
+        let envelope = try JSONDecoder().decode(GuestCredentialMigrationEnvelope.self, from: data)
+        guard envelope.code == 0, let migration = envelope.data,
+              !migration.userID.isEmpty, !migration.credential.isEmpty, migration.isBound,
+              UUID(uuidString: migration.installationID) == installationID else {
+            throw BackendSessionError.invalidResponse
+        }
+        return migration
+    }
+
+    static func requestBoundGuestSession(
+        installationID: UUID,
+        guestCredential: String,
+        baseURL: URL,
+        session: URLSession
+    ) async throws -> SessionPayload {
+        let payload = try await requestSession(
+            installationID: installationID, signedAppTransaction: nil, guestCredential: guestCredential,
+            baseURL: baseURL, session: session
+        )
+        // An existing bound account returns no replacement credential.
+        guard payload.guestCredentialBound == true, payload.guestCredential == nil,
+              payload.installationId.flatMap(UUID.init(uuidString:)) == installationID else {
+            throw BackendSessionError.identityProofRequired
+        }
+        return payload
     }
 
     private static func requestSession(
@@ -250,11 +372,30 @@ public actor BackendSession {
     }
 }
 
+private struct GuestCredentialMigrationEnvelope: Decodable {
+    let code: Int
+    let data: GuestCredentialMigration?
+}
+
+struct GuestCredentialMigration: Decodable, Sendable {
+    let userID: String
+    let installationID: String
+    let credential: String
+    let isBound: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case userID = "user_id"
+        case installationID = "installation_id"
+        case credential = "guest_credential"
+        case isBound = "guest_credential_bound"
+    }
+}
+
 private struct SessionEnvelope: Decodable {
     let data: SessionPayload?
 }
 
-private struct SessionPayload: Decodable, Sendable {
+struct SessionPayload: Decodable, Sendable {
     let sessionToken: String
     let userId: String
     let installationId: String?
@@ -318,8 +459,12 @@ enum BackendCredentialStore {
         state.lock.withLock { read(account: guestCredentialAccount).flatMap { $0.isEmpty ? nil : $0 } }
     }
 
-    static func saveGuestCredential(_ credential: String) {
-        state.lock.withLock { write(credential, account: guestCredentialAccount) }
+    @discardableResult
+    static func saveGuestCredential(_ credential: String, generation: UUID? = nil) -> Bool {
+        state.lock.withLock {
+            guard generation == nil || state.generation == generation else { return false }
+            return write(credential, account: guestCredentialAccount)
+        }
     }
 
     static func clearGuestCredential() {
@@ -378,7 +523,8 @@ enum BackendCredentialStore {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func write(_ value: String, account: String) {
+    @discardableResult
+    private static func write(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -393,8 +539,9 @@ enum BackendCredentialStore {
         if status == errSecItemNotFound {
             var item = query
             attributes.forEach { item[$0.key] = $0.value }
-            SecItemAdd(item as CFDictionary, nil)
+            return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
         }
+        return status == errSecSuccess
     }
 
     private static func delete(account: String) {

@@ -192,6 +192,10 @@ final class AppEntitlements {
         let account: String?
         if let binding {
             account = binding
+            if deletedDeferredSyncAccountIDs.contains(binding) {
+                await iapService.finish(transactionId: transaction.transactionId)
+                return false
+            }
             guard BackendAuth.sessionUserID == account else {
                 let queued = deferSync(transaction.jws, accountID: account)
                 print("[Billing] Buyer no longer signed in, \(queued ? "queued under buyer for retry" : "queue write failed; leaving transaction unfinished")")
@@ -209,6 +213,11 @@ final class AppEntitlements {
             await iapService.finish(transactionId: transaction.transactionId)
             return true
         } catch {
+            // Account deletion can complete while the receipt is in flight.
+            if let account, deletedDeferredSyncAccountIDs.contains(account) {
+                await iapService.finish(transactionId: transaction.transactionId)
+                return false
+            }
             // Persist the signed StoreKit payload before finishing. This covers
             // timeouts, temporary auth/session failures, and server-side
             // configuration faults without silently dropping a consumable.
@@ -231,6 +240,7 @@ final class AppEntitlements {
     /// while the Store remains usable. Older builds kept this queue in
     /// UserDefaults; it is migrated on first read.
     private static let deferredSyncKey = "chatx.billing.deferredSignedTransactions"
+    private var deletedDeferredSyncAccountIDs: Set<String> = []
 
     private static var deferredSyncFileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -257,6 +267,11 @@ final class AppEntitlements {
         loadDeferredSyncs()
     }
 
+    func purgeDeferredSyncs(for account: String) {
+        deletedDeferredSyncAccountIDs.insert(account)
+        _ = loadDeferredSyncs()
+    }
+
     private func loadDeferredSyncs() -> [DeferredSyncEntry] {
         var queue: [DeferredSyncEntry] = []
         if let data = try? Data(contentsOf: Self.deferredSyncFileURL) {
@@ -271,6 +286,12 @@ final class AppEntitlements {
             for jws in legacy where !queue.contains(where: { $0.jws == jws }) {
                 queue.append(DeferredSyncEntry(accountID: nil, jws: jws))
             }
+        }
+        let previousCount = queue.count
+        queue.removeAll { entry in
+            entry.accountID.map(deletedDeferredSyncAccountIDs.contains) == true
+        }
+        if !legacy.isEmpty || previousCount != queue.count {
             // Only drop the legacy copy once the merged queue is durably in
             // the file; otherwise a later read merges it again (deduplicated).
             if persistDeferredSyncs(queue) {

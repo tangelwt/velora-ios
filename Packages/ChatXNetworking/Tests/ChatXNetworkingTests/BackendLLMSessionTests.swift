@@ -76,6 +76,68 @@ final class BackendLLMSessionTests: XCTestCase {
         XCTAssertEqual(script.authorizations, ["Bearer stale"])
     }
 
+    func testAppleRecoveryExchangesProofForBoundCredential() async throws {
+        let installation = UUID()
+        let installationID = installation.uuidString.lowercased()
+        let user = UUID().uuidString.lowercased()
+        let script = Script([
+            .init(status: 200, body: """
+                {"code":0,"data":{"user_id":"\(user)","installation_id":"\(installationID)",
+                "guest_credential":"vgc_owned","guest_credential_bound":true}}
+                """)
+        ])
+        let (url, session) = makeSession(script: script)
+
+        let migration = try await BackendSession.requestGuestCredential(
+            installationID: installation, identityToken: "apple-proof", baseURL: url, session: session
+        )
+
+        XCTAssertEqual(migration.userID, user)
+        XCTAssertEqual(migration.credential, "vgc_owned")
+        XCTAssertEqual(script.paths, ["/v1/auth/guest-credential/migrate"])
+        XCTAssertEqual(script.authorizations, [nil])
+    }
+
+    func testAppleRecoverySurfacesRejectedProof() async throws {
+        let script = Script([.init(status: 401, body: """
+            {"code":401,"error_code":"GUEST_MIGRATION_PROOF_REQUIRED","message":"Verified proof required."}
+            """)])
+        let (url, session) = makeSession(script: script)
+
+        do {
+            _ = try await BackendSession.requestGuestCredential(
+                installationID: UUID(), identityToken: "unmatched-proof", baseURL: url, session: session
+            )
+            XCTFail("Expected the server to refuse recovery")
+        } catch BackendSessionError.identityProofRequired {
+            // Expected.
+        }
+
+        XCTAssertEqual(script.paths, ["/v1/auth/guest-credential/migrate"])
+    }
+
+    func testBoundCredentialSessionRejectsNewlyCreatedGuest() async throws {
+        let installation = UUID()
+        let installationID = installation.uuidString.lowercased()
+        let script = Script([.init(status: 200, body: """
+            {"code":0,"data":{"user_id":"\(installationID)","installation_id":"\(installationID)",
+            "session_token":"new-guest","tier":"free","energy_balance":0,
+            "guest_credential_bound":true,"guest_credential":"vgc_new"}}
+            """)])
+        let (url, session) = makeSession(script: script)
+
+        do {
+            _ = try await BackendSession.requestBoundGuestSession(
+                installationID: installation, guestCredential: "vgc_existing", baseURL: url, session: session
+            )
+            XCTFail("Expected recovery to refuse a fresh guest session")
+        } catch BackendSessionError.identityProofRequired {
+            // Expected.
+        }
+
+        XCTAssertEqual(script.paths, ["/v1/auth/session"])
+    }
+
     private static let chat = ChatStreamRequest(
         conversationId: UUID(),
         messages: [ChatMessageDTO(role: .user, content: "Hello")],
@@ -86,17 +148,21 @@ final class BackendLLMSessionTests: XCTestCase {
         script: Script,
         refresh: @escaping @Sendable (BackendChatCredential) async throws -> BackendChatCredential
     ) -> BackendLLMService {
+        let (baseURL, session) = makeSession(script: script)
+        let credential = BackendChatCredential(authorization: "Bearer stale", userId: "owner", generation: UUID())
+        return BackendLLMService(
+            baseURL: baseURL, session: session,
+            cachedCredential: { credential }, refreshCredential: { rejected, _, _ in try await refresh(rejected) }
+        )
+    }
+
+    private func makeSession(script: Script) -> (URL, URLSession) {
         let host = "\(UUID().uuidString.lowercased()).invalid"
         StubProtocol.registry.add(script, for: host)
         addTeardownBlock { StubProtocol.registry.remove(host) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
-        let session = URLSession(configuration: configuration)
-        let credential = BackendChatCredential(authorization: "Bearer stale", userId: "owner", generation: UUID())
-        return BackendLLMService(
-            baseURL: URL(string: "https://\(host)")!, session: session,
-            cachedCredential: { credential }, refreshCredential: { rejected, _, _ in try await refresh(rejected) }
-        )
+        return (URL(string: "https://\(host)")!, URLSession(configuration: configuration))
     }
 }
 
@@ -120,15 +186,16 @@ private struct Reply: Sendable {
 private final class Script: @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [Reply]
-    private var received: [String?] = []
+    private var received: [URLRequest] = []
 
     init(_ replies: [Reply]) { self.replies = replies }
 
-    var authorizations: [String?] { lock.withLock { received } }
+    var authorizations: [String?] { lock.withLock { received.map { $0.value(forHTTPHeaderField: "Authorization") } } }
+    var paths: [String] { lock.withLock { received.compactMap { $0.url?.path } } }
 
     func reply(to request: URLRequest) -> Reply? {
         lock.withLock {
-            received.append(request.value(forHTTPHeaderField: "Authorization"))
+            received.append(request)
             return replies.isEmpty ? nil : replies.removeFirst()
         }
     }

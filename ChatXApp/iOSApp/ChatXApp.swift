@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import AVFoundation
+import AuthenticationServices
 import ChatXCore
 import ChatXStorage
 import ChatXNetworking
@@ -18,6 +19,9 @@ struct ChatXAppMain: App {
     @State private var accountRecoveryNotice: AccountRecoveryNotice?
     @State private var accountRecoveryNoticeShown = false
     @State private var recoveryCredentialInput = ""
+    @State private var showAppleRecovery = false
+    @State private var isRecoveringWithApple = false
+    @State private var appleRecoveryFailed = false
 
     init() {
         // 立刻同步主题到 UIKit，避免启动时深色闪屏
@@ -112,21 +116,28 @@ struct ChatXAppMain: App {
                     ),
                     presenting: accountRecoveryNotice
                 ) { notice in
-                    if notice == .identityProofRequired {
-                        Button("OK", role: .cancel) {}
-                    } else {
+                    if notice != .identityProofRequired {
                         TextField("Recovery credential", text: $recoveryCredentialInput)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Button("Recover Account") { submitRecoveryCredential() }
-                        Button("Cancel", role: .cancel) { recoveryCredentialInput = "" }
                     }
+                    if notice != .accountRecoveryRequired {
+                        Button("Verify with Apple") {
+                            appleRecoveryFailed = false
+                            showAppleRecovery = true
+                        }
+                    }
+                    Button("Cancel", role: .cancel) { recoveryCredentialInput = "" }
                 } message: { notice in
                     if notice == .identityProofRequired {
                         Text("We couldn't verify your account with the App Store, so we didn't sign you in as a new guest. Please check your App Store sign-in and reopen Velora, or contact support to recover your account.")
                     } else {
                         Text("We couldn't verify this device's account, so we didn't sign you in as a new guest. Your data is preserved on our server. If support gave you a recovery credential, enter it below.")
                     }
+                }
+                .sheet(isPresented: $showAppleRecovery) {
+                    appleRecoverySheet
                 }
         }
         .modelContainer(PersistenceController.shared.container)
@@ -152,26 +163,86 @@ struct ChatXAppMain: App {
         Task { await refreshGatewaySession() }
     }
 
+    private var appleRecoverySheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Account Recovery Needed").font(.headline)
+            Text("Sign in with the Apple Account you already linked to Velora.")
+            SignInWithAppleButton(
+                .signIn,
+                onRequest: { $0.requestedScopes = [.fullName, .email] },
+                onCompletion: { completeAppleRecovery($0) }
+            )
+            .frame(height: 46)
+            if isRecoveringWithApple {
+                ProgressView()
+            }
+            if appleRecoveryFailed {
+                Text("Account verification failed. Try again or contact support.")
+                    .foregroundStyle(.secondary)
+            }
+            Button("Cancel", role: .cancel) { showAppleRecovery = false }
+        }
+        .disabled(isRecoveringWithApple)
+        .padding(24)
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled(isRecoveringWithApple)
+    }
+
+    @MainActor
+    private func completeAppleRecovery(_ result: Result<ASAuthorization, Error>) {
+        if case .failure(let error) = result, (error as? ASAuthorizationError)?.code == .canceled { return }
+        guard !isRecoveringWithApple,
+              let installationID = UUID(uuidString: PushNotificationManager.userId),
+              case .success(let authorization) = result,
+              let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let data = credential.identityToken,
+              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+            appleRecoveryFailed = true
+            return
+        }
+        appleRecoveryFailed = false
+        isRecoveringWithApple = true
+        Task {
+            defer { isRecoveringWithApple = false }
+            do {
+                let account = try await BackendSession.shared.recoverGuestCredential(
+                    installationID: installationID, identityToken: token
+                )
+                guard account.userId == BackendAuth.sessionUserID else { throw BackendSessionError.accountChanged }
+                showAppleRecovery = false
+                AppleAuthManager.shared.handleAuthorization(result)
+                refreshAuthenticatedServices()
+            } catch {
+                appleRecoveryFailed = true
+            }
+        }
+    }
+
     @MainActor
     private func refreshGatewaySession() async {
         guard container.billingService != nil,
               let installationID = UUID(uuidString: PushNotificationManager.userId) else { return }
         do {
             _ = try await BackendSession.shared.bootstrap(installationID: installationID)
-            Task {
-                let proactive = ProactivePreferencesStore.shared
-                await proactive.refresh()
-                await proactive.retryCompletedChats()
-                await PushNotificationManager.shared.prepareRemoteNotifications()
-                if let preferences = proactive.preferences {
-                    await ProactiveInbox.shared.sync(preferences.inboxCompanions, expectedAccount: proactive.account)
-                }
-            }
+            refreshAuthenticatedServices()
         } catch let error as BackendSessionError {
             print("[Session] Bootstrap failed: \(error)")
             presentAccountRecoveryNoticeIfNeeded(for: error)
         } catch {
             print("[Session] Bootstrap failed: \(error)")
+        }
+    }
+
+    @MainActor
+    private func refreshAuthenticatedServices() {
+        Task {
+            let proactive = ProactivePreferencesStore.shared
+            await proactive.refresh()
+            await proactive.retryCompletedChats()
+            await PushNotificationManager.shared.prepareRemoteNotifications()
+            if let preferences = proactive.preferences {
+                await ProactiveInbox.shared.sync(preferences.inboxCompanions, expectedAccount: proactive.account)
+            }
         }
     }
 
