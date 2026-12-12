@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const { ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, MARKETING_VERSION, BUILD_NUMBER, TESTER_SHA256 } = process.env;
+const expectedBuildAudience = process.env.EXPECTED_BUILD_AUDIENCE ?? 'APP_STORE_ELIGIBLE';
 const origin = 'https://api.appstoreconnect.apple.com';
 const bundle = 'black.velora.app';
 const deadline = Date.now() + 26 * 60_000;
@@ -81,6 +82,10 @@ async function run() {
     const members = await api.list(`/v1/betaGroups/${group.id}/betaTesters`, { 'fields[betaTesters]': 'email' });
     const belongs = members.some(({ attributes }) => typeof attributes.email === 'string'
       && createHash('sha256').update(attributes.email.trim().toLowerCase()).digest('hex') === TESTER_SHA256);
+    if (process.env.TESTFLIGHT_PREFLIGHT_ONLY === 'true' && group.attributes.hasAccessToAllBuilds === true
+        && members.length > (belongs ? 1 : 0)) {
+      throw Error('An automatic distribution group contains additional testers.');
+    }
     if (belongs) matches.push({ group, memberCount: members.length });
   }
   if (!matches.length) throw Error('The target account does not belong to an existing Velora internal testing group.');
@@ -88,6 +93,14 @@ async function run() {
 
   const versions = await api.list(`/v1/apps/${app.id}/preReleaseVersions`);
   const train = versions.find(({ attributes }) => attributes.version === MARKETING_VERSION && attributes.platform === 'IOS');
+  if (process.env.TESTFLIGHT_PREFLIGHT_ONLY === 'true') {
+    if (!matches.some(({ memberCount }) => memberCount === 1)) throw Error('The target tester has no dedicated internal testing group.');
+    if (train && (await api.list('/v1/preReleaseVersions/' + train.id + '/builds')).some(({ attributes }) => attributes.version === BUILD_NUMBER)) {
+      throw Error('TestFlight build ' + BUILD_NUMBER + ' already exists.');
+    }
+    console.log('Targeted testing group and build number ' + BUILD_NUMBER + ' confirmed.');
+    return;
+  }
   if (!train) throw Error('The requested Velora iOS prerelease version was not found.');
   const ready = new Set(['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING']);
   const terminal = new Set(['EXPIRED', 'MISSING_EXPORT_COMPLIANCE', 'PROCESSING_EXCEPTION']);
@@ -95,12 +108,20 @@ async function run() {
   let triedAssignment = false;
 
   while (Date.now() < deadline) {
-    const builds = await api.list(`/v1/preReleaseVersions/${train.id}/builds`);
+    let builds;
+    try {
+      builds = await api.list(`/v1/preReleaseVersions/${train.id}/builds`);
+    } catch (error) {
+      if (!/did not return a response|returned HTTP (429|5[0-9]{2})/.test(error.message)) throw error;
+      console.log('Waiting for App Store Connect to respond.');
+      await delay(20_000);
+      continue;
+    }
     const build = builds.find(({ attributes }) => attributes.version === BUILD_NUMBER);
     let state = build?.attributes?.processingState ?? 'WAITING_FOR_UPLOAD';
     if (build?.attributes?.expired || ['FAILED', 'INVALID'].includes(state)) throw Error(`Apple build state: ${state}.`);
     if (state === 'VALID') {
-      if (build.attributes.buildAudienceType !== 'APP_STORE_ELIGIBLE') throw Error('App Store Connect did not mark this build as eligible for App Store submission.');
+      if (build.attributes.buildAudienceType !== expectedBuildAudience) throw Error(`App Store Connect did not mark this build as ${expectedBuildAudience}.`);
       const detail = await api.request(`/v1/builds/${build.id}/buildBetaDetail`);
       state = detail.data.attributes.internalBuildState;
       if (terminal.has(state)) throw Error(`Apple internal testing state: ${state}.`);
@@ -108,7 +129,7 @@ async function run() {
         for (const { group } of matches) {
           const assigned = await api.list(`/v1/betaGroups/${group.id}/relationships/builds`);
           if (assigned.some(({ id }) => id === build.id)) {
-            console.log(`Velora ${MARKETING_VERSION} (${BUILD_NUMBER}) is available to the requested tester. Eligible for App Store submission, Apple internal state: ${state}.`);
+            console.log(`Velora ${MARKETING_VERSION} (${BUILD_NUMBER}) is available to the requested tester. Audience: ${expectedBuildAudience}, Apple internal state: ${state}.`);
             return;
           }
         }
