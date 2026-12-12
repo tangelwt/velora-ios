@@ -73,11 +73,27 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/VeloraDerivedData" \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Check the App Store Connect release version and build number
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && inputs.app_store_eligible && github.ref == 'refs/heads/release/app-store-1.0.1-24' }}
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APP_STORE_UPLOAD_ONLY: 'true'
+          APP_STORE_PREFLIGHT_ONLY: 'true'
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: node ci/verify-testflight-build.mjs
+
+      - name: Test Discover rotation and paging
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/release/app-store-1.0.1-24' }}
+        run: swift test --package-path Packages/ChatXNetworking --filter DiscoverFeedTests
+
       - name: Install Xcode project tooling
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/release/app-store-1.0.1-24' && inputs.app_store_eligible && inputs.marketing_version == '1.0.1' && inputs.build_number == '24')) }}
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
-      - name: Archive and upload to internal TestFlight
+      - name: Archive and upload to App Store Connect
         if: ${{ !inputs.tests_only && inputs.upload_testflight }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
@@ -93,7 +109,7 @@ jobs:
         run: bash ci/testflight.sh
 
       - name: Confirm this build is eligible for App Review and available in internal TestFlight
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && inputs.app_store_eligible }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && inputs.app_store_eligible && github.ref == 'refs/heads/main' }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
@@ -101,4 +117,15 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           TESTER_SHA256: ${{ secrets.VELORA_TESTFLIGHT_TESTER_SHA256 }}
+        run: node ci/verify-testflight-build.mjs
+
+      - name: Confirm App Store Connect processed the release build
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && inputs.app_store_eligible && github.ref == 'refs/heads/release/app-store-1.0.1-24' }}
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APP_STORE_UPLOAD_ONLY: 'true'
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: node ci/verify-testflight-build.mjs

@@ -2,6 +2,8 @@ import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const { ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, MARKETING_VERSION, BUILD_NUMBER, TESTER_SHA256 } = process.env;
+const appStoreUploadOnly = process.env.APP_STORE_UPLOAD_ONLY === 'true';
+const appStorePreflightOnly = process.env.APP_STORE_PREFLIGHT_ONLY === 'true';
 const origin = 'https://api.appstoreconnect.apple.com';
 const bundle = 'black.velora.app';
 const deadline = Date.now() + 26 * 60_000;
@@ -65,14 +67,67 @@ function createClient(token) {
   return { request, list };
 }
 
+async function verifyAppStoreUpload(api, app) {
+  async function releaseTrain() {
+    const versions = await api.list(`/v1/apps/${app.id}/preReleaseVersions`);
+    return versions.find(({ attributes }) => attributes.version === MARKETING_VERSION && attributes.platform === 'IOS');
+  }
+
+  async function findBuild(train) {
+    if (!train) return undefined;
+    const builds = await api.list(`/v1/preReleaseVersions/${train.id}/builds`);
+    return builds.find(({ attributes }) => attributes.version === BUILD_NUMBER);
+  }
+
+  let train = await releaseTrain();
+  if (appStorePreflightOnly) {
+    const versions = await api.list(`/v1/apps/${app.id}/appStoreVersions`, { 'filter[platform]': 'IOS' });
+    const version = versions.find(({ attributes }) => attributes.versionString === MARKETING_VERSION);
+    const state = version?.attributes?.appVersionState ?? version?.attributes?.appStoreState ?? 'NO_VERSION_RECORD';
+    console.log(`App Store iOS version ${MARKETING_VERSION}: ${state}.`);
+    if (['READY_FOR_SALE', 'READY_FOR_DISTRIBUTION', 'REMOVED_FROM_SALE', 'DEVELOPER_REMOVED_FROM_SALE', 'REPLACED_WITH_NEW_VERSION'].includes(state)) {
+      throw Error(`Apple already processed or released App Store version ${MARKETING_VERSION}, so a new build requires a newer app version.`);
+    }
+    if (await findBuild(train)) throw Error(`App Store Connect build ${MARKETING_VERSION} (${BUILD_NUMBER}) already exists.`);
+    console.log(`App Store version and build number verified for upload: ${MARKETING_VERSION} (${BUILD_NUMBER}).`);
+    return;
+  }
+
+  let lastState;
+  while (Date.now() < deadline) {
+    train ??= await releaseTrain();
+    const build = await findBuild(train);
+    const state = build?.attributes?.processingState ?? 'WAITING_FOR_UPLOAD';
+    if (build?.attributes?.expired || ['FAILED', 'INVALID'].includes(state)) {
+      throw Error(`Apple build state: ${state}.`);
+    }
+    if (state === 'VALID') {
+      if (build.attributes.buildAudienceType !== 'APP_STORE_ELIGIBLE') {
+        throw Error('App Store Connect did not mark this build as eligible for App Review.');
+      }
+      console.log(`Velora ${MARKETING_VERSION} (${BUILD_NUMBER}) is processed in App Store Connect (VALID, APP_STORE_ELIGIBLE).`);
+      return;
+    }
+    if (state !== lastState) console.log(`Apple build processing state: ${state}`);
+    lastState = state;
+    await delay(20_000);
+  }
+  throw Error(`Timed out waiting for App Store Connect processing. Last state: ${lastState ?? 'unknown'}.`);
+}
+
 async function run() {
-  if (!/^\d+\.\d+\.\d+$/.test(MARKETING_VERSION ?? '') || !/^[1-9][0-9]*$/.test(BUILD_NUMBER ?? '') || !/^[a-f0-9]{64}$/.test(TESTER_SHA256 ?? '')) {
+  if (!/^\d+\.\d+\.\d+$/.test(MARKETING_VERSION ?? '') || !/^[1-9][0-9]*$/.test(BUILD_NUMBER ?? '')
+      || (!appStoreUploadOnly && !/^[a-f0-9]{64}$/.test(TESTER_SHA256 ?? ''))) {
     throw Error('Supply a Velora version, build number, and the existing tester identifier.');
   }
   const api = createClient(privateSigner());
   const [app] = await api.list('/v1/apps', { 'filter[bundleId]': bundle });
   if (app?.attributes?.bundleId !== bundle) throw Error('The Velora App Store Connect record was not found.');
   console.log('Verified the Velora App Store Connect record.');
+  if (appStoreUploadOnly) {
+    await verifyAppStoreUpload(api, app);
+    return;
+  }
 
   const existingInternalGroups = (await api.list(`/v1/apps/${app.id}/betaGroups`))
     .filter((group) => group.attributes.isInternalGroup === true);

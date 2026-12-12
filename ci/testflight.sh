@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${GITHUB_REF:-}" != refs/heads/main ]]; then
-  echo "::error::Run TestFlight distribution from main."
+if [[ "${GITHUB_REF:-}" != refs/heads/main &&
+      ( "${GITHUB_REF:-}" != refs/heads/release/app-store-1.0.1-24 ||
+        "${MARKETING_VERSION:-}" != 1.0.1 ||
+        "${BUILD_NUMBER:-}" != 24 ||
+        "${TESTFLIGHT_INTERNAL_ONLY:-}" != false ) ]]; then
+  echo "::error::Use main or the release branch approved for this App Store build."
   exit 1
 fi
 if [[ ! "${MARKETING_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
