@@ -4365,15 +4365,37 @@ private struct DiscoverScreen: View {
         return pool[dayNumber % pool.count]
     }
 
-    /// Older feeds fill the showcase from available hot, new, and ranked cards.
+    /// Server rotation keeps its assigned order; older feeds fill the
+    /// showcase from available hot, new, and ranked cards. Either way the
+    /// showcase shows 4 cards whenever the feed has enough — a rotation id
+    /// that resolves to no card (e.g. an official character the local
+    /// archive lookup dropped) is backfilled from the front of the feed,
+    /// never rendered as an empty slot. Backfilled cards are pinned out
+    /// of the grid below via `gridCards`, like assigned picks.
     private var showcaseCards: [DiscoverCardEntry] {
         let heroID = featuredCard?.id
         if let serverRotation {
             var seenProfileIDs = Set([heroID].compactMap { $0 })
-            return serverRotation.showcaseIDs.compactMap { id in
-                guard let card = card(withServerID: id), seenProfileIDs.insert(card.id).inserted else { return nil }
-                return card
+            var picks: [DiscoverCardEntry] = []
+            var unresolvedIDs: [String] = []
+            for id in serverRotation.showcaseIDs {
+                guard let card = card(withServerID: id) else {
+                    unresolvedIDs.append(id)
+                    continue
+                }
+                guard seenProfileIDs.insert(card.id).inserted else { continue }
+                picks.append(card)
             }
+            if !unresolvedIDs.isEmpty {
+                print("[Discover] Unresolved showcase ids: \(unresolvedIDs.joined(separator: ", "))")
+            }
+            if picks.count < 4 {
+                for card in feedCards where picks.count < 4 {
+                    guard seenProfileIDs.insert(card.id).inserted else { continue }
+                    picks.append(card)
+                }
+            }
+            return picks
         }
         let pool = feedCards.filter { $0.id != heroID }
         let hot = pool.filter { slot(of: $0) == .hot }.prefix(2)
