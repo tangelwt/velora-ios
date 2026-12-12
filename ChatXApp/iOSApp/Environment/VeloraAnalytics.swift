@@ -2,6 +2,7 @@ import Foundation
 import FirebaseAnalytics
 import FirebaseCore
 
+@MainActor
 enum VeloraAnalytics {
 
     /// Firebase is configured only after the age gate and third-party AI
@@ -12,8 +13,8 @@ enum VeloraAnalytics {
 
     static func configureIfNeeded() {
         guard !isConfigured else { return }
-        isConfigured = true
         FirebaseApp.configure()
+        isConfigured = true
         appLaunched()
     }
 
