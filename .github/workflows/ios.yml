@@ -102,3 +102,24 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           TESTER_SHA256: ${{ secrets.VELORA_TESTFLIGHT_TESTER_SHA256 }}
         run: node ci/verify-testflight-build.mjs
+
+
+
+  connect-audit:
+    name: Read App Store Connect release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    if: ${{ inputs.tests_only }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read age rating, policy URLs, Pro products, and introductory offers
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: node ci/verify-connect-closeout.mjs
