@@ -157,6 +157,38 @@ final class DTOSerializationTests: XCTestCase {
         XCTAssertEqual(cost["client_cost_acknowledged"] as? Bool, true)
     }
 
+    /// Regression: BackendImageService hand-builds its JSON body, and the
+    /// face-lock flag once existed on the DTO but was never copied into
+    /// that dictionary — every reference-image generation got a 403.
+    func test_image_request_body_sends_reference_authorization_fields() {
+        let withReference = ImageGenerateRequest(
+            prompt: "portrait",
+            style: "mature editorial",
+            aspectRatio: .nineToSixteen,
+            quality: .standard,
+            costAuthorization: .init(tier: "pro", creditBucket: "standard_image_monthly"),
+            inputImageB64: "aGVsbG8=",
+            faceLockAuthorized: true,
+            referenceAssetID: "f62fcfb8-dbc2-4ab8-b001-edd510649703.jpg"
+        )
+        let body = BackendImageService.requestBody(for: withReference, styledPrompt: "portrait")
+        XCTAssertEqual(body["input_image"] as? String, "aGVsbG8=")
+        XCTAssertEqual(body["face_lock_authorized"] as? Bool, true)
+        XCTAssertEqual(body["reference_asset_id"] as? String, "f62fcfb8-dbc2-4ab8-b001-edd510649703.jpg")
+        XCTAssertNotNil(body["cost_authorization"])
+
+        let freeGeneration = ImageGenerateRequest(
+            prompt: "portrait",
+            style: "mature editorial",
+            aspectRatio: .nineToSixteen,
+            quality: .standard
+        )
+        let freeBody = BackendImageService.requestBody(for: freeGeneration, styledPrompt: "portrait")
+        XCTAssertNil(freeBody["input_image"])
+        XCTAssertNil(freeBody["face_lock_authorized"])
+        XCTAssertNil(freeBody["reference_asset_id"])
+    }
+
     func test_tts_request_defaults_to_google_gemini_tts() {
         let request = TTSSynthesizeRequest(text: "Hi, I missed you.", voice: "Kore", speed: 1.0)
 

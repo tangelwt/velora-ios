@@ -27,28 +27,9 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             styledPrompt = "\(request.prompt)，\(request.style)风格"
         }
 
-        let (w, h) = sizeFor(request.aspectRatio, quality: request.quality)
-        var reqBody: [String: Any] = [
-            "provider": request.provider.rawValue,
-            "model": request.model.rawValue,
-            "prompt": styledPrompt,
-            "style": request.style,
-            "aspect_ratio": request.aspectRatio.rawValue,
-            "quality": request.quality.rawValue,
-            "width": w,
-            "height": h,
-            "output_count": 1
-        ]
-        if let referenceB64 = request.inputImageB64 {
-            reqBody["input_image"] = referenceB64
-        }
-        let costAuthorization = request.costAuthorization ?? Self.defaultCostAuthorization(for: request.quality)
-        reqBody["cost_authorization"] = [
-            "tier": costAuthorization.tier,
-            "credit_bucket": costAuthorization.creditBucket,
-            "client_cost_acknowledged": costAuthorization.clientCostAcknowledged
-        ]
-        let bodyData = try JSONSerialization.data(withJSONObject: reqBody)
+        let bodyData = try JSONSerialization.data(
+            withJSONObject: Self.requestBody(for: request, styledPrompt: styledPrompt)
+        )
 
         let url = baseURL.appendingPathComponent("v1/image/generate")
         var urlRequest = URLRequest(url: url)
@@ -81,13 +62,50 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
         )
     }
 
+    /// Manual JSON body for `POST /v1/image/generate`. Every DTO field
+    /// that belongs on the wire must be copied here explicitly — the
+    /// face-lock authorization flag was once added to the DTO but never
+    /// sent from this dictionary, so every reference-image generation
+    /// (chat photo, unlock photo, avatar regenerate) was rejected 403.
+    /// `nonce` is a local request identity only and stays off the wire.
+    static func requestBody(for request: ImageGenerateRequest, styledPrompt: String) -> [String: Any] {
+        let (w, h) = sizeFor(request.aspectRatio, quality: request.quality)
+        var reqBody: [String: Any] = [
+            "provider": request.provider.rawValue,
+            "model": request.model.rawValue,
+            "prompt": styledPrompt,
+            "style": request.style,
+            "aspect_ratio": request.aspectRatio.rawValue,
+            "quality": request.quality.rawValue,
+            "width": w,
+            "height": h,
+            "output_count": 1
+        ]
+        if let referenceB64 = request.inputImageB64 {
+            reqBody["input_image"] = referenceB64
+        }
+        if let faceLockAuthorized = request.faceLockAuthorized {
+            reqBody["face_lock_authorized"] = faceLockAuthorized
+        }
+        if let referenceAssetID = request.referenceAssetID, !referenceAssetID.isEmpty {
+            reqBody["reference_asset_id"] = referenceAssetID
+        }
+        let costAuthorization = request.costAuthorization ?? defaultCostAuthorization(for: request.quality)
+        reqBody["cost_authorization"] = [
+            "tier": costAuthorization.tier,
+            "credit_bucket": costAuthorization.creditBucket,
+            "client_cost_acknowledged": costAuthorization.clientCostAcknowledged
+        ]
+        return reqBody
+    }
+
     // MARK: - 尺寸映射（标准 2K / 超清 4K）
 
     /// BFL enforces a hard 4MP cap (width*height <= 2048*2048) — the old
     /// "4K" sizes (~16.8MP) were rejected outright, and megapixel-based
     /// billing makes oversized requests expensive anyway. Standard targets
     /// ~1MP (plenty for a phone screen); HD targets the 4MP ceiling.
-    private func sizeFor(_ ratio: ImageGenerateRequest.AspectRatio, quality: ImageGenerateRequest.Quality) -> (Int, Int) {
+    private static func sizeFor(_ ratio: ImageGenerateRequest.AspectRatio, quality: ImageGenerateRequest.Quality) -> (Int, Int) {
         let isHD = quality == .hd
         switch ratio {
         case .oneToOne:

@@ -2097,7 +2097,7 @@ private final class VeloraRuntimeState {
         defer { isGeneratingImage = false }
 
         do {
-            let reference = await avatarReferenceB64(for: companion)
+            let reference = await avatarReference(for: companion)
             // Pre-send account check: the charge confirmation and reference
             // fetch above are awaits — if the account switched meanwhile,
             // sending now would bill the new session for the old account's
@@ -2114,8 +2114,9 @@ private final class VeloraRuntimeState {
                 aspectRatio: .nineToSixteen,
                 quality: quality,
                 costAuthorization: imageCostAuthorization(for: quality),
-                inputImageB64: reference,
-                faceLockAuthorized: reference != nil ? true : nil
+                inputImageB64: reference?.b64,
+                faceLockAuthorized: reference != nil ? true : nil,
+                referenceAssetID: reference?.assetID
             ))
             // Discard the late result after an account switch: the record,
             // counter, and UI pointers belong to the starting account.
@@ -2150,8 +2151,16 @@ private final class VeloraRuntimeState {
     /// Face lock (owner 2026-07-17): every generated photo must be the
     /// SAME person, so the companion's avatar rides along as a FLUX.2
     /// reference image. Downscaled to keep the payload small.
-    func avatarReferenceB64(for companion: CompanionProfile) async -> String? {
+    /// Reference image for identity-locked generation, with provenance:
+    /// `assetID` is set only when the bytes were actually loaded from the
+    /// companion's own server-hosted generated avatar
+    /// (`https://www.velora.black/avatars/<file>`), so the gateway can
+    /// confirm the synthetic source via `reference_asset_id`. Bundled,
+    /// local, provider-URL and fallback references carry no asset ID and
+    /// keep the `face_lock_authorized: true` fallback at the call site.
+    func avatarReference(for companion: CompanionProfile) async -> (b64: String, assetID: String?)? {
         var image: UIImage?
+        var assetID: String?
         switch companion.avatarSource {
         case .bundledAsset(let name):
             image = UIImage(named: name)
@@ -2164,10 +2173,16 @@ private final class VeloraRuntimeState {
                     image = UIImage(data: data)
                 } else if let (data, _) = try? await URLSession.shared.data(from: url) {
                     image = UIImage(data: data)
+                    if image != nil {
+                        assetID = Self.serverAvatarAssetID(from: url)
+                    }
                 }
             }
         }
-        if image == nil { image = UIImage(named: companion.imageName) }
+        if image == nil {
+            image = UIImage(named: companion.imageName)
+            assetID = nil
+        }
         guard let source = image else { return nil }
 
         let maxSide: CGFloat = 768
@@ -2184,7 +2199,26 @@ private final class VeloraRuntimeState {
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let scaled = renderer.image { _ in source.draw(in: CGRect(origin: .zero, size: targetSize)) }
-        return scaled.jpegData(compressionQuality: 0.85)?.base64EncodedString()
+        guard let b64 = scaled.jpegData(compressionQuality: 0.85)?.base64EncodedString() else { return nil }
+        return (b64: b64, assetID: assetID)
+    }
+
+    /// Extracts the server asset identifier from an avatar URL, mirroring
+    /// the gateway's unified avatar-asset parser: own origin only, path
+    /// exactly `/avatars/<single filename segment>`, conservative charset.
+    /// Anything else (provider URLs, query/fragment tricks, nested paths)
+    /// yields nil and the caller falls back to the authorization flag.
+    static func serverAvatarAssetID(from url: URL) -> String? {
+        guard url.scheme == "https",
+              let host = url.host?.lowercased(),
+              host == "velora.black" || host == "www.velora.black" else { return nil }
+        let components = url.pathComponents
+        guard components.count == 3, components[1] == "avatars" else { return nil }
+        let fileName = components[2]
+        guard !fileName.isEmpty, fileName != ".", fileName != "..",
+              fileName.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" })
+        else { return nil }
+        return fileName
     }
 
     /// Chat-requested photo (owner 2026-07-17: "I want to see you" must
@@ -2223,7 +2257,7 @@ private final class VeloraRuntimeState {
         defer { isGeneratingImage = false }
 
         do {
-            let reference = await avatarReferenceB64(for: companion)
+            let reference = await avatarReference(for: companion)
             let identity = reference != nil
                 ? "Use ONLY the facial identity, bone structure, and hair color/style from the reference image — completely ignore its lighting, color grading, mood, and environment; this is a brand-new photo in the scene described below. Keep the reference image's art style (realistic stays realistic, anime stays anime) unless the scene description explicitly requests another style. Clear smooth skin, no freckles unless the character is explicitly freckled. "
                 : ""
@@ -2252,8 +2286,9 @@ private final class VeloraRuntimeState {
                 aspectRatio: landscape ? .sixteenToNine : .nineToSixteen,
                 quality: quality,
                 costAuthorization: imageCostAuthorization(for: quality),
-                inputImageB64: reference,
-                faceLockAuthorized: reference != nil ? true : nil
+                inputImageB64: reference?.b64,
+                faceLockAuthorized: reference != nil ? true : nil,
+                referenceAssetID: reference?.assetID
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
             incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
@@ -2304,7 +2339,7 @@ private final class VeloraRuntimeState {
     /// reference photo (edit sheet); without it a switch during that fetch
     /// would capture the new account here and send the old reference
     /// under the new session.
-    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
+    func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, referenceAssetID: String? = nil, expectedAccount: String?? = nil) async -> CompanionAvatarSource? {
         guard let container else { return nil }
         let account: String?
         if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
@@ -2350,7 +2385,8 @@ private final class VeloraRuntimeState {
                 quality: .standard,
                 costAuthorization: imageCostAuthorization(for: .standard),
                 inputImageB64: referenceB64,
-                faceLockAuthorized: referenceB64 != nil && faceLockAuthorized ? true : nil
+                faceLockAuthorized: referenceB64 != nil && faceLockAuthorized ? true : nil,
+                referenceAssetID: referenceB64 != nil ? referenceAssetID : nil
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
             incrementMonthlyImageCount(quality: .standard, expectedAccount: .some(account))
@@ -12894,19 +12930,23 @@ private struct EditCompanionSheet: View {
         // are bundled assets), so regeneration had nothing identifying to work
         // from and fell through to a hardcoded prompt — regenerating Ren (male,
         // anime) returned a photorealistic woman (owner report 2026-08-07).
-        // avatarReferenceB64 resolves bundled/local/remote avatars alike.
+        // avatarReference resolves bundled/local/remote avatars alike.
         if editUploadedImage != nil, !faceLockAuthorized {
             saveError = String(localized: "Please confirm the photo authorization first.")
             return
         }
         var reference = editUploadedImage.flatMap { veloraResizedJPEGB64($0, maxDimension: 768) }
-        if reference == nil {
-            reference = await runtime.avatarReferenceB64(for: previewCompanion)
+        var referenceAssetID: String?
+        if reference == nil, let avatar = await runtime.avatarReference(for: previewCompanion) {
+            reference = avatar.b64
+            referenceAssetID = avatar.assetID
         }
         // Reference is either the (flag-gated, checkbox-authorized)
-        // uploaded photo or the companion's own current avatar, which
-        // the user is authorized to use either way.
-        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: reference != nil, expectedAccount: .some(account)) {
+        // uploaded photo — no asset ID, original contract — or the
+        // companion's own current avatar, which carries its server asset
+        // ID when it is a server-generated avatar and otherwise keeps
+        // the authorization-flag fallback.
+        if let newAvatar = await runtime.regenerateAvatar(for: previewCompanion, referenceB64: reference, faceLockAuthorized: reference != nil, referenceAssetID: referenceAssetID, expectedAccount: .some(account)) {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             editGeneratedSource = newAvatar
             editAvatar = newAvatar

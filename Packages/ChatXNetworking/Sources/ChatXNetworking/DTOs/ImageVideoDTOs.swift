@@ -38,6 +38,13 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
     /// likewise has the right to reuse it. Nil only for free generation
     /// with no reference image.
     public let faceLockAuthorized: Bool?
+    /// Server asset identifier (the single filename segment under
+    /// `/avatars/`) when the reference image is the companion's own
+    /// server-generated avatar. Lets the gateway confirm the synthetic
+    /// source itself instead of treating "has a reference image" as user
+    /// authorization. Nil for bundled/local references and for
+    /// user-uploaded photos, which keep using `faceLockAuthorized`.
+    public let referenceAssetID: String?
 
     public enum AspectRatio: String, Codable, Sendable, CaseIterable {
         case nineToSixteen = "9:16"
@@ -64,6 +71,7 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         case costAuthorization = "cost_authorization"
         case inputImageB64 = "input_image"
         case faceLockAuthorized = "face_lock_authorized"
+        case referenceAssetID = "reference_asset_id"
     }
 
     public init(
@@ -74,7 +82,8 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         nonce: UUID = UUID(),
         costAuthorization: VideoCostAuthorization? = nil,
         inputImageB64: String? = nil,
-        faceLockAuthorized: Bool? = nil
+        faceLockAuthorized: Bool? = nil,
+        referenceAssetID: String? = nil
     ) {
         self.prompt = prompt
         self.style = style
@@ -84,6 +93,7 @@ public struct ImageGenerateRequest: Codable, Sendable, Equatable {
         self.costAuthorization = costAuthorization
         self.inputImageB64 = inputImageB64
         self.faceLockAuthorized = faceLockAuthorized
+        self.referenceAssetID = referenceAssetID
     }
 }
 
