@@ -192,7 +192,7 @@ final class AppEntitlements {
         let account: String?
         if let binding {
             account = binding
-            if deletedDeferredSyncAccountIDs.contains(binding) {
+            if let account, deletedDeferredSyncAccountIDs.contains(account) {
                 await iapService.finish(transactionId: transaction.transactionId)
                 return false
             }
