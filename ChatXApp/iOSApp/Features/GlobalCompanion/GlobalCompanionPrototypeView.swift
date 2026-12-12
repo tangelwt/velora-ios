@@ -9139,67 +9139,10 @@ private struct ChatConvoScreen: View {
         .buttonStyle(.plain)
     }
 
-    /// Relationship card (draft §3.2): rose-violet gradient, progress bar.
-    /// No backend affinity field exists: the level/progress derive from
-    /// this thread's real exchanged-message count (20 messages = 1 level),
-    /// and the label is the companion's real relationship style.
-    private var affinityCard: some View {
-        let count = messages.count
-        let level = max(1, count / 20 + 1)
-        let progress = Double(count % 20) / 20.0
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("\(veloraContentLocalized(companion.relationshipStyle).uppercased()) · LV.\(level)")
-                    .font(VeloraRedesign.sans(12, .heavy))
-                    .tracking(0.72)
-                    .foregroundStyle(VeloraRedesign.text)
-                Spacer()
-                Text("\(Int(progress * 100))%")
-                    .font(VeloraRedesign.sans(12, .heavy))
-                    .foregroundStyle(VeloraRedesign.rose)
-            }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.32))
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: 0xF6D9A8), Color(hex: 0xEF9DBD), Color(hex: 0xC792E8)],
-                                startPoint: .leading, endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(8, proxy.size.width * progress))
-                        .overlay(Capsule().fill(VeloraRedesign.topGloss))
-                        .shadow(color: Color(hex: 0xEF9DBD).opacity(0.65), radius: 7, x: 0, y: 0)
-                }
-            }
-            .frame(height: 8)
-            Text("\(count) messages shared so far — keep talking and she'll open up more.")
-                .font(VeloraRedesign.sans(12.5))
-                .foregroundStyle(VeloraRedesign.textSecondary)
-                .lineSpacing(12.5 * 0.6)
-        }
-        .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-        .background(
-            LinearGradient(
-                stops: [
-                    .init(color: Color(hex: 0xF092B8).opacity(0.16), location: 0.0),
-                    .init(color: Color(hex: 0xC792E8).opacity(0.12), location: 1.0)
-                ],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(VeloraRedesign.topGloss))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(hex: 0xF0AAC8).opacity(0.3), lineWidth: 1))
-        .shadow(color: .black.opacity(0.3), radius: 14, x: 0, y: 7)
-    }
-
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    affinityCard
                     ForEach(messages) { message in
                         chatMessage(message)
                     }
