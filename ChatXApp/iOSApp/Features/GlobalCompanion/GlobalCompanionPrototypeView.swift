@@ -14245,9 +14245,10 @@ private struct MeScreen: View {
             menuDivider
             accountManagement
         }
-        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VeloraRedesign.topGloss))
-        .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+        // Flat black-transparent (owner 2026-12-13): the topGloss
+        // highlight made the upper rows look grey/glossy; the draft
+        // menu is flat black, which reads more premium.
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
     }
 
@@ -14412,9 +14413,9 @@ private struct MeScreen: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .padding(.horizontal, 8)
-                        .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(VeloraRedesign.topGloss))
-                        .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(VeloraRedesign.border, lineWidth: 1))
+                        // Flat black-transparent, same as the account
+                        // menu above (owner 2026-12-13) — no topGloss.
+                        .veloraGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
                     }
                     .buttonStyle(VeloraPressButtonStyle())
