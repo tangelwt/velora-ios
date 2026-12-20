@@ -68,7 +68,33 @@ struct GlobalCompanionPrototypeRootView: View {
         }
     }
 
+    private var ownedPublicProfiles: [String: CompanionProfile] {
+        Dictionary(localCompanions.compactMap { profile -> (String, CompanionProfile)? in
+            guard profile.isUserCreated, case let .published(_, id, _) = profile.publishState else { return nil }
+            return (id, profile)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var serverCatalogProfiles: [CompanionProfile]? {
+        guard let roles = runtime.visibleCatalogRoles else { return nil }
+        let owned = ownedPublicProfiles
+        return roles.map { $0.companion.catalogProfile(owned: owned[$0.companion.id]) }
+    }
+
+    private var catalogAvatarFiles: [String: CatalogAvatarFile] {
+        let owned = ownedPublicProfiles
+        return (runtime.visibleCatalogRoles ?? []).reduce(into: [:]) { files, role in
+            let avatar = CatalogAvatarFile(url: VeloraRuntimeState.catalogStore.avatarFile(hash: role.avatarHash))
+            files[role.companion.id] = avatar
+            files["pub-\(role.companion.id)"] = avatar
+            if let id = owned[role.companion.id]?.id { files[id] = avatar }
+        }
+    }
+
     private var companions: [CompanionProfile] {
+        if let serverCatalogProfiles {
+            return serverCatalogProfiles + localCompanions.filter { $0.isUserCreated && !$0.isPubliclyVisible }
+        }
         // An owned creation already has a local card. Match its published ID;
         // unrelated public profiles may legitimately have the same name.
         let localPublicIDs = Set((localCompanions + CompanionProfile.officialDiscover).compactMap { companion -> String? in
@@ -83,7 +109,7 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private var serverDiscoverCards: [DiscoverCardEntry]? {
-        guard let feed = runtime.discoverFeed else { return nil }
+        guard runtime.catalogSnapshot == nil, let feed = runtime.discoverFeed else { return nil }
         let officials = Dictionary(
             localCompanions.filter { $0.isOfficial && !$0.isUserCreated }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -161,6 +187,7 @@ struct GlobalCompanionPrototypeRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
+        .environment(\.catalogAvatarFiles, catalogAvatarFiles)
         .preferredColorScheme(.dark)
         .alert("A gift for you", isPresented: nativeWelcomeGiftPresented) {
             Button("Start exploring", action: dismissWelcomeGift)
@@ -184,6 +211,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 UserDefaults.standard.removeObject(forKey: "velora.appLanguage")
             }
             runtime.bind(container: dependencies, modelContext: modelContext)
+            runtime.reloadCatalogArchivedChats(known: localCompanions + runtime.publicCompanions.map(\.asProfile))
             async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
             await runtime.refresh()
             Task { await runtime.loadCompanionStats() }
@@ -218,6 +246,19 @@ struct GlobalCompanionPrototypeRootView: View {
         // 2026-07-26). This notification had no listener at all.
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreFavorites)) { _ in
             runtime.reloadSavedCompanionIDs()
+        }
+        .onChange(of: serverCatalogProfiles) { previous, updated in
+            guard let updated, let catalog = runtime.catalogSnapshot else { return }
+            if let current = updated.first(where: { $0.id == selectedCompanion.id }) {
+                selectedCompanion = current
+            } else if screen == .detail {
+                let wasCatalogRole = previous?.contains { $0.id == selectedCompanion.id } == true
+                let publicationID: String? = if case let .published(_, id, _) = selectedCompanion.publishState { id } else { nil }
+                if (wasCatalogRole || selectedCompanion.isOfficial || publicationID != nil),
+                   !catalog.activeIDs.contains(publicationID ?? selectedCompanion.id) {
+                    goBack()
+                }
+            }
         }
         .onChange(of: proactiveInbox.pendingRoute, initial: true) { _, _ in openProactiveConversation() }
         .onChange(of: chatCompanions.map(\.id)) { _, _ in openProactiveConversation() }
@@ -305,13 +346,16 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private var discoverScreen: some View {
-        DiscoverScreen(
-            companions: companions,
+        let offlineSeedIDs = Set(CompanionProfile.officialDiscover.prefix(4).map(\.id))
+        let offlineProfiles = companions.filter { !$0.isOfficial || offlineSeedIDs.contains($0.id) }
+        return DiscoverScreen(
+            companions: serverCatalogProfiles ?? (runtime.legacyFeedUnavailable ? offlineProfiles : companions),
+            isLoadingCatalog: runtime.waitingForCatalogFirstPage,
             serverCards: serverDiscoverCards,
             serverRotation: runtime.discoverFeed?.rotation,
             companionStats: runtime.companionStats,
             publicCompanionsByID: Dictionary(
-                runtime.publicCompanions.map { ($0.id, $0) },
+                (runtime.visibleCatalogRoles?.map(\.companion) ?? runtime.publicCompanions).map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             ),
             isPro: runtime.tier == .pro && !runtime.isTrialPro,
@@ -451,7 +495,14 @@ struct GlobalCompanionPrototypeRootView: View {
                 runtime: runtime,
                 onBack: goBack,
                 onSelect: { profile in
-                    selectedCompanion = profile
+                    if runtime.catalogSnapshot != nil,
+                       case let .published(_, id, _) = profile.publishState,
+                       let owned = ownedPublicProfiles[id],
+                       let canonical = serverCatalogProfiles?.first(where: { $0.id == owned.id }) {
+                        selectedCompanion = canonical
+                    } else {
+                        selectedCompanion = profile
+                    }
                     goTo(.detail)
                 }
             )
@@ -488,7 +539,8 @@ struct GlobalCompanionPrototypeRootView: View {
             // Live always hosts Ivy — the single dedicated live girl (owner
             // decision 2026-07-16), regardless of which companion was selected.
             Live2DRoomScreen(
-                companion: .liveHost, runtime: runtime, onBack: goBack, onNavigate: goTo,
+                companion: serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
+                runtime: runtime, onBack: goBack, onNavigate: goTo,
                 tabBar: VeloraTabBar(active: .live, unreadCount: unreadChatCount, onChange: handleTabChange)
             )
         case .voiceCall:
@@ -511,7 +563,7 @@ struct GlobalCompanionPrototypeRootView: View {
             )
         case .myCreations:
             MyCreationsScreen(
-                companions: companions.filter(\.isUserCreated),
+                companions: (serverCatalogProfiles == nil ? companions : localCompanions).filter(\.isUserCreated),
                 onBack: goBack,
                 onSelect: { companion in
                     selectedCompanion = companion
@@ -549,13 +601,19 @@ struct GlobalCompanionPrototypeRootView: View {
                 isOfficial: false, isUserCreated: false, isPremium: false
             )
         } ?? []
-        return profiles + archived
+        let availableIDs = knownIDs.union(archived.map(\.id))
+        let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
+        return profiles + archived + historyOnly
     }
 
     private var chatProfileCompanions: [CompanionProfile] {
         let known = companions
         let ids = Set(known.map(\.id))
-        return known + proactive.chattedCompanions.filter { !ids.contains($0.id) }
+        return known + proactive.chattedCompanions.filter {
+            guard !ids.contains($0.id) else { return false }
+            if runtime.catalogSnapshot == nil { return true }
+            return !$0.isOfficial && !$0.isPubliclyVisible && !$0.id.hasPrefix("pub-")
+        }
     }
 
     private func openProactiveConversation() {
@@ -804,6 +862,7 @@ private extension GlobalCompanionPrototypeRootView {
         migrateLegacyPrivateDataIfNeeded()
         loadUserCreatedCompanions()
         runtime.accountDidChange()
+        runtime.reloadCatalogArchivedChats(known: localCompanions)
         CompanionNicknameStore.shared.reloadForCurrentAccount()
         VideoJobManager.shared.scanAndResumeAll()
         if !companions.contains(where: { $0.id == selectedCompanion.id }) {
@@ -973,7 +1032,36 @@ private final class VeloraRuntimeState {
     var lastVideoJobId: String?
     var lastVideoRecordId: UUID?
     var savedCompanionIDs: Set<String> = []
+    static let catalogStore: CompanionCatalogStore = {
+        let base = URL.applicationSupportDirectory.appendingPathComponent("VeloraPublicCatalog", isDirectory: true)
+        return CompanionCatalogStore(directory: base) { data in
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+    }()
+    private(set) var catalogSnapshot = VeloraRuntimeState.catalogStore.cachedSnapshot()
+    private var catalogIsStarting = true
+    private var catalogFilterRevision = 0
+    private(set) var legacyFeedUnavailable = false
+    var waitingForCatalogFirstPage: Bool {
+        catalogIsStarting && (catalogSnapshot?.roles.isEmpty ?? true) && catalogSnapshot?.activeIDs.isEmpty != true
+    }
+    private(set) var catalogArchivedChats: [CompanionProfile] = []
+    @ObservationIgnored private var catalogRequestInFlight = false
+    @ObservationIgnored private var catalogRouteUnavailable = false
     private(set) var publicCompanions = PublicCompanionCache.load()
+
+    var visibleCatalogRoles: [CompanionCatalogRole]? {
+        guard let snapshot = catalogSnapshot else { return nil }
+        _ = catalogFilterRevision
+        let reported = ReportedCompanionStore.ids()
+        let blocked = BlockedCreatorStore.ids()
+        return snapshot.roles.filter { !reported.contains($0.companion.id) && !blocked.contains($0.companion.creatorId) }
+    }
+
+    var marketCompanions: [PublicCompanionDTO] {
+        visibleCatalogRoles?.map(\.companion).filter { !$0.isOfficial } ?? publicCompanions
+    }
+
     private(set) var discoverFeed: DiscoverFeedSnapshot?
     var isLoadingPublicCompanions = false
     private(set) var nextPublicCursor: String?
@@ -1320,6 +1408,7 @@ private final class VeloraRuntimeState {
     }
 
     func loadPublicCompanions(using service: (any CreatorCompanionService)? = nil) async {
+        if await refreshPublicCatalog() { return }
         guard let service = service ?? container?.creatorCompanionService else { return }
         let account = AccountLocalCache.accountID
         let request = UUID()
@@ -1336,6 +1425,7 @@ private final class VeloraRuntimeState {
             }
             guard publicFeedRequest == request, !Task.isCancelled,
                   account == nil || AccountLocalCache.isStillCurrent(account) else { return }
+            legacyFeedUnavailable = false
             fetchedPublicCompanions = []
             switch page {
             case .server(let page):
@@ -1347,12 +1437,58 @@ private final class VeloraRuntimeState {
                 applyPublicPage(page)
             }
         } catch {
+            if publicFeedRequest == request && !Task.isCancelled {
+                legacyFeedUnavailable = true
+            }
             // The cached feed is already displayed. A failed refresh leaves it in place.
         }
     }
 
+    private func refreshPublicCatalog() async -> Bool {
+        guard !catalogRouteUnavailable else { return catalogSnapshot != nil }
+        guard !catalogRequestInFlight else { return true }
+        catalogRequestInFlight = true
+        defer {
+            catalogIsStarting = false
+            catalogRequestInFlight = false
+        }
+        do {
+            try await Self.catalogStore.synchronize(using: CompanionCatalogClient(baseURL: GatewayBaseURL.current)) { [weak self] snapshot in
+                await self?.applyPublicCatalog(snapshot)
+            }
+        } catch CompanionCatalogError.http(404) {
+            catalogRouteUnavailable = true
+        } catch {
+            // An unavailable or invalid manifest leaves the last good catalog
+            // in place. Older backends continue to use the legacy feed.
+        }
+        return catalogSnapshot != nil
+    }
+
+    private func applyPublicCatalog(_ snapshot: CompanionCatalogSnapshot) {
+        let firstSnapshot = catalogSnapshot == nil
+        if firstSnapshot || catalogSnapshot?.activeIDs != snapshot.activeIDs {
+            let previous = catalogSnapshot?.roles.map { $0.companion.catalogProfile() } ?? []
+            reloadCatalogArchivedChats(known: previous + CompanionProfile.officialDiscover + publicCompanions.map(\.asProfile))
+        }
+        catalogSnapshot = snapshot
+        discoverFeed = nil
+        nextPublicCursor = nil
+        publicPagingFailed = false
+        if firstSnapshot {
+            // An older pagination request may still be in flight.
+            publicFeedRequest = UUID()
+            isLoadingPublicCompanions = false
+            isLoadingNextPublicPage = false
+            fetchedPublicCompanions = []
+            publicCompanions = []
+            PublicCompanionCache.save([])
+            Task { await PublicAvatarImageCache.shared.discardLegacyFiles() }
+        }
+    }
+
     func loadNextPublicPage(_ cursor: String, using service: (any CreatorCompanionService)? = nil) async {
-        guard let service = service ?? container?.creatorCompanionService,
+        guard catalogSnapshot == nil, let service = service ?? container?.creatorCompanionService,
               cursor == nextPublicCursor, !isLoadingPublicCompanions, !isLoadingNextPublicPage else { return }
         let account = AccountLocalCache.accountID
         let request = publicFeedRequest
@@ -1701,6 +1837,7 @@ private final class VeloraRuntimeState {
         // below still goes out for moderation. Even if the request
         // fails, the user has said they don't want to see this card.
         ReportedCompanionStore.report(companion.id)
+        catalogFilterRevision += 1
         publicCompanions.removeAll { $0.id == companion.id }
         discoverFeed?.remove(companionID: companion.id)
         PublicCompanionCache.save(publicCompanions)
@@ -1734,6 +1871,7 @@ private final class VeloraRuntimeState {
             // a personal blocklist there — remember it locally and filter the
             // pool on this device (the server record still backs moderation).
             BlockedCreatorStore.block(companion.creatorId)
+            catalogFilterRevision += 1
             publicCompanions = BlockedCreatorStore.filtered(publicCompanions)
             PublicCompanionCache.save(publicCompanions)
             statusMessage = String(localized: "Creator blocked.")
@@ -2105,12 +2243,52 @@ private final class VeloraRuntimeState {
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
+        if trimmed.contains(where: \.fromUser) {
+            var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
+            if names[companion.id] != companion.displayName {
+                names[companion.id] = companion.displayName
+                AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
+            }
+        }
+    }
+
+    private static let catalogChatNamesKey = "velora.catalogChatNames"
+
+    func reloadCatalogArchivedChats(known: [CompanionProfile] = []) {
+        let legacyPrefix = "velora.chatHistory."
+        guard let accountPrefix = AccountLocalCache.scopedKey(forLegacyKey: legacyPrefix) else {
+            catalogArchivedChats = []
+            return
+        }
+        var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
+        let previousNames = names
+        let knownNames = Dictionary(known.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let canReadLegacy = AccountLocalCache.ownsLegacyData
+        let existing = UserDefaults.standard.dictionaryRepresentation().keys.compactMap { key -> String? in
+            if key.hasPrefix(accountPrefix) { return String(key.dropFirst(accountPrefix.count)) }
+            if canReadLegacy && key.hasPrefix(legacyPrefix) { return String(key.dropFirst(legacyPrefix.count)) }
+            return nil
+        }
+        catalogArchivedChats = Set(existing).sorted().map { id in
+            if let knownName = knownNames[id] { names[id] = knownName }
+            return CompanionProfile(
+                id: id, displayName: names[id] ?? String(localized: "Unavailable companion"), age: 0,
+                subtitle: "", relationshipStyle: "", personalityTags: [], hobbies: [],
+                systemPromptProfile: "", imageName: "avatar_placeholder", roomScene: "", voiceId: "",
+                isOfficial: false, isUserCreated: false, isPremium: false
+            )
+        }
+        if names != previousNames { AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey) }
     }
 
     /// Erase one conversation (owner request 2026-07-17: swipe/long-press
     /// delete in Chats). The companion itself and its memories are kept.
     func deleteConversation(for companion: CompanionProfile) {
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
+        var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
+        names.removeValue(forKey: companion.id)
+        AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
+        catalogArchivedChats.removeAll { $0.id == companion.id }
         ProactiveInbox.shared.deleteMessages(for: companion.id)
     }
 
@@ -2604,6 +2782,7 @@ private final class VeloraRuntimeState {
     /// eligibility is per Apple Account, so products must reload too), then
     /// refresh under the new session.
     func accountDidChange() {
+        catalogFilterRevision += 1
         tier = .free
         hasLoadedEntitlements = false
         coinBalance = 0
@@ -3983,7 +4162,23 @@ private enum PublicAvatarResolution: Equatable {
     case portrait
 }
 
+private struct CatalogAvatarFile: Sendable {
+    let url: URL?
+}
+
+private enum CatalogAvatarFilesKey: EnvironmentKey {
+    static let defaultValue: [String: CatalogAvatarFile] = [:]
+}
+
+private extension EnvironmentValues {
+    var catalogAvatarFiles: [String: CatalogAvatarFile] {
+        get { self[CatalogAvatarFilesKey.self] }
+        set { self[CatalogAvatarFilesKey.self] = newValue }
+    }
+}
+
 private struct CompanionImage: View {
+    @Environment(\.catalogAvatarFiles) private var catalogAvatarFiles
     let companion: CompanionProfile
     var publicAvatarResolution: PublicAvatarResolution? = nil
 
@@ -3995,6 +4190,19 @@ private struct CompanionImage: View {
     static let placeholderNames: Set<String> = ["sample_portrait", "avatar_placeholder"]
 
     var body: some View {
+        if let cached = catalogAvatarFiles[companion.id] {
+            if let url = cached.url {
+                CachedPublicAvatar(url: url, resolution: publicAvatarResolution ?? .portrait)
+            } else {
+                NeutralAvatarPlaceholder()
+            }
+        } else {
+            legacyAvatar
+        }
+    }
+
+    @ViewBuilder
+    private var legacyAvatar: some View {
         switch companion.avatarSource {
         case .bundledAsset(let name):
             bundled(name)
@@ -4037,13 +4245,15 @@ private struct CompanionImage: View {
 /// Design portraits are scoped to the redesigned screens. Uploaded and
 /// generated avatars still use the production avatar source.
 private struct VeloraEditorialPortrait: View {
+    @Environment(\.catalogAvatarFiles) private var catalogAvatarFiles
     let companion: CompanionProfile
     let size: CGSize
     var verticalCrop: CGFloat = 0.5
     var publicAvatarResolution: PublicAvatarResolution? = nil
 
     private var designImage: UIImage? {
-        guard companion.isOfficial, case .bundledAsset(let name) = companion.avatarSource else {
+        guard catalogAvatarFiles[companion.id] == nil,
+              companion.isOfficial, case .bundledAsset(let name) = companion.avatarSource else {
             return nil
         }
         return UIImage(named: "redesign_\(name)")
@@ -4124,6 +4334,12 @@ private final class PublicAvatarImageCache {
         portraits.object(forKey: url as NSURL)
     }
 
+    func discardLegacyFiles() async {
+        thumbnails.removeAllObjects()
+        portraits.removeAllObjects()
+        await files.discardLegacyFiles()
+    }
+
     func image(for url: URL) async -> UIImage? {
         if let image = cached(url) { return image }
         if let existing = inFlight[url] {
@@ -4134,7 +4350,7 @@ private final class PublicAvatarImageCache {
         let load = Task { @MainActor in
             defer { inFlight[url] = nil }
             if let diskData = await files.read(url), storeThumbnail(diskData, for: url) { return }
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
+            guard !url.isFileURL, let (data, response) = try? await URLSession.shared.data(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   response.mimeType?.hasPrefix("image/") == true,
                   data.count <= PublicAvatarFiles.maxImageBytes,
@@ -4179,6 +4395,7 @@ private actor PublicAvatarFiles {
     static let maxImageBytes = 8 * 1024 * 1024
     private let diskLimit = 96 * 1024 * 1024
     private let directory = URL.cachesDirectory.appendingPathComponent("velora-public-avatars", isDirectory: true)
+    private var storesLegacyFiles = true
 
     static func decode(_ data: Data, maxPixels: Int) -> CGImage? {
         let options: [CFString: Any] = [
@@ -4197,6 +4414,8 @@ private actor PublicAvatarFiles {
     }
 
     func read(_ url: URL) -> Data? {
+        if url.isFileURL { return try? Data(contentsOf: url, options: .mappedIfSafe) }
+        guard storesLegacyFiles else { return nil }
         let file = fileURL(for: url)
         guard let data = try? Data(contentsOf: file) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
@@ -4204,6 +4423,7 @@ private actor PublicAvatarFiles {
     }
 
     func write(_ data: Data, for url: URL) {
+        guard storesLegacyFiles else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL(for: url), options: .atomic)
@@ -4211,6 +4431,11 @@ private actor PublicAvatarFiles {
         } catch {
             // The avatar can still be served from memory for this session.
         }
+    }
+
+    func discardLegacyFiles() {
+        storesLegacyFiles = false
+        try? FileManager.default.removeItem(at: directory)
     }
 
     private func fileURL(for url: URL) -> URL {
@@ -4388,6 +4613,7 @@ private struct ZoomableAvatarImage<Content: View>: View {
 
 private struct DiscoverScreen: View {
     let companions: [CompanionProfile]
+    let isLoadingCatalog: Bool
     let serverCards: [DiscoverCardEntry]?
     let serverRotation: DiscoverFeedRotation?
     let companionStats: [String: CompanionStat]
@@ -4422,6 +4648,20 @@ private struct DiscoverScreen: View {
 
     private var isFiltering: Bool {
         filters.isActive || !submittedQuery.isEmpty
+    }
+
+    private var catalogSkeleton: some View {
+        VStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 24).fill(VeloraRedesign.card).frame(height: 240)
+            ForEach(0..<3) { _ in
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 18).fill(VeloraRedesign.card).frame(height: 132)
+                    RoundedRectangle(cornerRadius: 18).fill(VeloraRedesign.card).frame(height: 132)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Loading companions"))
     }
 
     private var visibleCards: [DiscoverCardEntry] {
@@ -4553,7 +4793,10 @@ private struct DiscoverScreen: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                 }
-                if isFiltering {
+                if isLoadingCatalog {
+                    catalogSkeleton
+                        .padding(.horizontal, 18)
+                } else if isFiltering {
                     filteredResults
                 } else {
                     if let hero = featuredCard {
@@ -6316,7 +6559,7 @@ private struct PublicCompanionMarketScreen: View {
             LazyVStack(spacing: 16) {
                 FigmaBackHeader(
                     title: "Creator Market",
-                    subtitle: runtime.isLoadingPublicCompanions ? "Loading public companions" : "\(runtime.publicCompanions.count) public companions",
+                    subtitle: runtime.isLoadingPublicCompanions ? "Loading public companions" : "\(runtime.marketCompanions.count) public companions",
                     systemImage: "globe",
                     onBack: onBack
                 )
@@ -6335,7 +6578,7 @@ private struct PublicCompanionMarketScreen: View {
                 }
                 .padding(.horizontal, 16)
 
-                if runtime.publicCompanions.isEmpty && !runtime.isLoadingPublicCompanions {
+                if runtime.marketCompanions.isEmpty && !runtime.isLoadingPublicCompanions {
                     GlassPanel {
                         VStack(spacing: 10) {
                             Image(systemName: "sparkles")
@@ -6355,9 +6598,9 @@ private struct PublicCompanionMarketScreen: View {
                     .padding(.horizontal, 16)
                 } else {
                     LazyVStack(spacing: 12) {
-                        ForEach(runtime.publicCompanions) { companion in
+                        ForEach(runtime.marketCompanions) { companion in
                             Button {
-                                onSelect(companion.asProfile)
+                                onSelect(runtime.catalogSnapshot == nil ? companion.asProfile : companion.catalogProfile())
                             } label: {
                                 PublicCompanionCard(
                                     companion: companion,
@@ -6406,6 +6649,7 @@ private struct PublicCompanionMarketScreen: View {
 }
 
 private struct PublicCompanionCard: View {
+    @Environment(\.catalogAvatarFiles) private var catalogAvatarFiles
     let companion: PublicCompanionDTO
     let onReport: () -> Void
     let onBlock: () -> Void
@@ -6419,7 +6663,9 @@ private struct PublicCompanionCard: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    if let url = URL(string: companion.avatarURL), !companion.avatarURL.isEmpty {
+                    if catalogAvatarFiles["pub-\(companion.id)"] != nil {
+                        CompanionImage(companion: companion.catalogProfile())
+                    } else if let url = URL(string: companion.avatarURL), !companion.avatarURL.isEmpty {
                         AsyncImage(url: url) { phase in
                             if case .success(let image) = phase {
                                 image.resizable().scaledToFill()
@@ -9061,6 +9307,19 @@ private struct PhotoGeneratingBubble: View {
 }
 
 extension PublicCompanionDTO {
+    func catalogProfile(owned: CompanionProfile? = nil) -> CompanionProfile {
+        CompanionProfile(
+            id: owned?.id ?? (isOfficial ? id : "pub-\(id)"),
+            displayName: name, age: age, subtitle: subtitle, relationshipStyle: relationshipStyle,
+            personalityTags: tags, hobbies: [], systemPromptProfile: promptProfile, imageName: "avatar_placeholder",
+            avatarSource: avatarURL.isEmpty ? .bundledAsset(name: "avatar_placeholder") : .generatedImage(urlString: avatarURL, prompt: ""),
+            roomScene: roomScene, voiceId: voiceId, isOfficial: isOfficial,
+            isUserCreated: owned != nil, isPremium: false,
+            publishState: owned?.publishState ?? .published(creatorDisplayName: creatorDisplayName, publicSlug: id, publishedAt: .distantPast),
+            remoteAvatarURL: avatarURL.isEmpty ? nil : avatarURL
+        )
+    }
+
     /// A market character opened by ANOTHER user becomes a normal,
     /// chattable profile — the server row carries the full persona.
     var asProfile: CompanionProfile {
