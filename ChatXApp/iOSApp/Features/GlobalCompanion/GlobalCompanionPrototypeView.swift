@@ -8917,6 +8917,7 @@ private struct ChatConvoScreen: View {
     let tabBar: VeloraTabBar
     let onSuccessfulUserMessage: (String?, ProactiveCompletedTurn) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inputText = ""
     @State private var playingVoice = false
     @State private var speechRecognizer = SpeechRecognizer()
@@ -8925,6 +8926,7 @@ private struct ChatConvoScreen: View {
     @State private var fullscreenChatImage: ChatFullscreenImage?
     @State private var savedToPhotosToast = false
     @FocusState private var isMessageFieldFocused: Bool
+    @State private var isComposerKeyboardVisible = false
     @State private var shareItem: ShareItem?
     @State private var replyTask: Task<Void, Never>?
     @State private var speakingMessageId: Int?
@@ -9001,6 +9003,7 @@ private struct ChatConvoScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .dismissKeyboardOnTap()
             if showProactiveExplanation {
                 Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
                     .font(.system(size: 12))
@@ -9011,6 +9014,7 @@ private struct ChatConvoScreen: View {
                     .background(VeloraRedesign.background.opacity(0.90))
             }
             messageList
+                .dismissKeyboardOnTap()
             if allowsChat {
                 inputBar
             } else {
@@ -9117,7 +9121,6 @@ private struct ChatConvoScreen: View {
             messages = ProactiveInbox.shared.merge(messages, for: companion.id)
             if scenePhase == .active { ProactiveInbox.shared.markOpened(companion.id) }
         }
-        .dismissKeyboardOnTap()
     }
 
     private var header: some View {
@@ -9623,19 +9626,25 @@ private struct ChatConvoScreen: View {
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             if speechRecognizer.isListening {
-                // Unmistakable recording state (batch 3 adjustment): the
-                // waveform button alone was easy to miss.
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 9, height: 9)
-                    Text(String(localized: "Listening… tap the waveform button to stop"))
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(VeloraRedesign.text)
-                    Spacer()
+                Button(action: toggleVoiceInput) {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 9, height: 9)
+                        Text("Listening…")
+                            .font(.footnote.weight(.semibold))
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 17))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 16)
-                .accessibilityLabel(Text(String(localized: "Listening… tap the waveform button to stop")))
+                .accessibilityLabel(Text("Listening…"))
+                .accessibilityHint(Text("Stops voice input"))
             }
             if let pendingImageData, let previewImage = UIImage(data: pendingImageData) {
                 HStack(spacing: 8) {
@@ -9661,100 +9670,100 @@ private struct ChatConvoScreen: View {
                 .padding(.horizontal, 16)
             }
             HStack(alignment: .center, spacing: 8) {
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(VeloraRedesign.text)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                // Same black translucent fill as the composer capsule
-                // (owner 2026-12-12): the grey glass circle read as a
-                // different material next to the dark input.
-                .veloraInput(in: Circle())
-                .accessibilityLabel("Attach photo")
-                HStack(spacing: 8) {
-                    TextField("Message \(companion.callName)...", text: $inputText)
-                        .font(VeloraRedesign.sans(14.5))
-                        .foregroundStyle(VeloraRedesign.text)
-                        .tint(VeloraRedesign.rose)
-                        .focused($isMessageFieldFocused)
-                        .frame(minHeight: 36)
-                    Button(action: primaryInputAction) {
-                        Image(systemName: inputActionIcon)
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(isSendActive ? VeloraRedesign.ctaText : VeloraRedesign.textMuted)
-                            .frame(width: 44, height: 44)
-                            .background {
-                                if isSendActive {
-                                    Circle()
-                                        .fill(VeloraRedesign.ctaGradient)
-                                        .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
-                                } else {
-                                    Circle().fill(VeloraRedesign.glass)
-                                }
-                            }
-                            .overlay {
-                                if !isSendActive {
-                                    Circle().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1)
-                                }
-                            }
+                if showsIdleComposerControls {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(VeloraPressButtonStyle())
+                    .buttonStyle(.plain)
+                    .modifier(ChatComposerGlass(shape: Circle()))
+                    .accessibilityLabel("Attach photo")
+                    .transition(composerControlTransition)
                 }
-                .padding(.leading, 17)
-                .padding(.trailing, 6)
-                .padding(.vertical, 6)
-                .veloraInput(in: Capsule())
+                composerCapsule
             }
             .padding(.horizontal, 16)
+            .animation(composerAnimation, value: showsIdleComposerControls)
+            .animation(composerAnimation, value: canSend)
+            .animation(composerAnimation, value: runtime.isStreaming)
+            .animation(composerAnimation, value: speechRecognizer.isListening)
+            .animation(composerAnimation, value: inputText)
         }
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        // No band background (owner 2026-12-12): the bar used to paint an
-        // opaque rectangle behind the composer while the keyboard was up,
-        // cutting off the companion photo. Only the capsule itself (and
-        // the plus button) carry the black translucent input fill; the
-        // photo shows through everywhere else, keyboard up or down.
+        .padding(.vertical, 8)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            guard notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false else { return }
+            isComposerKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            guard notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false else { return }
+            isComposerKeyboardVisible = false
+        }
+    }
+
+    private var composerCapsule: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(
+                "Message \(companion.callName)...",
+                text: $inputText,
+                prompt: Text("Type...").foregroundStyle(.white.opacity(0.66)),
+                axis: .vertical
+            )
+            .font(.body)
+            .foregroundStyle(.white)
+            .tint(.white)
+            .lineLimit(1...5)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .focused($isMessageFieldFocused)
+
+            if runtime.isStreaming || canSend {
+                Button(action: runtime.isStreaming ? stopReply : sendMessage) {
+                    Image(systemName: runtime.isStreaming ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .frame(width: 44, height: 44)
+                        .background(.white, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(VeloraPressButtonStyle())
+                .accessibilityLabel(runtime.isStreaming ? Text("Stop response") : Text("Send"))
+                .transition(composerControlTransition)
+            } else if showsIdleComposerControls && !speechRecognizer.isListening {
+                Button(action: toggleVoiceInput) {
+                    Image(systemName: "mic")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(VeloraPressButtonStyle())
+                .accessibilityLabel(Text("Voice input"))
+                .transition(composerControlTransition)
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .modifier(ChatComposerGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
     }
 
     private var canSend: Bool {
         !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImageData != nil
     }
 
-    /// Send/mic button is in its active (rose-gold) state when there is
-    /// something to send or dictation is live, and no reply is streaming.
-    private var isSendActive: Bool {
-        (canSend || speechRecognizer.isListening) && !runtime.isStreaming
+    private var showsIdleComposerControls: Bool {
+        !isComposerKeyboardVisible && !canSend
     }
 
-    private var inputActionIcon: String {
-        if runtime.isStreaming {
-            return "stop.fill"
-        }
-        // While dictating, stay on the waveform even though transcript text is
-        // already filling the field — the button flipped to a send arrow about
-        // two seconds in, mid-sentence, which read as "it stopped listening"
-        // (owner report 2026-07-28). Tapping it still sends; the icon just
-        // stops lying about the state.
-        if speechRecognizer.isListening {
-            return "waveform.circle.fill"
-        }
-        if canSend {
-            return "paperplane.fill"
-        }
-        return "mic"
+    private var composerAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.22)
     }
 
-    private func primaryInputAction() {
-        if runtime.isStreaming {
-            stopReply()
-        } else if !canSend {
-            toggleVoiceInput()
-        } else {
-            sendMessage()
-        }
+    private var composerControlTransition: AnyTransition {
+        .opacity.combined(with: .scale(scale: 0.9))
     }
 
     private func editMessage(_ message: FigmaChatMessage) {
@@ -10088,6 +10097,35 @@ private struct ChatConvoScreen: View {
         let combined = EmotionTags.strip(messages[index].textContent + delta)
         messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(combined), time: messages[index].time)
         runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+    }
+}
+
+private struct ChatComposerGlass<Surface: InsettableShape>: ViewModifier {
+    let shape: Surface
+
+    func body(content: Content) -> some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                content.glassEffect(.regular.tint(.black.opacity(0.28)), in: shape)
+            } else {
+                content.background {
+                    shape.fill(.black.opacity(0.26))
+                        .background(.ultraThinMaterial, in: shape)
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [.white.opacity(0.26), .white.opacity(0.09)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+        }
     }
 }
 
