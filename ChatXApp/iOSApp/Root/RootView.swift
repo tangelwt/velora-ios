@@ -69,10 +69,11 @@ private struct AgeGateView: View {
     private static let ink = Color(red: 0xF8 / 255, green: 0xEE / 255, blue: 0xF4 / 255)
     private static let sub = Color(red: 0xC3 / 255, green: 0xA9 / 255, blue: 0xC4 / 255)
     private static let faint = Color(red: 0x97 / 255, green: 0x7E / 255, blue: 0x9E / 255)
+    private static let ctaTint = Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0xB4 / 255)
     private static let ctaGradient = LinearGradient(
         colors: [
             Color(red: 0xFF / 255, green: 0xC2 / 255, blue: 0xD6 / 255),
-            Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0xB4 / 255),
+            ctaTint,
             Color(red: 0xDD / 255, green: 0x6D / 255, blue: 0x9E / 255)
         ],
         startPoint: .top, endPoint: .bottom
@@ -131,10 +132,12 @@ private struct AgeGateView: View {
                     .foregroundStyle(Color(red: 0x2A / 255, green: 0x0E / 255, blue: 0x1C / 255))
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
-                    .background(Self.ctaGradient, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                    .legacyButtonDecoration { label in
+                        label.background(Self.ctaGradient, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                    }
             }
-            .buttonStyle(.plain)
+            .nativeProminentGlassButton(tint: Self.ctaTint, legacy: PlainButtonStyle())
             .padding(.top, 36)
 
             Button {
@@ -145,10 +148,12 @@ private struct AgeGateView: View {
                     .foregroundStyle(Self.sub)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(Color.white.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    .legacyButtonDecoration { label in
+                        label.background(Color.white.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    }
             }
-            .buttonStyle(.plain)
+            .nativeGlassButton(legacy: PlainButtonStyle())
             .padding(.top, 12)
         }
     }
@@ -201,10 +206,11 @@ private struct ThirdPartyAIConsentView: View {
     private static let ink = Color(red: 0xF8 / 255, green: 0xEE / 255, blue: 0xF4 / 255)
     private static let sub = Color(red: 0xC3 / 255, green: 0xA9 / 255, blue: 0xC4 / 255)
     private static let faint = Color(red: 0x97 / 255, green: 0x7E / 255, blue: 0x9E / 255)
+    private static let ctaTint = Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0xB4 / 255)
     private static let ctaGradient = LinearGradient(
         colors: [
             Color(red: 0xFF / 255, green: 0xC2 / 255, blue: 0xD6 / 255),
-            Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0xB4 / 255),
+            ctaTint,
             Color(red: 0xDD / 255, green: 0x6D / 255, blue: 0x9E / 255)
         ],
         startPoint: .top, endPoint: .bottom
@@ -268,10 +274,12 @@ private struct ThirdPartyAIConsentView: View {
                     .foregroundStyle(Color(red: 0x2A / 255, green: 0x0E / 255, blue: 0x1C / 255))
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
-                    .background(Self.ctaGradient, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                    .legacyButtonDecoration { label in
+                        label.background(Self.ctaGradient, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                    }
             }
-            .buttonStyle(.plain)
+            .nativeProminentGlassButton(tint: Self.ctaTint, legacy: PlainButtonStyle())
             .padding(.top, 36)
 
             Button {
@@ -282,10 +290,12 @@ private struct ThirdPartyAIConsentView: View {
                     .foregroundStyle(Self.sub)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(Color.white.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    .legacyButtonDecoration { label in
+                        label.background(Color.white.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    }
             }
-            .buttonStyle(.plain)
+            .nativeGlassButton(legacy: PlainButtonStyle())
             .padding(.top, 12)
         }
     }

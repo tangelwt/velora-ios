@@ -155,18 +155,18 @@ struct GlobalCompanionPrototypeRootView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
             }
 
-            if showWelcomeGift {
-                WelcomeGiftCard(trialExpiresAt: runtime.trialExpiresAt) {
-                    WelcomeGiftAnnouncement.markShown()
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
-                        showWelcomeGift = false
-                    }
-                }
-                .zIndex(30)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            if #unavailable(iOS 26.0), showWelcomeGift {
+                WelcomeGiftCard(trialExpiresAt: runtime.trialExpiresAt, onDismiss: dismissWelcomeGift)
+                    .zIndex(30)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
         .preferredColorScheme(.dark)
+        .alert("A gift for you", isPresented: nativeWelcomeGiftPresented) {
+            Button("Start exploring", action: dismissWelcomeGift)
+        } message: {
+            Text(welcomeGiftMessage)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -262,6 +262,34 @@ struct GlobalCompanionPrototypeRootView: View {
             if screen != .paywall {
                 goTo(.paywall)
             }
+        }
+    }
+
+    private var nativeWelcomeGiftPresented: Binding<Bool> {
+        Binding(get: {
+            if #available(iOS 26.0, *) { return showWelcomeGift }
+            return false
+        }, set: { showWelcomeGift = $0 })
+    }
+
+    private var welcomeGiftMessage: String {
+        var lines = [
+            String(localized: "Welcome to Velora — enjoy these on us"),
+            String(localized: "7-day Pro trial"),
+            String(localized: "Everything unlocked — unlimited chat, voice, images & memory"),
+            String(localized: "30 Energy"),
+            String(localized: "Spend on photos & gifts")
+        ]
+        if let expiresAt = runtime.trialExpiresAt {
+            lines.append(String(localized: "Trial ends \(expiresAt.formatted(date: .abbreviated, time: .omitted))"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func dismissWelcomeGift() {
+        WelcomeGiftAnnouncement.markShown()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            showWelcomeGift = false
         }
     }
 
@@ -3114,18 +3142,20 @@ private struct VeloraEnergyPill: View {
             // shadow and copy are the draft `.smart-pill.is-upgrade`.
             .padding(.horizontal, showsUpgrade ? 20 : 16)
             .frame(minWidth: showsUpgrade ? 108 : 80, minHeight: 42)
-            .background {
-                Capsule()
-                    .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
-                    .overlay(Capsule().fill(VeloraRedesign.topGloss))
-                    .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(
-                        color: Color(hex: 0xDDA653).opacity(showsUpgrade ? 0.45 : 0.35),
-                        radius: showsUpgrade ? 22 : 18, x: 0, y: showsUpgrade ? 10 : 8
-                    )
+            .legacyButtonDecoration { label in
+                label.background {
+                    Capsule()
+                        .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
+                        .overlay(Capsule().fill(VeloraRedesign.topGloss))
+                        .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                        .shadow(
+                            color: Color(hex: 0xDDA653).opacity(showsUpgrade ? 0.45 : 0.35),
+                            radius: showsUpgrade ? 22 : 18, x: 0, y: showsUpgrade ? 10 : 8
+                        )
+                }
             }
         }
-        .buttonStyle(VeloraPressButtonStyle())
+        .nativeProminentGlassButton(tint: VeloraRedesign.champagne, legacy: VeloraPressButtonStyle())
     }
 }
 
@@ -3192,6 +3222,31 @@ private struct VeloraPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .brightness(configuration.isPressed ? -0.08 : 0.0)
             .animation(.easeInOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct VeloraBackButton: View {
+    let size: CGFloat
+    var iconSize: CGFloat = 18
+    var color: Color = .white
+    var legacyFill: Color = VeloraRedesign.inputFill
+    var legacyStroke: Color = VeloraRedesign.border
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(color)
+                .legacyButtonDecoration { label in
+                    label.frame(width: size, height: size)
+                        .background(legacyFill, in: Circle())
+                        .overlay(Circle().stroke(legacyStroke, lineWidth: 1))
+                }
+        }
+        .nativeGlassButton(circular: true, legacy: PlainButtonStyle())
+        .frame(minWidth: size, minHeight: size)
+        .accessibilityLabel(Text("Back"))
     }
 }
 
@@ -3524,10 +3579,6 @@ private struct BadgeChip: View {
     }
 }
 
-/// Floating glass capsule tab bar (checklist §2, draft `.tabbar`).
-/// Five flat entries, no raised + button — Create is an ordinary tab
-/// with a spark icon, same size and weight as the others. All tab-bar
-/// styling lives in this one struct, including the unread badge on Chats.
 private struct VeloraTabBar: View {
     let active: VeloraTab
     /// Companions with unread proactive messages (0 hides the badge).
@@ -3535,6 +3586,22 @@ private struct VeloraTabBar: View {
     let onChange: (VeloraTab) -> Void
 
     var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                NativeVeloraTabBar(active: active, unreadCount: unreadCount, onChange: onChange)
+                    .frame(height: 56)
+                    .padding(.horizontal, 5)
+                    .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
+            } else {
+                legacyBar
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        .zIndex(30)
+    }
+
+    private var legacyBar: some View {
         HStack(alignment: .center, spacing: 2) {
             ForEach(VeloraTab.allCases) { tab in
                 Button {
@@ -3580,9 +3647,6 @@ private struct VeloraTabBar: View {
                 .shadow(color: .black.opacity(0.55), radius: 22, x: 0, y: 24)
         }
         .veloraGlass(in: Capsule())
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        .zIndex(30)
     }
 
     /// Chats unread badge (draft `.tab .unread`): 17pt min, rose
@@ -3601,6 +3665,55 @@ private struct VeloraTabBar: View {
                 in: Capsule()
             )
             .shadow(color: Color(hex: 0xE63E6E).opacity(0.55), radius: 5, x: 0, y: 4)
+    }
+}
+
+/// A standalone system tab bar keeps the existing screen router in charge.
+/// The delegate also forwards taps on the active tab, including Chats reselect.
+@available(iOS 26.0, *)
+private struct NativeVeloraTabBar: UIViewRepresentable {
+    let active: VeloraTab
+    let unreadCount: Int
+    let onChange: (VeloraTab) -> Void
+
+    func makeUIView(context: Context) -> UITabBar {
+        let tabBar = UITabBar()
+        let appearance = UITabBarAppearance()
+        appearance.configureWithTransparentBackground()
+        tabBar.standardAppearance = appearance
+        tabBar.scrollEdgeAppearance = appearance
+        tabBar.itemPositioning = .fill
+        tabBar.tintColor = UIColor(VeloraRedesign.rose)
+        tabBar.unselectedItemTintColor = UIColor(VeloraRedesign.textSecondary)
+        tabBar.delegate = context.coordinator
+        tabBar.items = VeloraTab.allCases.enumerated().map { index, tab in
+            UITabBarItem(title: tab.label, image: UIImage(systemName: tab.systemImage), tag: index)
+        }
+        return tabBar
+    }
+
+    func updateUIView(_ tabBar: UITabBar, context: Context) {
+        context.coordinator.onChange = onChange
+        for (item, tab) in zip(tabBar.items ?? [], VeloraTab.allCases) {
+            if tab == active && tabBar.selectedItem !== item { tabBar.selectedItem = item }
+            if tab == .chatlist {
+                item.badgeValue = unreadCount == 0 ? nil : unreadCount > 99 ? "99+" : "\(unreadCount)"
+                item.badgeColor = UIColor(VeloraRedesign.rose)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var onChange: (VeloraTab) -> Void
+
+        init(onChange: @escaping (VeloraTab) -> Void) { self.onChange = onChange }
+
+        func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+            guard VeloraTab.allCases.indices.contains(item.tag) else { return }
+            onChange(VeloraTab.allCases[item.tag])
+        }
     }
 }
 
@@ -3659,9 +3772,9 @@ private struct PrimaryButton<Content: View>: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.ctaText)
                 .frame(maxWidth: .infinity)
-                .background(VeloraPalette.primaryGradient, in: Capsule())
+                .legacyButtonDecoration { $0.background(VeloraPalette.primaryGradient, in: Capsule()) }
         }
-        .buttonStyle(.plain)
+        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: PlainButtonStyle())
     }
 }
 
@@ -3819,10 +3932,12 @@ private struct ProEntryButton: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(VeloraPalette.premiumGradient, in: Capsule())
-            .shadow(color: VeloraPalette.primary.opacity(0.30), radius: 8)
+            .legacyButtonDecoration { label in
+                label.background(VeloraPalette.premiumGradient, in: Capsule())
+                    .shadow(color: VeloraPalette.primary.opacity(0.30), radius: 8)
+            }
         }
-        .buttonStyle(.plain)
+        .nativeProminentGlassButton(tint: VeloraPalette.primary, legacy: PlainButtonStyle())
     }
 }
 
@@ -4582,18 +4697,37 @@ private struct DiscoverScreen: View {
             Image(systemName: isSearchExpanded ? "xmark" : "magnifyingglass")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.text)
-                .frame(width: 42, height: 42)
-                .veloraGlass(in: Circle())
-                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
+                .legacyButtonDecoration { label in
+                    label.frame(width: 42, height: 42)
+                        .veloraGlass(in: Circle())
+                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
+                }
         }
-        .buttonStyle(VeloraPressButtonStyle())
+        .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
         .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
     }
 
-    /// Expanded search field (redesign 2026-12-10): capsule, typing filters
-    /// the grid live (submittedQuery is kept in sync on every keystroke);
-    /// Cancel collapses the field and clears the query.
+    @ViewBuilder
     private var searchBar: some View {
+        if #available(iOS 26.0, *) {
+            VeloraNativeSearchBar(
+                text: $searchText,
+                placeholder: String(localized: "Search companions"),
+                tint: VeloraRedesign.rose,
+                isVisible: isVisible,
+                focusOnMount: true,
+                onSubmit: { submittedQuery = trimmedQuery },
+                onCancel: closeSearch
+            )
+            .frame(height: 44)
+            .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
+            .onChange(of: searchText) { _, _ in submittedQuery = trimmedQuery }
+        } else {
+            legacySearchBar
+        }
+    }
+
+    private var legacySearchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .medium))
@@ -4623,12 +4757,7 @@ private struct DiscoverScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button("Cancel") {
-                searchText = ""
-                submittedQuery = ""
-                isSearchFocused = false
-                withAnimation(.easeInOut(duration: 0.2)) { isSearchExpanded = false }
-            }
+            Button("Cancel", action: closeSearch)
             .font(VeloraRedesign.sans(14, .semibold))
             .foregroundStyle(VeloraRedesign.rose)
             .buttonStyle(.plain)
@@ -4638,6 +4767,13 @@ private struct DiscoverScreen: View {
         .veloraInput(in: Capsule())
         .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 16, x: 0, y: 6)
         .onAppear { isSearchFocused = true }
+    }
+
+    private func closeSearch() {
+        searchText = ""
+        submittedQuery = ""
+        isSearchFocused = false
+        withAnimation(.easeInOut(duration: 0.2)) { isSearchExpanded = false }
     }
 
     private var filtersBar: some View {
@@ -4870,12 +5006,15 @@ private struct DiscoverScreen: View {
                             .foregroundStyle(VeloraRedesign.ctaText)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .background(VeloraRedesign.ctaGradient, in: Capsule())
-                            .overlay(Capsule().stroke(VeloraRedesign.border, lineWidth: 1))
-                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 24, x: 0, y: 10)
-                            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 32, x: 0, y: 18)
+                            .legacyButtonDecoration { label in
+                                label
+                                    .background(VeloraRedesign.ctaGradient, in: Capsule())
+                                    .overlay(Capsule().stroke(VeloraRedesign.border, lineWidth: 1))
+                                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 24, x: 0, y: 10)
+                                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 32, x: 0, y: 18)
+                            }
                         }
-                        .buttonStyle(VeloraPressButtonStyle())
+                        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
                 }
@@ -5414,6 +5553,23 @@ private struct VisibilitySwitch: View {
     @Namespace private var knob
 
     var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                Picker("Visibility", selection: Binding(get: { isPublicSide }, set: onSelect)) {
+                    Text("Private").tag(false)
+                    Text("Public").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .tint(VeloraPalette.cyan)
+                .frame(maxWidth: 176)
+                .disabled(isBusy)
+            } else {
+                legacySwitch
+            }
+        }
+    }
+
+    private var legacySwitch: some View {
         HStack(spacing: 0) {
             segment(String(localized: "Private"), isActive: !isPublicSide, wantsPublic: false)
             segment(String(localized: "Public"), isActive: isPublicSide, wantsPublic: true)
@@ -5631,14 +5787,7 @@ private struct CharacterDetailScreen: View {
             .padding(.bottom, 16)
             VStack {
                 HStack {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .veloraGlass(in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                    VeloraBackButton(size: 46, iconSize: 20, action: onBack)
                     Spacer()
                     HStack(spacing: 8) {
                         Button {
@@ -5817,19 +5966,21 @@ private struct CharacterDetailScreen: View {
                     .foregroundStyle(VeloraRedesign.ctaText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
-                    .background(VeloraRedesign.ctaGradient, in: Capsule())
-                    .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
+                    .legacyButtonDecoration { label in
+                        label
+                            .background(VeloraRedesign.ctaGradient, in: Capsule())
+                            .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
+                    }
             }
-            .buttonStyle(VeloraPressButtonStyle())
+            .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
             Button { onNavigate(.voiceCall) } label: {
                 Image(systemName: "phone")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(VeloraRedesign.text)
-                    .frame(width: 52, height: 52)
-                    .veloraPanel(in: Circle())
+                    .legacyButtonDecoration { $0.frame(width: 52, height: 52).veloraPanel(in: Circle()) }
             }
-            .buttonStyle(VeloraPressButtonStyle())
+            .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
             .accessibilityLabel("Call")
         }
     }
@@ -6358,30 +6509,43 @@ private enum VeloraFeatureFlags {
 private struct FaceLockAuthorizationRow: View {
     @Binding var authorized: Bool
 
+    @ViewBuilder
     var body: some View {
-        Button {
-            authorized.toggle()
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: authorized ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(authorized ? VeloraRedesign.rose : VeloraRedesign.textMuted)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(String(localized: "Photo authorization"))
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(VeloraRedesign.text)
-                    Text(String(localized: "I confirm this is my own photo, or a photo I am authorized to use. I will not upload photos of celebrities or anyone under 18."))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(VeloraRedesign.textSecondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+        if #available(iOS 26.0, *) {
+            Toggle(isOn: $authorized) {
+                authorizationText
             }
-            .contentShape(Rectangle())
+            .toggleStyle(.switch)
+            .tint(VeloraRedesign.rose)
+        } else {
+            Button {
+                authorized.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: authorized ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(authorized ? VeloraRedesign.rose : VeloraRedesign.textMuted)
+                    authorizationText
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(authorized ? [.isButton, .isSelected] : .isButton)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(authorized ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var authorizationText: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(String(localized: "Photo authorization"))
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(VeloraRedesign.text)
+            Text(String(localized: "I confirm this is my own photo, or a photo I am authorized to use. I will not upload photos of celebrities or anyone under 18."))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(VeloraRedesign.textSecondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -7175,11 +7339,14 @@ private struct CreateCompanionScreen: View {
                         .foregroundStyle(VeloraRedesign.ctaText)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
-                        .background(VeloraRedesign.ctaGradient, in: Capsule())
-                        .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
-                        .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
+                        .legacyButtonDecoration { label in
+                            label
+                                .background(VeloraRedesign.ctaGradient, in: Capsule())
+                                .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 10, x: 0, y: 4)
+                        }
                 }
-                .buttonStyle(VeloraPressButtonStyle())
+                .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                 .disabled(isGeneratingAvatars)
             }
         }
@@ -7377,9 +7544,9 @@ private struct CreateCompanionScreen: View {
                 .foregroundStyle(VeloraRedesign.textSecondary)
                 .padding(.horizontal, 20)
                 .frame(minHeight: 52)
-                .veloraPanel(in: Capsule())
+                .legacyButtonDecoration { $0.veloraPanel(in: Capsule()) }
         }
-        .buttonStyle(VeloraPressButtonStyle())
+        .nativeGlassButton(legacy: VeloraPressButtonStyle())
         .disabled(step == .archetype)
         .opacity(step == .archetype ? 0.35 : 1)
     }
@@ -7410,11 +7577,14 @@ private struct CreateCompanionScreen: View {
                 .foregroundStyle(VeloraRedesign.ctaText)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .background(VeloraRedesign.ctaGradient, in: Capsule())
-                .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                .shadow(color: needsName ? .clear : VeloraRedesign.shadowRose.opacity(0.45), radius: needsName ? 0 : 34, x: 0, y: needsName ? 0 : 18)
+                .legacyButtonDecoration { label in
+                    label
+                        .background(VeloraRedesign.ctaGradient, in: Capsule())
+                        .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                        .shadow(color: needsName ? .clear : VeloraRedesign.shadowRose.opacity(0.45), radius: needsName ? 0 : 34, x: 0, y: needsName ? 0 : 18)
+                }
         }
-        .buttonStyle(VeloraPressButtonStyle())
+        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
         .disabled(needsName)
         .opacity(needsName ? 0.38 : 1)
     }
@@ -7669,8 +7839,8 @@ private struct CreateCompanionScreen: View {
     /// Bottom-sheet replacement for the two native custom-input alerts
     /// (Custom Archetype + per-step Custom). A native `.alert` only offers
     /// a single-line TextField in a small window, so long custom text was
-    /// unreadable; this sheet uses a scrolling multi-line TextEditor on a
-    /// dark velvet glass card, matching the redesign. Done/Cancel keep the
+    /// unreadable; this sheet uses a scrolling multi-line TextEditor.
+    /// Done/Cancel keep the
     /// old behaviour: Done runs the same commit, Cancel clears the text.
     private struct CustomInputSheet: View {
         let title: String
@@ -7723,27 +7893,30 @@ private struct CreateCompanionScreen: View {
                             .foregroundStyle(VeloraRedesign.text)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .veloraPanel(in: Capsule())
+                            .legacyButtonDecoration { $0.veloraPanel(in: Capsule()) }
                     }
-                    .buttonStyle(VeloraPressButtonStyle())
+                    .nativeGlassButton(legacy: VeloraPressButtonStyle())
                     Button { onDone() } label: {
                         Text(String(localized: "Done"))
                             .font(VeloraRedesign.sans(15.5, .heavy))
                             .foregroundStyle(VeloraRedesign.ctaText)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .background(VeloraRedesign.ctaGradient, in: Capsule())
-                            .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
-                            .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
+                            .legacyButtonDecoration { label in
+                                label
+                                    .background(VeloraRedesign.ctaGradient, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(VeloraRedesign.glassRim, lineWidth: 1))
+                                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.42), radius: 30, x: 0, y: 16)
+                            }
                     }
-                    .buttonStyle(VeloraPressButtonStyle())
+                    .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                 }
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 20)
             .presentationDetents([.medium, .large])
-            .presentationBackground(VeloraRedesign.background2)
+            .nativeSheetBackground(legacy: VeloraRedesign.background2)
             .onAppear { editorFocused = true }
         }
     }
@@ -8684,7 +8857,24 @@ private struct ChatListScreen: View {
         .padding(.bottom, 16)
     }
 
+    @ViewBuilder
     private var searchField: some View {
+        if #available(iOS 26.0, *) {
+            VeloraNativeSearchBar(
+                text: $searchText,
+                placeholder: String(localized: "Search her name…"),
+                tint: VeloraRedesign.rose
+            )
+            .frame(height: 46)
+            .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+        } else {
+            legacySearchField
+        }
+    }
+
+    private var legacySearchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .semibold))
@@ -9125,14 +9315,7 @@ private struct ChatConvoScreen: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            Button(action: onBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .frame(width: 42, height: 42)
-                    .veloraGlass(in: Circle())
-            }
-            .buttonStyle(.plain)
+            VeloraBackButton(size: 42, color: VeloraRedesign.text, action: onBack)
             // Avatar opens the character card (owner request 2026-07-28).
             Button { onNavigate(.detail) } label: {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 44, height: 44))
@@ -10896,15 +11079,10 @@ private struct Live2DRoomScreen: View {
 
     private var liveTopBar: some View {
         HStack(spacing: 12) {
-            Button(action: onBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .frame(width: 36, height: 36)
-                    .veloraGlass(in: Circle())
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
-            }
-            .buttonStyle(VeloraPressButtonStyle())
+            VeloraBackButton(size: 36, color: VeloraRedesign.text, action: onBack)
+                .legacyButtonDecoration { button in
+                    button.shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
+                }
             // No photo avatar here on purpose: the Live room is a pure
             // Live2D/anime experience — mixing a photoreal portrait into it
             // reads as two different products (owner call, 2026-07-16).
@@ -11428,14 +11606,7 @@ private struct VoiceCallScreen: View {
 
     private var topBar: some View {
         HStack {
-            Button(action: endAndBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.45), in: Circle())
-            }
-            .buttonStyle(.plain)
+            VeloraBackButton(size: 36, legacyFill: .black.opacity(0.45), legacyStroke: .clear, action: endAndBack)
             Spacer()
         }
         .padding(.horizontal, 16)
@@ -11471,25 +11642,36 @@ private struct VoiceCallScreen: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(isMuted ? Color.black : .white)
                     .frame(width: 56, height: 56)
-                    .background(isMuted ? Color.white : Color.black.opacity(0.45), in: Circle())
+                    .legacyButtonDecoration { $0.background(isMuted ? Color.white : Color.black.opacity(0.45), in: Circle()) }
             }
-            .buttonStyle(.plain)
+            .nativeGlassButton(circular: true, tint: isMuted ? .white.opacity(0.85) : .black.opacity(0.25), legacy: PlainButtonStyle())
+            .accessibilityLabel(isMuted ? Text("Unmute") : Text("Mute"))
             Button(action: endAndBack) {
                 Image(systemName: "phone.down.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
-                    .background(Color(red: 0.93, green: 0.29, blue: 0.32), in: Circle())
+                    .frame(width: 64, height: 64)
+                    .legacyButtonDecoration { label in
+                        label.frame(width: 72, height: 72)
+                            .background(Color(red: 0.93, green: 0.29, blue: 0.32), in: Circle())
+                    }
             }
-            .buttonStyle(.plain)
+            .nativeProminentGlassButton(
+                tint: Color(red: 0.93, green: 0.29, blue: 0.32),
+                circular: true,
+                legacy: PlainButtonStyle()
+            )
+            .accessibilityLabel(Text("End call"))
             Button(action: toggleSpeaker) {
                 Image(systemName: isSpeakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(isSpeakerOn ? Color.black : .white)
                     .frame(width: 56, height: 56)
-                    .background(isSpeakerOn ? Color.white : Color.black.opacity(0.45), in: Circle())
+                    .legacyButtonDecoration { $0.background(isSpeakerOn ? Color.white : Color.black.opacity(0.45), in: Circle()) }
             }
-            .buttonStyle(.plain)
+            .nativeGlassButton(circular: true, tint: isSpeakerOn ? .white.opacity(0.85) : .black.opacity(0.25), legacy: PlainButtonStyle())
+            .accessibilityLabel(Text("Speaker"))
+            .accessibilityAddTraits(isSpeakerOn ? .isSelected : [])
         }
         .padding(.bottom, 26)
     }
@@ -12166,11 +12348,13 @@ private struct PaywallScreen: View {
                             .foregroundStyle(VeloraRedesign.energyText)
                             .padding(.horizontal, 12)
                             .frame(height: 30)
-                            .background(VeloraRedesign.energyGradient, in: Capsule())
-                            .background(Capsule().fill(VeloraRedesign.topGloss))
-                            .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                            .legacyButtonDecoration { label in
+                                label.background(VeloraRedesign.energyGradient, in: Capsule())
+                                    .background(Capsule().fill(VeloraRedesign.topGloss))
+                                    .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 1))
+                            }
                     }
-                    .buttonStyle(VeloraPressButtonStyle())
+                    .nativeProminentGlassButton(tint: VeloraRedesign.champagne, legacy: VeloraPressButtonStyle())
                 }
                 .padding(16)
             }
@@ -12455,9 +12639,9 @@ private struct OutfitsScreen: View {
                                         .foregroundStyle(VeloraPalette.background)
                                         .padding(.horizontal, 10)
                                         .frame(height: 30)
-                                        .background(VeloraPalette.cyanGradient, in: Capsule())
+                                        .legacyButtonDecoration { $0.background(VeloraPalette.cyanGradient, in: Capsule()) }
                                 }
-                                .buttonStyle(.plain)
+                                .nativeProminentGlassButton(tint: VeloraPalette.cyan, legacy: PlainButtonStyle())
                             }
                         }
                         .padding(14)
@@ -12739,9 +12923,9 @@ private struct EditCompanionSheet: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16)
                             .frame(height: 38)
-                            .background(VeloraPalette.primary, in: Capsule())
+                            .legacyButtonDecoration { $0.background(VeloraPalette.primary, in: Capsule()) }
                         }
-                        .buttonStyle(.plain)
+                        .nativeProminentGlassButton(tint: VeloraPalette.primary, legacy: PlainButtonStyle())
                         .disabled(isRegeneratingAvatar)
                         if VeloraFeatureFlags.faceLockUploadEnabled {
                         FaceLockAuthorizationRow(authorized: $faceLockAuthorized)
@@ -13950,14 +14134,7 @@ private struct FigmaBackHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: onBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
+            VeloraBackButton(size: 36, legacyFill: .white.opacity(0.08), legacyStroke: .clear, action: onBack)
             Image(systemName: systemImage)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.ctaText)

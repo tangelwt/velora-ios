@@ -99,6 +99,7 @@
 		C80E060C05A8A73270214B33 /* PaywallTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 975247109C382DD203482F9A /* PaywallTrigger.swift */; };
 		C83AC6AF2505ED7E740B7FD0 /* texture_01.png in Resources */ = {isa = PBXBuildFile; fileRef = 718D73B84629C7B769D1E2D3 /* texture_01.png */; };
 		C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */; };
+		1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */; };
 		D439E9B630D2EE72F6C6D57B /* texture_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C3A28FF5E031FDD91BA89006 /* texture_02.png */; };
 		D4BAD1900F3C73446F864842 /* ChatXAudio in Frameworks */ = {isa = PBXBuildFile; productRef = FCDCC00CF198EFB72A02C4D0 /* ChatXAudio */; };
 		D9CEC41662EB78E4C3EF0839 /* CormorantGaramond-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4A1E913E703865AE056A937C /* CormorantGaramond-Italic.ttf */; };
@@ -175,6 +176,7 @@
 		765F6213AE5D89247F717B22 /* QuotaDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaDashboardView.swift; sourceTree = "<group>"; };
 		7856EF76D3FFF55FB2EEAFAB /* voice_felix.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_felix.mp3; sourceTree = "<group>"; };
 		7C3DD27E95F162A159E97513 /* GlassCircleButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassCircleButton.swift; sourceTree = "<group>"; };
+		1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassControls.swift; sourceTree = "<group>"; };
 		802B4682A25AED8DBD5E51D6 /* ChatXTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatXTypography.swift; sourceTree = "<group>"; };
 		84C0A542FA625F59374A385C /* celeste.moc3 */ = {isa = PBXFileReference; lastKnownFileType = file; path = celeste.moc3; sourceTree = "<group>"; };
 		85DEB1E88ABA0266475AFDF8 /* CompanionContent.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = CompanionContent.xcstrings; sourceTree = "<group>"; };
@@ -305,6 +307,7 @@
 				802B4682A25AED8DBD5E51D6 /* ChatXTypography.swift */,
 				7C3DD27E95F162A159E97513 /* GlassCircleButton.swift */,
 				3485F83262ECC2D0D40AA9E8 /* KeyboardDismiss.swift */,
+				1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */,
 				14BC8533AE21C77892B29B91 /* ThemedBackground.swift */,
 				FF1BD4108B53033C9F30F19C /* ThemeEnvironment.swift */,
 				2A89DD4C3B59259A770F6B74 /* ThemePref.swift */,
@@ -748,6 +751,7 @@
 				89AF7DE55584C12C1D5BA2A7 /* Live2DCharacterView.swift in Sources */,
 				137E527E0DAB81940C84462F /* MarkdownText.swift in Sources */,
 				C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */,
+				1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */,
 				8D336858E68C6CCFB143CE03 /* MemoryListView.swift in Sources */,
 				3C4737107208652059B91624 /* MessageBubble.swift in Sources */,
 				B70605CD9CC9946A139E701B /* OnboardingView.swift in Sources */,
