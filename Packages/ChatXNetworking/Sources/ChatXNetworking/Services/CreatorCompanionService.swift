@@ -14,6 +14,11 @@ public protocol CreatorCompanionService: Sendable {
     /// Characters this user adopted (chatted with) — served even after the
     /// creator delisted them, so existing relationships never break.
     func adoptedCompanions(userId: String) async throws -> [PublicCompanionDTO]
+    /// Delete this user's chatted relationship with a companion:
+    /// server clears usage/relationship/memories and writes a tombstone
+    /// so adopted/chatted lists (web + phone) drop it. Re-chatting
+    /// clears the tombstone.
+    func deleteChattedCompanion(companionId: String) async throws
     func report(_ request: CompanionReportRequest) async throws
     func blockCreator(creatorId: String, blocked: Bool) async throws
     /// Platform moderation (owner only): the server authorizes the caller's
@@ -33,6 +38,7 @@ public struct PublicCompanionPage: Sendable {
 }
 
 public extension CreatorCompanionService {
+    func deleteChattedCompanion(companionId: String) async throws {}
     func initialDiscoverPage(limit: Int) async throws -> DiscoverInitialPage {
         do {
             return .server(try await discoverFeedPage(limit: limit, cursor: nil))

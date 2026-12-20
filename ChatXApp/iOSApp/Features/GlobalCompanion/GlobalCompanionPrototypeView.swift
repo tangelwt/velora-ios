@@ -1918,7 +1918,7 @@ private final class VeloraRuntimeState {
     private func confirmServerCharge(cost: Int) async -> Bool {
         await refresh()
         guard coinBalance >= cost else {
-            statusMessage = String(localized: "Your monthly voice allowance is used up. Top up Energy to keep talking.")
+            statusMessage = String(localized: "Not enough Energy. Top up Energy or subscribe to Pro to continue.")
             topUpPromptCount += 1
             return false
         }
@@ -2282,8 +2282,14 @@ private final class VeloraRuntimeState {
     }
 
     /// Erase one conversation (owner request 2026-07-17: swipe/long-press
-    /// delete in Chats). The companion itself and its memories are kept.
+    /// delete in Chats). Owner 2026-12-21: deletion also clears the
+    /// server-side relationship (usage, memories, tombstone) so web and
+    /// phone agree; re-chatting revives it server-side.
     func deleteConversation(for companion: CompanionProfile) {
+        if let service = container?.creatorCompanionService {
+            let companionID = companion.id
+            Task { try? await service.deleteChattedCompanion(companionId: companionID) }
+        }
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
         var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
         names.removeValue(forKey: companion.id)
@@ -9040,7 +9046,7 @@ private struct ChatListScreen: View {
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("Your chat with \(pendingDelete?.callName ?? "this companion") will be erased from this device. Their memories of you are kept.")
+            Text("Your chat with \(pendingDelete?.callName ?? "this companion") will be erased, and their memories of you will be cleared on every device.")
         }
     }
 
@@ -10472,8 +10478,13 @@ private struct ChatConvoScreen: View {
     private func deliverRequestedPhoto(from rawReply: String, requestedBy userText: String, account: String? = nil) async -> Bool {
         let account = account ?? AccountLocalCache.accountID
         let intentOK = PhotoRequestIntent.isExplicitRequest(userText)
-        let (_, description) = PhotoTag.extract(from: rawReply)
-        guard intentOK, let description else { return false }
+        let (_, taggedDescription) = PhotoTag.extract(from: rawReply)
+        guard intentOK else { return false }
+        // Owner 2026-12-21: an explicit photo request must generate even
+        // when the model forgets the [photo: ...] tag. The fallback scene
+        // is deliberately generic; backend sanitisation keeps it
+        // suggestive, never explicit.
+        let description = taggedDescription ?? "candid photo of her in a natural everyday moment, looking at the camera with a teasing smile, vertical framing"
 
         // Shimmer placeholder appears instantly (owner 2026-07-17: the
         // user must SEE that a photo is coming), then becomes the photo.

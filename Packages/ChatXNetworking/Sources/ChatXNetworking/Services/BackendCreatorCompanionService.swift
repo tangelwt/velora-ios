@@ -95,6 +95,18 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
         return envelope.data.companions
     }
 
+    public func deleteChattedCompanion(companionId: String) async throws {
+        struct Request: Encodable {
+            let companionId: String
+            enum CodingKeys: String, CodingKey { case companionId = "companion_id" }
+        }
+        let _: ReportEnvelope = try await post(
+            path: "v1/companions/chatted/delete",
+            body: Request(companionId: companionId),
+            acceptedStatusCodes: [200]
+        )
+    }
+
     public func report(_ request: CompanionReportRequest) async throws {
         let _: ReportEnvelope = try await post(path: "v1/companions/report", body: request, acceptedStatusCodes: [200])
     }
