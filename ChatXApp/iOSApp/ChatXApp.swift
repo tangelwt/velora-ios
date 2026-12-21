@@ -72,6 +72,7 @@ struct ChatXAppMain: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(AppVersionGateModifier())
                 .environment(\.dependencyContainer, container)
                 .preferredColorScheme(themePref == .pureWhite ? .light : .dark)
                 .injectTheme()

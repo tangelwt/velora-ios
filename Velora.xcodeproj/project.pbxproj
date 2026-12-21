@@ -48,6 +48,7 @@
 		587DDD13A6C75593F7E64CC1 /* voice_felix.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 7856EF76D3FFF55FB2EEAFAB /* voice_felix.mp3 */; };
 		5DF7CE560ED1BFEFAD2F663C /* texture_00.png in Resources */ = {isa = PBXBuildFile; fileRef = 227BA644D9F685418FAEAAAB /* texture_00.png */; };
 		5E197C185507A8A3BA3A6601 /* VeloraAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD6FBB0012E0889DD018B6E /* VeloraAnalytics.swift */; };
+		AA2026122100000000000001 /* AppVersionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026122100000000000002 /* AppVersionGate.swift */; };
 		60F34FA35BE57F91C09EF0AD /* Manrope-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2E5BF056DC218EA1C633F717 /* Manrope-SemiBold.ttf */; };
 		64A2B05DF149C925AFF49F7F /* voice_diana.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D6DB4AFAF23D3AC20AFAB5BF /* voice_diana.mp3 */; };
 		669674701B18CE52568BEA33 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20D7FFC9B59677DFF4788530 /* RootView.swift */; };
@@ -166,6 +167,7 @@
 		59245F63A865D0F355E122C5 /* AdaptiveColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveColors.swift; sourceTree = "<group>"; };
 		5AB0A89ABA2E944DB9EAB478 /* voice_jax.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_jax.mp3; sourceTree = "<group>"; };
 		5FD6FBB0012E0889DD018B6E /* VeloraAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeloraAnalytics.swift; sourceTree = "<group>"; };
+		AA2026122100000000000002 /* AppVersionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersionGate.swift; sourceTree = "<group>"; };
 		62817C7038414D2521461016 /* voice_joon.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_joon.mp3; sourceTree = "<group>"; };
 		62F2CCFBED46E21F2FDF2B07 /* DependencyContainerKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyContainerKey.swift; sourceTree = "<group>"; };
 		63A4CA00BDBEEA01AFF15F74 /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
@@ -407,6 +409,7 @@
 				747B64FE451C7F1A8F611F34 /* DependencyContainer.swift */,
 				62F2CCFBED46E21F2FDF2B07 /* DependencyContainerKey.swift */,
 				5FD6FBB0012E0889DD018B6E /* VeloraAnalytics.swift */,
+				AA2026122100000000000002 /* AppVersionGate.swift */,
 			);
 			path = Environment;
 			sourceTree = "<group>";
@@ -784,6 +787,7 @@
 				1681FFB7ABFBD236549CD9EE /* ThemedBackground.swift in Sources */,
 				9C1A30B7828204C0980135F0 /* ThinkingIndicator.swift in Sources */,
 				5E197C185507A8A3BA3A6601 /* VeloraAnalytics.swift in Sources */,
+				AA2026122100000000000001 /* AppVersionGate.swift in Sources */,
 				BFAA20E99AF1A88770C21890 /* VeloraAppDelegate.swift in Sources */,
 				01600A791C7A63E05D08E1F1 /* VideoChatMessage.swift in Sources */,
 				937039516EDBA339AAD40738 /* VideoJobManager.swift in Sources */,
