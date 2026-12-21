@@ -4145,6 +4145,8 @@ private struct ProEntryButton: View {
                     .font(.system(size: 11, weight: .bold))
                 Text("Upgrade")
                     .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -4220,6 +4222,14 @@ private struct CompanionImage: View {
     let companion: CompanionProfile
     var publicAvatarResolution: PublicAvatarResolution? = nil
 
+    /// Only use a seed when its exact official identity matches. This covers
+    /// the first download and cold disk decode without replacing a UGC face.
+    static func seedAsset(for companion: CompanionProfile) -> String? {
+        guard companion.isOfficial, !companion.isUserCreated,
+              ["aria", "dorian", "sua", "vivienne"].contains(companion.id) else { return nil }
+        return "velora_\(companion.id)"
+    }
+
     /// Names that mean "no real avatar". "avatar_placeholder" is the legacy
     /// bundled photo deleted on owner order 2026-07-18 — a stranger's face
     /// leaked onto every avatarless character (and being landscape it blew up
@@ -4229,8 +4239,11 @@ private struct CompanionImage: View {
 
     var body: some View {
         if let cached = catalogAvatarFiles[companion.id] {
+            let seedAsset = Self.seedAsset(for: companion)
             if let url = cached.url {
-                CachedPublicAvatar(url: url, resolution: publicAvatarResolution ?? .portrait)
+                CachedPublicAvatar(url: url, resolution: publicAvatarResolution ?? .portrait, seedAsset: seedAsset)
+            } else if let seedAsset {
+                Image(seedAsset).resizable().scaledToFill()
             } else {
                 NeutralAvatarPlaceholder()
             }
@@ -4322,6 +4335,7 @@ private struct VeloraEditorialPortrait: View {
 private struct CachedPublicAvatar: View {
     let url: URL
     let resolution: PublicAvatarResolution
+    var seedAsset: String? = nil
     @State private var loaded: (url: URL, image: UIImage)?
 
     var body: some View {
@@ -4331,6 +4345,8 @@ private struct CachedPublicAvatar: View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let seedAsset {
+                Image(seedAsset).resizable().scaledToFill()
             } else {
                 NeutralAvatarPlaceholder()
             }
@@ -4755,7 +4771,9 @@ private struct DiscoverScreen: View {
     private var flagshipCards: [DiscoverCardEntry] {
         [FlagshipRole.vivienne, .sua, .odette].compactMap { role -> DiscoverCardEntry? in
             guard let profile = companions.first(where: { $0.flagship == role }) else { return nil }
-            if let file = avatarFiles[profile.id], file.url == nil { return nil }
+            if let file = avatarFiles[profile.id], file.url == nil, CompanionImage.seedAsset(for: profile) == nil {
+                return nil
+            }
             return serverCards?.first { $0.id == profile.id } ?? DiscoverCardEntry(profile: profile)
         }
     }
@@ -6670,6 +6688,8 @@ private struct CharacterDetailScreen: View {
             Button { onNavigate(.paywall) } label: {
                 Text("Upgrade")
                     .font(.system(size: 12, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .frame(height: 30)

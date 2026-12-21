@@ -12,7 +12,6 @@ struct ChatXAppMain: App {
 
     @UIApplicationDelegateAdaptor(VeloraAppDelegate.self) var appDelegate
     @State private var container: DependencyContainer = .live
-    @AppStorage("chatx.theme") private var themePref: ThemePref = .pureWhite
     @AppStorage(AgeGate.confirmedVersionKey) private var ageGateConfirmedVersion: Int = 0
     @AppStorage(ThirdPartyAIConsent.confirmedVersionKey) private var aiConsentVersion: Int = 0
     @Environment(\.scenePhase) private var scenePhase
@@ -24,7 +23,8 @@ struct ChatXAppMain: App {
     @State private var appleRecoveryFailed = false
 
     init() {
-        // 立刻同步主题到 UIKit，避免启动时深色闪屏
+        // All three RootView destinations use a dark interface. Keep the
+        // launch backdrop preference separate from system controls and input.
         let raw = UserDefaults.standard.string(forKey: "chatx.theme") ?? "pureWhite"
         let isWhite = raw == "pureWhite"
         // 设置窗口背景色，防止 SwiftUI 第一帧渲染前出现黑色/深色闪烁
@@ -32,10 +32,10 @@ struct ChatXAppMain: App {
             ? .white
             : UIColor(red: 0.063, green: 0.043, blue: 0.118, alpha: 1)
         UIWindow.appearance().backgroundColor = windowBg
-        UIWindow.appearance().overrideUserInterfaceStyle = isWhite ? .light : .dark
+        UIWindow.appearance().overrideUserInterfaceStyle = .dark
         if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             windowScene.windows.forEach {
-                $0.overrideUserInterfaceStyle = isWhite ? .light : .dark
+                $0.overrideUserInterfaceStyle = .dark
                 $0.backgroundColor = windowBg
             }
         }
@@ -61,7 +61,7 @@ struct ChatXAppMain: App {
                 .modifier(AppVersionGateModifier())
                 .modifier(DarkKeyboard())
                 .environment(\.dependencyContainer, container)
-                .preferredColorScheme(themePref == .pureWhite ? .light : .dark)
+                .preferredColorScheme(.dark)
                 .injectTheme()
                 .task(id: ageGateConfirmedVersion * 100 + aiConsentVersion) {
                     // Age gate + third-party AI consent first: no session,
