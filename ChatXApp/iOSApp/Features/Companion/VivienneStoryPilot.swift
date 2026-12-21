@@ -32,7 +32,7 @@ final class VivienneStoryPilot {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-VivienneStoryPilot") { return true }
         #endif
-        return digest("cohort", account: account).first! < 128
+        return Array(digest("cohort", account: account))[0] < 128
     }
 
     func canPlay(_ companion: CompanionProfile, account: String?) -> Bool {

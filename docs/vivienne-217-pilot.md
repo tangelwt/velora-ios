@@ -48,7 +48,7 @@ iOS 分组算法取 UTF-8 字符串 'velora:vivienne_217:v1:cohort:' 加网关�
 | public_encore | 已完成公开演出分支且相应共同选择仍有效 | A regular asked for Friday’s song. I already picked one. I’m leaving the piano open tonight. |
 | private_verse | 已完成打烊后分支且相应共同选择仍有效 | I wrote another verse on the drinks menu. I left your chair down when I closed. |
 
-后续事件可用共同选择记录确定路径。标题分别是 'Vivienne’s return to the stage' 和 'Vivienne’s first private performance'。记录 ID 用 'velora:vivienne_217:v1:choice:' 加小写账号 ID 的 SHA-256 前 16 字节生成，版本字节第 6 位高半字节设为 8，字节 8 的高两位设为二进制 10，偏移从 0 开始。暗号和日期把 choice 换成 signal 和 date。查找时同时校验账号、角色与记忆的类型，使用三条记录仍存在作为发送后续事件的前提。无需读取聊天正文或把用户自定义内容放进推送。
+后续事件可用共同选择记录确定路径。标题分别是 'Vivienne’s return to the stage' 和 'Vivienne’s first private performance'。记录 ID 用 'velora:vivienne_217:v1:choice:' 加小写账号 ID 的 SHA-256 前 16 字节生成，索引 6 的字节高四位设为 8，索引 8 的字节高两位设为二进制 10，索引从 0 开始。暗号和日期把 choice 换成 signal 和 date。查找时同时校验账号、角色与记忆的类型，使用三条记录仍存在作为发送后续事件的前提。无需读取聊天正文或把用户自定义内容放进推送。
 
 保持有效试用与 Pro 默认加入、角色停用、全局暂停、纯文字不收费。用既有账号级额度原子排队，24 小时全账号最多一条，每个角色相隔至少 48 小时，用户当地 23:00–07:00 静默。同一剧情事件按账号幂等。编排和 APNs 由后端与测试账号联调。客户端的聊天下方入口可以独立试玩，页面出现不计为服务端发送。
 
