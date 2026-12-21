@@ -14,7 +14,7 @@ extension View {
     }
 
     @ViewBuilder
-    func nativeGlassButton<Legacy: ButtonStyle>(
+    func nativeGlassButton<Legacy: PrimitiveButtonStyle>(
         circular: Bool = false,
         tint: Color = .black.opacity(0.25),
         legacy: Legacy
@@ -28,7 +28,7 @@ extension View {
     }
 
     @ViewBuilder
-    func nativeProminentGlassButton<Legacy: ButtonStyle>(
+    func nativeProminentGlassButton<Legacy: PrimitiveButtonStyle>(
         tint: Color,
         circular: Bool = false,
         legacy: Legacy
