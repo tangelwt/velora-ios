@@ -10127,7 +10127,7 @@ private struct ChatConvoScreen: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .modifier(ChatComposerGlass(shape: Circle()))
+                    .modifier(ChatComposerGlass(cornerRadius: 22))
                     .accessibilityLabel("Attach photo")
                     .transition(composerControlTransition)
                 }
@@ -10195,7 +10195,7 @@ private struct ChatConvoScreen: View {
         .padding(.leading, 16)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .modifier(ChatComposerGlass(shape: RoundedRectangle(cornerRadius: 28, style: .continuous)))
+        .modifier(ChatComposerGlass(cornerRadius: 28))
     }
 
     private var canSend: Bool {
@@ -10553,8 +10553,15 @@ private struct ChatConvoScreen: View {
     }
 }
 
-private struct ChatComposerGlass<Surface: InsettableShape>: ViewModifier {
-    let shape: Surface
+// Non-generic on purpose: the generic shape version made the type
+// checker fail to produce a diagnostic at the composer call site
+// (simulator build 2026-12-21). Corner radius covers both the capsule
+// field and the circular attach button.
+private struct ChatComposerGlass: ViewModifier {
+    let cornerRadius: CGFloat
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
 
     func body(content: Content) -> some View {
         Group {
