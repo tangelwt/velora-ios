@@ -53,7 +53,6 @@ struct ChatXAppMain: App {
         } catch {
             print("[AudioSession] Setup failed: \(error)")
         }
-
     }
 
     var body: some Scene {

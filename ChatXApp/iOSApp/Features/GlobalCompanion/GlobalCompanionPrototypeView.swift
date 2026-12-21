@@ -4417,8 +4417,6 @@ private final class PublicAvatarImageCache {
         await load.value
         return cachedPortrait(url)
     }
-
-
 }
 
 private actor PublicAvatarFiles {
@@ -4750,6 +4748,19 @@ private struct DiscoverScreen: View {
         serverCards?.first { $0.attribution?.companionID == id }
     }
 
+    // Only canonical flagship profiles from the visible catalog, never a
+    // similarly named UGC profile or an unrelated rotating recommendation.
+    @Environment(\.catalogAvatarFiles) private var avatarFiles
+
+    private var flagshipCards: [DiscoverCardEntry] {
+        [FlagshipRole.vivienne, .sua, .odette].compactMap { role -> DiscoverCardEntry? in
+            guard let profile = companions.first(where: { $0.flagship == role }) else { return nil }
+            if let file = avatarFiles[profile.id], file.url == nil { return nil }
+            return serverCards?.first { $0.id == profile.id } ?? DiscoverCardEntry(profile: profile)
+        }
+    }
+
+    /// Preserve the previous hero reservation for the lower feed's ranking and deduplication only.
     /// Older feeds and offline catalogs use the daily rotation of the first five cards.
     private var featuredCard: DiscoverCardEntry? {
         if let serverRotation {
@@ -4841,19 +4852,19 @@ private struct DiscoverScreen: View {
                 } else if isFiltering {
                     filteredResults
                 } else {
+                    let lineup = flagshipCards
+                    if !lineup.isEmpty {
+                        FlagshipStoryCarousel(cards: lineup, active: trackVisibility && !isSearchExpanded,
+                                              onChat: { onSelect($0, .chatconvo) },
+                                              isSaved: isSaved, onToggleSaved: onToggleSaved)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 18)
+                    }
                     if isVisible, let account = AccountLocalCache.accountID {
                         FlagshipContinueRow(companions: companions.filter { $0.flagship != nil }, runtime: runtime) { profile in
                             onSelect(DiscoverCardEntry(profile: profile), .chatconvo)
                         }
                         .id(account)
-                    }
-                    if let hero = featuredCard {
-                        VStack(alignment: .leading, spacing: 11) {
-                            sectionHeading("Featured")
-                            featuredHero(hero)
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 20)
                     }
                     filtersBar
                         .padding(.bottom, 12)
@@ -5155,133 +5166,6 @@ private struct DiscoverScreen: View {
         }
     }
 
-    /// Featured hero: square 1:1 photo card (redesign 2026-12-10). Tapping the
-    /// card opens the detail; Start chatting opens the chat; the glass
-    /// heart toggles the real favorite (same store as the detail screen).
-    private func featuredHero(_ card: DiscoverCardEntry) -> some View {
-        let companion = card.profile
-        return GeometryReader { geo in
-            ZStack(alignment: .bottomLeading) {
-                CompanionImage(companion: companion, publicAvatarResolution: .portrait)
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-                    .clipped()
-                // Bottom scrim (draft §1.3): 28% at top, clear 34–52%,
-                // 88% at 92%.
-                LinearGradient(
-                    stops: [
-                        .init(color: Color(hex: 0x0A040E).opacity(0.28), location: 0.0),
-                        .init(color: .clear, location: 0.34),
-                        .init(color: .clear, location: 0.52),
-                        .init(color: Color(hex: 0x0C0410).opacity(0.88), location: 0.92)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                // Single top glare (draft .glare, fix 2026-12-11 #9):
-                // one radial light in the top area, screen blend,
-                // 0.55 opacity. The violet bottom wash is gone — the
-                // draft hero has no violet light at all.
-                RadialGradient(
-                    colors: [Color(hex: 0xFFE1EE).opacity(0.5), .clear],
-                    center: UnitPoint(x: 0.3, y: 0.12),
-                    startRadius: 0,
-                    endRadius: 180
-                )
-                .blendMode(.screen)
-                .opacity(0.55)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("RECOMMENDED")
-                            .font(VeloraRedesign.sans(11, .heavy))
-                            .tracking(1.54)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 26)
-                            .background(VeloraRedesign.hotGradient, in: Capsule())
-                            .overlay(Capsule().stroke(Color(hex: 0xFFDCDC).opacity(0.6), lineWidth: 1))
-                        Spacer()
-                        if companion.isPremium {
-                            Text("Pro")
-                                .font(VeloraRedesign.sans(11, .bold))
-                                .foregroundStyle(VeloraRedesign.energyText)
-                                .padding(.horizontal, 10)
-                                .frame(height: 22)
-                                .background(VeloraRedesign.upgradeGradient, in: Capsule())
-                                .overlay(Capsule().fill(VeloraRedesign.topGloss))
-                                .overlay(Capsule().stroke(VeloraRedesign.glassRim, lineWidth: 0.75))
-                        }
-                    }
-                    Spacer()
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(companion.callName)
-                            .font(VeloraRedesign.display(44, .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Text("\(companion.age)")
-                            .font(VeloraRedesign.sans(15, .bold))
-                            .foregroundStyle(Color(hex: 0xFFD9E6))
-                    }
-                    Text(veloraContentLocalized(companion.subtitle))
-                        .font(VeloraRedesign.displayItalic(18.5, .medium))
-                        .foregroundStyle(Color(hex: 0xF3DFE9))
-                        .lineLimit(2)
-                    HStack(spacing: 7) {
-                        ForEach(Array(companion.personalityTags.prefix(2)), id: \.self) { tag in
-                            Text(veloraContentLocalized(tag))
-                                .font(VeloraRedesign.sans(11.5, .bold))
-                                .foregroundStyle(Color(hex: 0xFFEEF5))
-                                .lineLimit(1)
-                                .padding(.horizontal, 11)
-                                .frame(height: 28)
-                                .veloraGlass(in: Capsule())
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        Button { onSelect(card, .chatconvo) } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "bubble.left.fill")
-                                    .font(.system(size: 17, weight: .semibold))
-                                Text("Start chatting")
-                                    .font(VeloraRedesign.sans(15.5, .heavy))
-                            }
-                            .foregroundStyle(VeloraRedesign.ctaText)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .legacyButtonDecoration { label in
-                                label
-                                    .background(VeloraRedesign.ctaGradient, in: Capsule())
-                                    .overlay(Capsule().stroke(VeloraRedesign.border, lineWidth: 1))
-                                    .shadow(color: VeloraRedesign.shadowRose.opacity(0.55), radius: 24, x: 0, y: 10)
-                                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 32, x: 0, y: 18)
-                            }
-                        }
-                        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
-                        HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
-                    }
-                }
-                .padding(20)
-            }
-        }
-        .aspectRatio(1.0, contentMode: .fit)
-        .background(VeloraRedesign.card)
-        .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
-        // No purple halo behind the card (fix 2026-12-11 #9): the
-        // draft hero has no all-around glow — only the single top
-        // glare inside the photo. 1px white 16% inset border +
-        // deep shadow per draft .hero-card.
-        .overlay(
-            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-        )
-        .shadow(color: VeloraRedesign.shadowDeep.opacity(0.8), radius: 16, x: 0, y: 8)
-        .contentShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
-        .onTapGesture { onSelect(card, .detail) }
-        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
-            guard let attribution = card.attribution else { return [:] }
-            return [attribution: anchor]
-        }
-    }
-
     @State private var companionToDelete: CompanionProfile?
     @State private var showDeleteAlert = false
 
@@ -5390,6 +5274,153 @@ private struct DiscoverScreen: View {
 
 }
 
+/// A fixed lineup, independent of server slots, feed rotation and ranking.
+private struct FlagshipStoryCarousel: View {
+    let cards: [DiscoverCardEntry]
+    let active: Bool
+    let onChat: (DiscoverCardEntry) -> Void
+    let isSaved: (CompanionProfile) -> Bool
+    let onToggleSaved: (CompanionProfile) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @GestureState private var dragging = false
+    @State private var selectedID: String?
+    @State private var story: Destination?
+
+    private struct Destination: Identifiable {
+        let account: String
+        let companion: CompanionProfile
+        var id: String { companion.id }
+    }
+
+    private struct Rotation: Equatable {
+        let ids: [String]
+        let current: String
+        let running: Bool
+    }
+
+    private var rotation: Rotation {
+        let ids = cards.map(\.id)
+        let current = selectedID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first ?? ""
+        return Rotation(ids: ids, current: current,
+                        running: active && ids.count > 1 && !dragging && story == nil && !voiceOver && !reduceMotion)
+    }
+
+    var body: some View {
+        let state = rotation
+        TabView(selection: Binding(get: { state.current }, set: { selectedID = $0 })) {
+            ForEach(cards) { card in
+                if let role = card.profile.flagship {
+                    page(card, role: role)
+                        .tag(card.id)
+                }
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
+        .aspectRatio(1.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
+        .simultaneousGesture(DragGesture(minimumDistance: 6).updating($dragging) { _, value, _ in value = true })
+        .task(id: state) {
+            // Dragging, a page change, or leaving the foreground cancels the old timer.
+            guard state.running, let index = state.ids.firstIndex(of: state.current) else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.38)) {
+                selectedID = state.ids[(index + 1) % state.ids.count]
+            }
+        }
+        .sheet(item: $story) { destination in
+            SharedStorySheet(account: destination.account, companion: destination.companion)
+        }
+        .onChange(of: AccountLocalCache.accountID) { _, _ in story = nil }
+    }
+
+    private func enter(_ card: DiscoverCardEntry) {
+        let pilot = SharedStoryPilot.shared
+        guard let account = AccountLocalCache.accountID, pilot.canPlay(card.profile, account: account) else {
+            onChat(card)
+            return
+        }
+        pilot.open(card.profile, account: account, entry: .profile)
+        story = Destination(account: account, companion: card.profile)
+    }
+
+    private func title(for role: FlagshipRole) -> String {
+        switch role {
+        case .vivienne: String(localized: "2:17 A.M.")
+        case .sua: String(localized: "home.sua.title", defaultValue: "2:17 A.M. · Half a Beat")
+        case .odette: role.script.title
+        }
+    }
+
+    private func page(_ card: DiscoverCardEntry, role: FlagshipRole) -> some View {
+        let companion = card.profile
+        return GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                Button { onChat(card) } label: {
+                    CompanionImage(companion: companion, publicAvatarResolution: .portrait)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                        .clipped()
+                        .overlay {
+                            LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.84)],
+                                           startPoint: .center, endPoint: .bottom)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(companion.callName))
+                .accessibilityIdentifier(role.screenID + ".home.chat")
+                VStack {
+                    HStack {
+                        Spacer()
+                        HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
+                    }
+                    Spacer()
+                    HStack(alignment: .bottom, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(companion.callName)
+                                .font(VeloraRedesign.display(39, .semibold))
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                            Text(title(for: role))
+                                .font(VeloraRedesign.sans(17, .semibold))
+                                .lineLimit(2).minimumScaleFactor(0.84)
+                        }
+                        .foregroundStyle(.white)
+                        .allowsHitTesting(false)
+                        Spacer(minLength: 0)
+                        Button { enter(card) } label: {
+                            HStack(spacing: 7) {
+                                Text("Enter").lineLimit(1)
+                                Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
+                            }
+                            .font(VeloraRedesign.sans(15, .bold))
+                            .foregroundStyle(VeloraRedesign.ctaText)
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 30)
+                            .legacyButtonDecoration { label in
+                                label.padding(.horizontal, 14).frame(height: 44)
+                                    .background(VeloraRedesign.ctaGradient, in: Capsule())
+                            }
+                        }
+                        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
+                        .fixedSize()
+                        .accessibilityLabel(Text(title(for: role)))
+                        .accessibilityIdentifier(role.screenID + ".home.story")
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 42)
+            }
+        }
+        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
+            guard card.id == rotation.current, let attribution = card.attribution else { return [:] }
+            return [attribution: anchor]
+        }
+    }
+}
+
 /// Glass heart on the featured hero — backed by the real favorites store
 /// (runtime.isSaved / toggleSaved), same as the detail screen.
 private struct HeroLikeButton: View {
@@ -5406,11 +5437,12 @@ private struct HeroLikeButton: View {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(liked ? Color(hex: 0xFF7BA4) : .white)
-                .frame(width: 52, height: 52)
-                .veloraGlass(in: Circle())
-                .shadow(color: liked ? VeloraRedesign.shadowRose.opacity(0.5) : VeloraRedesign.shadowViolet.opacity(0.4), radius: 12, x: 0, y: 4)
+                .legacyButtonDecoration { label in
+                    label.frame(width: 44, height: 44).veloraGlass(in: Circle())
+                }
         }
-        .buttonStyle(VeloraPressButtonStyle())
+        .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
+        .accessibilityLabel("Favorite")
         .onAppear { liked = isSaved(profile) }
     }
 }

@@ -7,6 +7,10 @@ on:
         description: Run Swift tests and check the iOS simulator build without archiving
         type: boolean
         default: false
+      skip_screenshots:
+        description: Skip the extra flagship simulator screenshot run during tests
+        type: boolean
+        default: false
       upload_testflight:
         description: Upload to internal TestFlight
         type: boolean
@@ -85,24 +89,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Test all shared stories and capture simulator screens
+      - name: Test all shared stories
         if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-flagship-three' }}
-        env:
-          SCREEN_BUILD: ${{ inputs.build_number }}
         run: |
           swift test --package-path Packages/ChatXCore --filter 'FlagshipStoryTests|VivienneStoryTests|CompanionMemoryTests'
-          if [[ "$SCREEN_BUILD" == "26" ]]; then
-            bash ci/ui26-screens.sh "$RUNNER_TEMP/flagship-screens"
-          else
-            bash ci/flagship-screens.sh "$RUNNER_TEMP/flagship-screens"
-          fi
+
+      - name: Capture flagship simulator screens
+        if: ${{ inputs.tests_only && !inputs.skip_screenshots && github.ref == 'refs/heads/codex/velora-flagship-three' }}
+        run: bash ci/flagship-screens.sh "$RUNNER_TEMP/flagship-screens"
 
       - name: Save flagship simulator screenshots
-        if: ${{ always() && inputs.tests_only && github.ref == 'refs/heads/codex/velora-flagship-three' }}
+        if: ${{ inputs.tests_only && !inputs.skip_screenshots && github.ref == 'refs/heads/codex/velora-flagship-three' }}
         uses: actions/upload-artifact@v4
         with:
           name: flagship-screens
-          path: ${{ runner.temp }}/flagship-screens/
+          path: ${{ runner.temp }}/flagship-screens/*.png
           if-no-files-found: error
           retention-days: 7
 
