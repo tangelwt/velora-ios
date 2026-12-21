@@ -7,6 +7,11 @@ final class PhotoRequestIntentTests: XCTestCase {
         let requests = [
             "想看看你今天早上刚起床的样子",
             "发一张你现在穿这套衣服的照片给我",
+            "发张照片给我",
+            "再来一张",
+            "全身照",
+            "想看你的照片",
+            "give me your photos babe",
             "Show me what you looked like at the beach yesterday",
             "지금 네 모습을 사진으로 보여줘",
             "子どもの頃の姿を見せて",
@@ -21,6 +26,10 @@ final class PhotoRequestIntentTests: XCTestCase {
     func test_rejects_normal_chat_and_non_visual_uses_of_see() {
         let messages = [
             "你今天过得怎么样？",
+            // Regression (owner report 2026-12-21): framing words and
+            // past-tense photo mentions are not requests.
+            "全身都酸，今天累坏了",
+            "昨天看了你的照片，挺好看的",
             "你现在在做什么？",
             "我想看你说的那部电影",
             "I miss you. What are you doing?",

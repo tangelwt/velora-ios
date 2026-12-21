@@ -100,11 +100,16 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
             let companionId: String
             enum CodingKeys: String, CodingKey { case companionId = "companion_id" }
         }
-        let _: ReportEnvelope = try await post(
+        let envelope: ReportEnvelope = try await post(
             path: "v1/companions/chatted/delete",
             body: Request(companionId: companionId),
             acceptedStatusCodes: [200]
         )
+        // HTTP 200 with a non-zero envelope code is a server-side failure,
+        // not a successful delete (owner report 2026-12-21).
+        guard envelope.code == 0 else {
+            throw CreatorCompanionError.backend("code=\(envelope.code)")
+        }
     }
 
     public func report(_ request: CompanionReportRequest) async throws {

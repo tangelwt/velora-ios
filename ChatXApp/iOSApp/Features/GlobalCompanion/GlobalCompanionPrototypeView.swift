@@ -2288,7 +2288,30 @@ private final class VeloraRuntimeState {
     /// delete in Chats). Owner 2026-12-21: deletion also clears the
     /// server-side relationship (usage, memories, tombstone) so web and
     /// phone agree; re-chatting revives it server-side.
-    func deleteConversation(for companion: CompanionProfile) {
+    /// Server first, local second (owner report 2026-12-21): the dialog
+    /// promises memories are cleared on every device, so a failed server
+    /// delete must keep the local conversation and ask for a retry
+    /// instead of silently pretending it worked.
+    func deleteConversation(for companion: CompanionProfile) async {
+        if let service = container?.creatorCompanionService {
+            let account = BackendAuth.sessionUserID
+            guard let account else {
+                statusMessage = String(localized: "Couldn't delete this conversation. Check your connection and try again.")
+                return
+            }
+            do {
+                try await service.deleteChattedCompanion(companionId: companion.id)
+            } catch {
+                if account == BackendAuth.sessionUserID {
+                    statusMessage = String(localized: "Couldn't delete this conversation. Check your connection and try again.")
+                }
+                return
+            }
+            // Account switched while the request was in flight: the server
+            // delete belonged to the old account; never clear the new
+            // account's local data.
+            guard account == BackendAuth.sessionUserID else { return }
+        }
         if let modelContext, let scope = AccountLocalCache.memoryNamespace(for: companion) {
             do {
                 let items = try modelContext.fetch(StoredMemoryItem.recentDescriptor(namespace: scope))
@@ -2296,14 +2319,6 @@ private final class VeloraRuntimeState {
             } catch {
                 statusMessage = String(localized: "Couldn't save changes on this device.")
                 return
-            }
-        }
-        if let service = container?.creatorCompanionService {
-            let companionID = companion.id
-            let account = BackendAuth.sessionUserID
-            Task {
-                guard let account, account == BackendAuth.sessionUserID else { return }
-                try? await service.deleteChattedCompanion(companionId: companionID)
             }
         }
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
@@ -9057,8 +9072,10 @@ private struct ChatListScreen: View {
         .alert("Delete this conversation?", isPresented: $showDeleteAlert) {
             Button("Delete", role: .destructive) {
                 if let companion = pendingDelete {
-                    runtime.deleteConversation(for: companion)
-                    refreshToken = UUID()
+                    Task {
+                        await runtime.deleteConversation(for: companion)
+                        refreshToken = UUID()
+                    }
                 }
                 pendingDelete = nil
             }
@@ -12203,7 +12220,7 @@ private struct OutOfEnergyNotice: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(VeloraPalette.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Voice allowance used up")
+                    Text("Not enough Energy")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                     Text("Top up Energy to keep talking")
