@@ -9863,7 +9863,8 @@ private struct ChatConvoScreen: View {
     @ViewBuilder
     private func vivienneInvitation(_ entry: VivienneStoryPilot.Entry) -> some View {
         if allowsChat, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
-           runtime.hasCompletedTextChat(for: companion), storyPilot.story(for: account).completedAt == nil {
+           entry == .proactive || runtime.hasCompletedTextChat(for: companion),
+           storyPilot.story(for: account).completedAt == nil {
             Button {
                 isMessageFieldFocused = false
                 storyPilot.open(companion, account: account, entry: entry)

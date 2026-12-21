@@ -27,8 +27,8 @@ struct VivienneStoryView: View {
                 .frame(maxWidth: 540, alignment: .leading)
                 .padding(20)
                 .frame(maxWidth: .infinity)
-                .id(story.completedAt != nil ? "ending" : story.branch?.rawValue ?? "opening")
             }
+            .id(story.completedAt != nil ? "ending" : story.branch?.rawValue ?? "opening")
             .navigationTitle("The 2:17 A.M. Message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -70,26 +70,33 @@ struct VivienneStoryView: View {
         }
     }
 
+    @ViewBuilder
     private var signalChoices: some View {
-        DisclosureGroup(isExpanded: Binding(get: { savedSignal == nil || writingSignal }, set: { writingSignal = $0 })) {
-            VStack(alignment: .leading, spacing: 10) {
-                signalOption("I miss you", value: String(localized: "I miss you"), option: .miss)
-                signalOption("Don’t go yet", value: String(localized: "Don’t go yet"), option: .stay)
-                signalOption("Come back to this seat tomorrow", value: String(localized: "Come back to this seat tomorrow"), option: .tomorrow)
-                TextField("Write your own meaning", text: $customSignal, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...3)
-                    .accessibilityIdentifier("vivienne217.signal.custom")
-                Button("Set our signal") {
-                    saveSignal(customSignal, .custom)
-                    writingSignal = false
-                }
-                .disabled(VivienneStory.signal(customSignal) == nil)
-                Text("80 characters or fewer.").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.top, 12)
-        } label: {
+        if savedSignal == nil {
             Text("What should three knocks mean?").font(.headline)
+            signalInputs
+        } else {
+            DisclosureGroup("Change the meaning", isExpanded: $writingSignal) {
+                signalInputs.padding(.top, 12)
+            }
+        }
+    }
+
+    private var signalInputs: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            signalOption("I miss you", value: String(localized: "I miss you"), option: .miss)
+            signalOption("Don’t go yet", value: String(localized: "Don’t go yet"), option: .stay)
+            signalOption("Come back to this seat tomorrow", value: String(localized: "Come back to this seat tomorrow"), option: .tomorrow)
+            TextField("Write your own meaning", text: $customSignal, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(1...3)
+                .accessibilityIdentifier("vivienne217.signal.custom")
+            Button("Set our signal") {
+                saveSignal(customSignal, .custom)
+                writingSignal = false
+            }
+            .disabled(VivienneStory.signal(customSignal) == nil)
+            Text("80 characters or fewer.").font(.caption).foregroundStyle(.secondary)
         }
     }
 
