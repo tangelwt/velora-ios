@@ -22,6 +22,17 @@ struct GlobalCompanionPrototypeRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var screen: VeloraScreen = .discover
     @State private var activeTab: VeloraTab = .discover
+    /// Tab screens stay mounted once visited (like a native TabView), so
+    /// switching tabs is a visibility flip instead of a full rebuild of
+    /// the destination screen on the tap frame.
+    @State private var visitedTabs: Set<VeloraTab> = [.discover]
+    /// Bumped on account change so retained tab screens drop the previous
+    /// account's in-memory state instead of carrying it across.
+    @State private var tabSessionID = UUID()
+    /// Bumped when the create wizard finishes or is backed out of, so the
+    /// retained Create tab starts fresh next time instead of showing the
+    /// completed draft. Switching tabs away and back keeps the draft.
+    @State private var createSessionID = UUID()
     @State private var conversationIndex = ConversationIndex()
     @State private var selectedCompanion: CompanionProfile = CompanionProfile.officialDiscover[0]
     @State private var discoverAttribution: DiscoverAttribution?
@@ -81,17 +92,6 @@ struct GlobalCompanionPrototypeRootView: View {
         return roles.map { $0.companion.catalogProfile(owned: owned[$0.companion.id]) }
     }
 
-    private var catalogAvatarFiles: [String: CatalogAvatarFile] {
-        let owned = ownedPublicProfiles
-        return (runtime.visibleCatalogRoles ?? []).reduce(into: [:]) { files, role in
-            let avatar = CatalogAvatarFile(url: role.avatarHash.flatMap { runtime.catalogSnapshot?.avatarFiles[$0] })
-            files[role.companion.id] = avatar
-            files["pub-\(role.companion.id)"] = avatar
-            if role.companion.isOfficial { files["official-\(role.companion.id)"] = avatar }
-            if let id = owned[role.companion.id]?.id { files[id] = avatar }
-        }
-    }
-
     private var companions: [CompanionProfile] {
         if let serverCatalogProfiles {
             return serverCatalogProfiles + localCompanions.filter { $0.isUserCreated && !$0.isPubliclyVisible }
@@ -109,13 +109,13 @@ struct GlobalCompanionPrototypeRootView: View {
         return localCompanionsForDisplay + community
     }
 
-    private var serverDiscoverCards: [DiscoverCardEntry]? {
+    private func serverDiscoverCards(displayLocal: [CompanionProfile]) -> [DiscoverCardEntry]? {
         guard runtime.catalogSnapshot == nil, let feed = runtime.discoverFeed else { return nil }
         let officials = Dictionary(
             localCompanions.filter { $0.isOfficial && !$0.isUserCreated }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let owned = Dictionary(localCompanionsForDisplay.compactMap { profile -> (String, CompanionProfile)? in
+        let owned = Dictionary(displayLocal.compactMap { profile -> (String, CompanionProfile)? in
             guard profile.isUserCreated, case let .published(_, publicID, _) = profile.publishState else { return nil }
             return (publicID, profile)
         }, uniquingKeysWith: { first, _ in first })
@@ -156,8 +156,89 @@ struct GlobalCompanionPrototypeRootView: View {
         )
     }
 
+    /// Everything the root body needs from the catalog, computed once per
+    /// body pass. These used to be separate computed properties that the
+    /// body (and the screens it builds) accessed repeatedly, so one tab
+    /// switch re-mapped the whole catalog several times on the main
+    /// thread before the first frame could render.
+    private struct RootDerived {
+        let companions: [CompanionProfile]
+        let chatProfileCompanions: [CompanionProfile]
+        let chatCompanions: [CompanionProfile]
+        let serverCatalogProfiles: [CompanionProfile]?
+        let serverCards: [DiscoverCardEntry]?
+        let catalogAvatarFiles: [String: CatalogAvatarFile]
+        let publicCompanionsByID: [String: PublicCompanionDTO]
+        let serverSlots: [String: DiscoverFeedItem.Slot]
+    }
+
+    private func makeDerived() -> RootDerived {
+        let owned = ownedPublicProfiles
+        let roles = runtime.visibleCatalogRoles
+        let serverProfiles = roles?.map { $0.companion.catalogProfile(owned: owned[$0.companion.id]) }
+        let displayLocal = localCompanionsForDisplay
+        let all: [CompanionProfile]
+        if let serverProfiles {
+            all = serverProfiles + localCompanions.filter { $0.isUserCreated && !$0.isPubliclyVisible }
+        } else {
+            let localPublicIDs = Set((localCompanions + CompanionProfile.officialDiscover).compactMap { companion -> String? in
+                guard case let .published(_, publicID, _) = companion.publishState else { return nil }
+                return publicID
+            })
+            let reportedIDs = ReportedCompanionStore.ids()
+            let community = runtime.publicCompanions
+                .filter { !$0.isOfficial && !localPublicIDs.contains($0.id) && !reportedIDs.contains($0.id) }
+                .map(\.asProfile)
+            all = displayLocal + community
+        }
+        let knownIDs = Set(all.map(\.id))
+        let chatProfiles = all + proactive.chattedCompanions.filter {
+            guard !knownIDs.contains($0.id) else { return false }
+            if runtime.catalogSnapshot == nil { return true }
+            return !$0.isOfficial && !$0.isPubliclyVisible && !$0.id.hasPrefix("pub-")
+        }
+        let chatKnownIDs = Set(chatProfiles.map(\.id))
+        let archived = proactive.preferences?.inboxCompanions.compactMap { role -> CompanionProfile? in
+            guard !chatKnownIDs.contains(role.id), let name = role.name else { return nil }
+            return CompanionProfile(
+                id: role.id, displayName: name, age: 0, subtitle: "", relationshipStyle: "", personalityTags: [], hobbies: [],
+                systemPromptProfile: "", imageName: "avatar_placeholder", roomScene: "", voiceId: "",
+                isOfficial: false, isUserCreated: false, isPremium: false
+            )
+        } ?? []
+        let availableIDs = chatKnownIDs.union(archived.map(\.id))
+        let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
+        let host = CompanionProfile.liveHost.id
+        let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
+        let chat = (chatProfiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+        let avatarFiles = (roles ?? []).reduce(into: [String: CatalogAvatarFile]()) { files, role in
+            let avatar = CatalogAvatarFile(url: role.avatarHash.flatMap { runtime.catalogSnapshot?.avatarFiles[$0] })
+            files[role.companion.id] = avatar
+            files["pub-\(role.companion.id)"] = avatar
+            if role.companion.isOfficial { files["official-\(role.companion.id)"] = avatar }
+            if let id = owned[role.companion.id]?.id { files[id] = avatar }
+        }
+        return RootDerived(
+            companions: all,
+            chatProfileCompanions: chatProfiles,
+            chatCompanions: chat,
+            serverCatalogProfiles: serverProfiles,
+            serverCards: serverDiscoverCards(displayLocal: displayLocal),
+            catalogAvatarFiles: avatarFiles,
+            publicCompanionsByID: Dictionary(
+                (roles?.map(\.companion) ?? runtime.publicCompanions).map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            ),
+            serverSlots: Dictionary(
+                runtime.discoverFeed?.items.map { ($0.id, $0.slot) } ?? [],
+                uniquingKeysWith: { first, _ in first }
+            )
+        )
+    }
+
     var body: some View {
-        let ids = chatCompanions.map(\.id)
+        let derived = makeDerived()
+        let ids = derived.chatCompanions.map(\.id)
         let request = conversationRequest(ids: ids)
         let index = request?.account == conversationIndex.account
             ? conversationIndex : ConversationIndex(isLoading: request?.account != nil)
@@ -170,14 +251,57 @@ struct GlobalCompanionPrototypeRootView: View {
 
             VStack(spacing: 0) {
                 ZStack {
-                    if keepsDiscoverMounted {
-                        discoverScreen
-                            .opacity(isDiscoverVisible ? 1 : 0)
-                            .allowsHitTesting(isDiscoverVisible)
-                            .accessibilityHidden(!isDiscoverVisible)
+                    // Visited tab screens stay mounted and frozen while
+                    // hidden (RetainedTabScreen), so a tab switch only
+                    // flips visibility. Non-tab screens (detail, chat,
+                    // live, ...) still build on demand above them.
+                    if visitedTabs.contains(.discover) {
+                        RetainedTabScreen(isVisible: isDiscoverVisible) {
+                            discoverScreen(derived)
+                        }
+                        .equatable()
+                        .id("discover-\(tabSessionID)")
                     }
-                    if !isDiscoverVisible {
-                        screenContent(index: index)
+                    if visitedTabs.contains(.chatlist) {
+                        RetainedTabScreen(isVisible: screen == .chatlist) {
+                            ChatListScreen(
+                                companions: derived.chatCompanions,
+                                index: index,
+                                runtime: runtime,
+                                onNavigate: goTo,
+                                onSelectCompanion: { selectedCompanion = $0 }
+                            )
+                        }
+                        .equatable()
+                        .id("chatlist-\(tabSessionID)")
+                    }
+                    if visitedTabs.contains(.create) {
+                        RetainedTabScreen(isVisible: screen == .createCompanion) {
+                            CreateCompanionScreen(
+                                runtime: runtime,
+                                onBack: goBack,
+                                onSave: saveCreatedCompanion
+                            )
+                        }
+                        .equatable()
+                        .id("create-\(tabSessionID)-\(createSessionID)")
+                    }
+                    if visitedTabs.contains(.me) {
+                        RetainedTabScreen(isVisible: screen == .me) {
+                            MeScreen(
+                                runtime: runtime,
+                                companions: derived.companions,
+                                index: index,
+                                unreadCount: index.unreadCount,
+                                onNavigate: goTo,
+                                onSelectCompanion: { selectedCompanion = $0 }
+                            )
+                        }
+                        .equatable()
+                        .id("me-\(tabSessionID)")
+                    }
+                    if !isTabScreen {
+                        screenContent(index: index, derived: derived)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -197,7 +321,7 @@ struct GlobalCompanionPrototypeRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
-        .environment(\.catalogAvatarFiles, catalogAvatarFiles)
+        .environment(\.catalogAvatarFiles, derived.catalogAvatarFiles)
         .preferredColorScheme(.dark)
         .alert("A gift for you", isPresented: nativeWelcomeGiftPresented) {
             Button("Start exploring", action: dismissWelcomeGift)
@@ -255,7 +379,7 @@ struct GlobalCompanionPrototypeRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreFavorites)) { _ in
             runtime.reloadSavedCompanionIDs()
         }
-        .onChange(of: serverCatalogProfiles) { previous, updated in
+        .onChange(of: derived.serverCatalogProfiles) { previous, updated in
             guard let updated, let catalog = runtime.catalogSnapshot else { return }
             if let current = updated.first(where: { $0.id == selectedCompanion.id }) {
                 selectedCompanion = current
@@ -280,6 +404,9 @@ struct GlobalCompanionPrototypeRootView: View {
         }
         .onChange(of: screen) { _, screen in
             if screen != .chatconvo { proactiveExplanationCompanionID = nil }
+            if let tab = VeloraTab(screen: screen), tab != .live {
+                visitedTabs.insert(tab)
+            }
         }
         .task(id: isDiscoverVisible) {
             // Wait for Discover to reopen before replacing an expired rotation.
@@ -364,35 +491,30 @@ struct GlobalCompanionPrototypeRootView: View {
         screen == .detail && detailReturnTo == .discover && activeTab == .discover
     }
 
-    private var keepsDiscoverMounted: Bool {
-        // Retain the scrolled feed during common tab switches. A hidden feed
-        // already suspends its carousel, search focus and impression tracking.
-        showTabBar || isDetailFromDiscover
+    /// Screens hosted by the retained tab layer. Live is excluded on
+    /// purpose: leaving it must end the call (onDisappear), so it is
+    /// built on demand like the other non-tab screens.
+    private var isTabScreen: Bool {
+        screen == .discover || screen == .chatlist || screen == .createCompanion || screen == .me
     }
 
-    private var discoverScreen: some View {
+    private func discoverScreen(_ derived: RootDerived) -> some View {
         let offlineSeedIDs = Set(CompanionProfile.officialDiscover.prefix(4).map(\.id))
-        let offlineProfiles = companions.filter { !$0.isOfficial || offlineSeedIDs.contains($0.id) }
+        let offlineProfiles = derived.companions.filter { !$0.isOfficial || offlineSeedIDs.contains($0.id) }
         return DiscoverScreen(
             runtime: runtime,
-            companions: serverCatalogProfiles ?? (runtime.legacyFeedUnavailable ? offlineProfiles : companions),
+            companions: derived.serverCatalogProfiles ?? (runtime.legacyFeedUnavailable ? offlineProfiles : derived.companions),
             isLoadingCatalog: runtime.waitingForCatalogFirstPage,
-            serverCards: serverDiscoverCards,
+            serverCards: derived.serverCards,
             serverRotation: runtime.discoverFeed?.rotation,
             companionStats: runtime.companionStats,
-            publicCompanionsByID: Dictionary(
-                (runtime.visibleCatalogRoles?.map(\.companion) ?? runtime.publicCompanions).map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            ),
+            publicCompanionsByID: derived.publicCompanionsByID,
             isPro: runtime.tier == .pro && !runtime.isTrialPro,
             energyBalance: runtime.coinBalance,
             /// Server slot per feed item id (hot/new/curated/ranked) — the
             /// redesign hero + showcase are grouped by slot. DiscoverCardEntry
             /// itself carries no slot, so the map travels alongside it.
-            serverSlots: Dictionary(
-                runtime.discoverFeed?.items.map { ($0.id, $0.slot) } ?? [],
-                uniquingKeysWith: { first, _ in first }
-            ),
+            serverSlots: derived.serverSlots,
             isSaved: { runtime.isSaved($0) },
             onToggleSaved: { runtime.toggleSaved($0) },
             isVisible: isDiscoverVisible,
@@ -420,7 +542,7 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     @ViewBuilder
-    private func screenContent(index: ConversationIndex) -> some View {
+    private func screenContent(index: ConversationIndex, derived: RootDerived) -> some View {
         switch screen {
         case .discover:
             EmptyView()
@@ -526,7 +648,7 @@ struct GlobalCompanionPrototypeRootView: View {
                     if runtime.catalogSnapshot != nil,
                        case let .published(_, id, _) = profile.publishState,
                        let owned = ownedPublicProfiles[id],
-                       let canonical = serverCatalogProfiles?.first(where: { $0.id == owned.id }) {
+                       let canonical = derived.serverCatalogProfiles?.first(where: { $0.id == owned.id }) {
                         selectedCompanion = canonical
                     } else {
                         selectedCompanion = profile
@@ -534,22 +656,11 @@ struct GlobalCompanionPrototypeRootView: View {
                     goTo(.detail)
                 }
             )
-        case .createCompanion:
-            CreateCompanionScreen(
-                runtime: runtime,
-                onBack: goBack,
-                onSave: saveCreatedCompanion
-            )
-        case .chatlist:
-            ChatListScreen(
-                companions: chatCompanions,
-                index: index,
-                runtime: runtime,
-                onNavigate: goTo,
-                onSelectCompanion: { selectedCompanion = $0 }
-            )
+        case .createCompanion, .chatlist, .me:
+            // Hosted by the retained tab layer in body.
+            EmptyView()
         case .chatconvo:
-            let profile = chatProfileCompanions.first { $0.id == selectedCompanion.id }
+            let profile = derived.chatProfileCompanions.first { $0.id == selectedCompanion.id }
             ChatConvoScreen(
                 companion: profile ?? selectedCompanion,
                 runtime: runtime,
@@ -567,7 +678,7 @@ struct GlobalCompanionPrototypeRootView: View {
             // Live always hosts Ivy — the single dedicated live girl (owner
             // decision 2026-07-16), regardless of which companion was selected.
             Live2DRoomScreen(
-                companion: serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
+                companion: derived.serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
                 runtime: runtime, onBack: goBack, onNavigate: goTo,
                 tabBar: VeloraTabBar(active: .live, unreadCount: index.unreadCount, onChange: handleTabChange)
             )
@@ -582,7 +693,7 @@ struct GlobalCompanionPrototypeRootView: View {
             CreditsStoreScreen(runtime: runtime, onBack: goBack)
         case .savedCompanions:
             SavedCompanionsScreen(
-                companions: runtime.savedCompanions(from: companions),
+                companions: runtime.savedCompanions(from: derived.companions),
                 onBack: goBack,
                 onSelect: { companion in
                     selectedCompanion = companion
@@ -591,7 +702,7 @@ struct GlobalCompanionPrototypeRootView: View {
             )
         case .myCreations:
             MyCreationsScreen(
-                companions: (serverCatalogProfiles == nil ? companions : localCompanions).filter(\.isUserCreated),
+                companions: (derived.serverCatalogProfiles == nil ? derived.companions : localCompanions).filter(\.isUserCreated),
                 onBack: goBack,
                 onSelect: { companion in
                     selectedCompanion = companion
@@ -605,18 +716,9 @@ struct GlobalCompanionPrototypeRootView: View {
             MemoryCenterScreen(companion: selectedCompanion,
                                namespace: AccountLocalCache.memoryNamespace(for: selectedCompanion), onBack: goBack)
         case .accountSettings:
-            AccountSettingsScreen(runtime: runtime, companions: chatProfileCompanions, onBack: goBack)
+            AccountSettingsScreen(runtime: runtime, companions: derived.chatProfileCompanions, onBack: goBack)
         case .profile:
             ProfileScreen(runtime: runtime, onBack: goBack)
-        case .me:
-            MeScreen(
-                runtime: runtime,
-                companions: companions,
-                index: index,
-                unreadCount: index.unreadCount,
-                onNavigate: goTo,
-                onSelectCompanion: { selectedCompanion = $0 }
-            )
         }
     }
 
@@ -680,6 +782,9 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private func handleTabChange(_ tab: VeloraTab) {
+        // Retained tab screens keep their focus state while hidden; drop
+        // the keyboard explicitly so it cannot stay up over the new tab.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         discoverAttribution = nil
         if tab == .live {
             liveReturnTo = .discover
@@ -719,6 +824,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 activeTab = tab
             }
         case .createCompanion, .publicMarket:
+            if screen == .createCompanion { createSessionID = UUID() }
             screen = .discover
             activeTab = .discover
         case .chatconvo:
@@ -890,6 +996,10 @@ private extension GlobalCompanionPrototypeRootView {
     /// resolving to a different account): drop every in-memory copy of the
     /// previous account's private data and reload under the new namespace.
     func handleAccountChange() {
+        tabSessionID = UUID()
+        createSessionID = UUID()
+        visitedTabs = [.discover]
+        if let tab = VeloraTab(screen: screen), tab != .live { visitedTabs.insert(tab) }
         conversationIndex = ConversationIndex()
         migrateLegacyPrivateDataIfNeeded()
         loadUserCreatedCompanions()
@@ -970,6 +1080,7 @@ private extension GlobalCompanionPrototypeRootView {
         userCreated.append(profile)
         try? AccountLocalCache.profileStore().saveUserCreatedProfiles(userCreated)
         loadUserCreatedCompanions()
+        createSessionID = UUID()
         selectedCompanion = profile
         detailReturnTo = .discover
         screen = .detail
@@ -3925,6 +4036,27 @@ private struct RootTabBar: View {
     }
 }
 
+/// A tab screen that stays mounted after its first visit. While hidden
+/// it compares equal to itself, so SwiftUI skips re-evaluating its body
+/// when the root view refreshes for another tab — switching tabs flips
+/// visibility instead of rebuilding the destination (and re-running its
+/// layout, image tasks and on-appear work) on the tap frame.
+private struct RetainedTabScreen<Content: View>: View, Equatable {
+    let isVisible: Bool
+    @ViewBuilder let content: () -> Content
+
+    static func == (lhs: RetainedTabScreen, rhs: RetainedTabScreen) -> Bool {
+        !lhs.isVisible && !rhs.isVisible
+    }
+
+    var body: some View {
+        content()
+            .opacity(isVisible ? 1 : 0)
+            .allowsHitTesting(isVisible)
+            .accessibilityHidden(!isVisible)
+    }
+}
+
 private struct VeloraTabBar: View {
     let active: VeloraTab
     let unreadCount: Int
@@ -4752,6 +4884,7 @@ private struct DiscoverScreen: View {
     /// (redesign 2026-12-10 — typing filters immediately, the old
     /// submit-only behaviour is gone).
     @State private var submittedQuery = ""
+    @State private var searchDebounceTask: Task<Void, Never>?
 
     private var isFiltering: Bool {
         filters.isActive || !submittedQuery.isEmpty
@@ -4899,8 +5032,8 @@ private struct DiscoverScreen: View {
     }
 
     /// Skip cards already shown as the hero or in the showcase.
-    private var gridCards: [DiscoverCardEntry] {
-        let pinned = Set([featuredCard?.id].compactMap { $0 } + showcaseCards.map(\.id))
+    private func gridCards(showcase: [DiscoverCardEntry]) -> [DiscoverCardEntry] {
+        let pinned = Set([featuredCard?.id].compactMap { $0 } + showcase.map(\.id))
         return feedCards.filter { !pinned.contains($0.id) }
     }
 
@@ -4909,19 +5042,31 @@ private struct DiscoverScreen: View {
             LazyVStack(spacing: 0) {
                 stickyHeader
                 // Search field only after the top-bar search button opens it
-                // (redesign 2026-12-10) — no persistent search box.
-                if isSearchExpanded {
-                    searchBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
-                }
+                // (redesign 2026-12-10) — no persistent search box. It stays
+                // mounted but collapsed, so opening it does not pay
+                // UISearchBar creation + first-responder setup on the tap
+                // frame that also raises the keyboard.
+                searchBar
+                    .frame(height: isSearchExpanded ? 44 : 0)
+                    .opacity(isSearchExpanded ? 1 : 0)
+                    .allowsHitTesting(isSearchExpanded)
+                    .accessibilityHidden(!isSearchExpanded)
+                    .clipped()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, isSearchExpanded ? 12 : 0)
                 if isLoadingCatalog {
                     catalogSkeleton
                         .padding(.horizontal, 18)
                 } else if isFiltering {
                     filteredResults
                 } else {
+                    // Computed once: these groups used to be re-derived
+                    // several times per body pass (showcase alone three
+                    // times), which is exactly the frame that also has to
+                    // insert the search bar and raise the keyboard.
                     let lineup = flagshipCards
+                    let showcase = showcaseCards
+                    let grid = gridCards(showcase: showcase)
                     if !lineup.isEmpty {
                         FlagshipStoryCarousel(cards: lineup, active: trackVisibility && !isSearchExpanded,
                                               onChat: { onSelect($0, .chatconvo) },
@@ -4931,19 +5076,19 @@ private struct DiscoverScreen: View {
                     }
                     filtersBar
                         .padding(.bottom, 12)
-                    if !showcaseCards.isEmpty {
-                        showcaseSection
+                    if !showcase.isEmpty {
+                        showcaseSection(showcase)
                             .padding(.horizontal, 18)
                             .padding(.bottom, 20)
                     }
                     sectionHeading("All companions")
                         .padding(.horizontal, 18)
                         .padding(.bottom, 12)
-                    if gridCards.isEmpty && nextPublicCursor == nil {
+                    if grid.isEmpty && nextPublicCursor == nil {
                         emptySearchState
                             .padding(.horizontal, 16)
                     } else {
-                        cardsGrid(gridCards)
+                        cardsGrid(grid)
                             .padding(.horizontal, 18)
                     }
                 }
@@ -5063,16 +5208,27 @@ private struct DiscoverScreen: View {
             text: $searchText,
             placeholder: String(localized: "Search companions"),
             tint: VeloraRedesign.rose,
-            isVisible: isVisible,
-            focusOnMount: true,
+            isVisible: isVisible && isSearchExpanded,
+            focusOnMount: isSearchExpanded,
             onSubmit: { submittedQuery = trimmedQuery },
             onCancel: closeSearch
         )
-        .frame(height: 44)
-        .onChange(of: searchText) { _, _ in submittedQuery = trimmedQuery }
+        .onChange(of: searchText) { _, _ in
+            // Live filtering, debounced a beat: re-filtering the whole
+            // catalog on every keystroke frame is what made typing feel
+            // heavy; 120ms is below perception for search results.
+            searchDebounceTask?.cancel()
+            let query = trimmedQuery
+            searchDebounceTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                submittedQuery = query
+            }
+        }
     }
 
     private func closeSearch() {
+        searchDebounceTask?.cancel()
         searchText = ""
         submittedQuery = ""
         isSearchExpanded = false
@@ -5205,11 +5361,11 @@ private struct DiscoverScreen: View {
     }
 
     /// Tonight's picks in their assigned order.
-    private var showcaseSection: some View {
+    private func showcaseSection(_ showcase: [DiscoverCardEntry]) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             sectionHeading("Tonight's picks")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                ForEach(showcaseCards) { card in
+                ForEach(showcase) { card in
                     companionCell(card, aspectRatio: 3.0 / 3.8, badge: showcaseBadge(for: card))
                 }
             }
@@ -5310,16 +5466,15 @@ private struct DiscoverScreen: View {
     private func matchesSearch(_ companion: CompanionProfile) -> Bool {
         let query = submittedQuery.lowercased()
         guard !query.isEmpty else { return true }
-        let searchable = [
-            companion.name,
-            companion.displayName,
-            companion.callName,
-            companion.subtitle,
-            companion.relationshipStyle,
-            companion.systemPromptProfile,
-            companion.personalityTags.joined(separator: " ")
-        ].joined(separator: " ").lowercased()
-        return searchable.contains(query)
+        // Field-wise with early exit; joining and lowercasing every
+        // field of every companion per keystroke was the expensive part.
+        let fields = [
+            companion.name, companion.displayName, companion.callName,
+            companion.subtitle, companion.relationshipStyle,
+            companion.systemPromptProfile
+        ]
+        if fields.contains(where: { $0.lowercased().contains(query) }) { return true }
+        return companion.personalityTags.contains { $0.lowercased().contains(query) }
     }
 
 }
@@ -15116,8 +15271,12 @@ private struct MeScreen: View {
         guard avatarImage == nil,
               let avatarID = AccountLocalCache.profileAvatarID() else { return }
         let url = CompanionAvatarStore().fileURL(for: "\(avatarID).jpg")
-        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
-        avatarImage = image
+        // File read + decode off the main thread: this runs on the tab
+        // switch frame and used to block it synchronously.
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
+            await MainActor.run { avatarImage = image }
+        }
     }
 
     @MainActor

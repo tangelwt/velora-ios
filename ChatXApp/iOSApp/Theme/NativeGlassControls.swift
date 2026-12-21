@@ -102,6 +102,7 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
         bar.autocapitalizationType = .none
         bar.autocorrectionType = .no
         bar.focusOnMount = focusOnMount
+        bar.wantsFocus = focusOnMount
         bar.isSearchVisible = isVisible
         bar.delegate = context.coordinator
         return bar
@@ -114,7 +115,20 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
         if bar.tintColor != color { bar.tintColor = color }
         if bar.showsCancelButton != (onCancel != nil) { bar.showsCancelButton = onCancel != nil }
         if bar.text != text { bar.text = text }
-        (bar as? InlineSearchBar)?.isSearchVisible = isVisible
+        if let inline = bar as? InlineSearchBar {
+            let focusRequested = focusOnMount && !inline.wantsFocus
+            inline.wantsFocus = focusOnMount
+            inline.isSearchVisible = isVisible
+            if isVisible, focusRequested, bar.window != nil {
+                // Pre-mounted search bars focus on becoming visible;
+                // async so the expanding layout lands first.
+                DispatchQueue.main.async { [weak bar] in
+                    guard let bar, bar.window != nil,
+                          (bar as? InlineSearchBar)?.isSearchVisible == true else { return }
+                    bar.searchTextField.becomeFirstResponder()
+                }
+            }
+        }
         if !isVisible, bar.searchTextField.isFirstResponder {
             bar.searchTextField.resignFirstResponder()
         }
@@ -144,6 +158,7 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
 
     private final class InlineSearchBar: UISearchBar {
         var focusOnMount = false
+        var wantsFocus = false
         var isSearchVisible = true
 
         override func didMoveToWindow() {
