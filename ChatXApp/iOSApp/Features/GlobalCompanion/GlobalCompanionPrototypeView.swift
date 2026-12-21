@@ -10159,8 +10159,10 @@ private struct ChatConvoScreen: View {
             composerTextField
             if runtime.isStreaming || canSend {
                 composerSendButton
+                    .transition(composerControlTransition)
             } else if showsIdleComposerControls && !speechRecognizer.isListening {
                 composerMicButton
+                    .transition(composerControlTransition)
             }
         }
         .padding(.leading, 16)
@@ -10186,8 +10188,14 @@ private struct ChatConvoScreen: View {
     }
 
     private var composerSendButton: some View {
-        Button(action: runtime.isStreaming ? stopReply : sendMessage) {
-            Image(systemName: runtime.isStreaming ? "stop.fill" : "arrow.up")
+        Button {
+            if runtime.isStreaming {
+                stopReply()
+            } else {
+                sendMessage()
+            }
+        } label: {
+            Image(systemName: composerSendIcon)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(.black)
                 .frame(width: 44, height: 44)
@@ -10195,8 +10203,11 @@ private struct ChatConvoScreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(VeloraPressButtonStyle())
-        .accessibilityLabel(composerSendLabel)
-        .transition(composerControlTransition)
+        .accessibilityLabel(Text(composerSendLabel))
+    }
+
+    private var composerSendIcon: String {
+        runtime.isStreaming ? "stop.fill" : "arrow.up"
     }
 
     private var composerSendLabel: LocalizedStringKey {
@@ -10213,7 +10224,6 @@ private struct ChatConvoScreen: View {
         }
         .buttonStyle(VeloraPressButtonStyle())
         .accessibilityLabel(Text("Voice input"))
-        .transition(composerControlTransition)
     }
 
     private var canSend: Bool {
