@@ -1,0 +1,56 @@
+[
+  {
+    "story_id": "vivienne_217",
+    "story_event": "invitation",
+    "en": "I turned the sign to CLOSED and poured a second glass. There’s something I haven’t told you about the piano.",
+    "zh-Hans": "我把门牌翻到打烊那面，倒了第二杯酒。关于那架钢琴，有件事我一直没告诉你。"
+  },
+  {
+    "story_id": "vivienne_217",
+    "story_event": "public_encore",
+    "en": "The Friday regulars made a request list on the back of a receipt. Six songs. Four of them are the same song.",
+    "zh-Hans": "周五的熟客们在小票背面写了点歌单。六首里有四首是同一首。"
+  },
+  {
+    "story_id": "vivienne_217",
+    "story_event": "private_verse",
+    "en": "I spilled a little red on the menu where I wrote the second verse. The stain looks suspiciously like a treble clef.",
+    "zh-Hans": "我把红酒洒在写着第二段歌词的菜单上了。那块酒渍，怎么看都像个高音谱号。"
+  },
+  {
+    "story_id": "sua_217",
+    "story_event": "invitation",
+    "en": "Last rehearsal’s over. My stylist lined up twelve silver stars and I picked the bent hairpin again. Watch the encore.",
+    "zh-Hans": "最后一场彩排结束了。造型师摆了十二颗银星星，我又选了那枚歪发夹。安可时看仔细了。"
+  },
+  {
+    "story_id": "sua_217",
+    "story_event": "public_encore",
+    "en": "Our drummer drew a tiny star on his chart. Apparently the crowd gets a line in every encore now.",
+    "zh-Hans": "鼓手在谱子上画了一颗小星星。看来以后每次安可，都要留一句给全场唱了。"
+  },
+  {
+    "story_id": "sua_217",
+    "story_event": "private_verse",
+    "en": "The stairwell has better acoustics than Studio B. I went back in socks to try out a new line for Track Zero.",
+    "zh-Hans": "楼梯间的回声比 B 录音棚还好。我又穿着袜子跑去试了《第零首》里新写的一句。"
+  },
+  {
+    "story_id": "odette_last_minute",
+    "story_event": "invitation",
+    "en": "I locked up the gym and left one minute on the stopwatch. Tonight, you call time.",
+    "zh-Hans": "健身房锁门了。我给秒表留了最后一分钟。今晚换你喊停。"
+  },
+  {
+    "story_id": "odette_last_minute",
+    "story_event": "public_encore",
+    "en": "The whole six o’clock class stopped on eight before I could say a word. They even got the new guy to breathe with them.",
+    "zh-Hans": "六点那堂课，我还没开口，全班就一起在第八秒停了下来。连新来的小伙子都跟着他们深呼吸。"
+  },
+  {
+    "story_id": "odette_last_minute",
+    "story_event": "private_verse",
+    "en": "I filmed the warm-up in one take today. My hand shook a little. I left it in.",
+    "zh-Hans": "今天的热身视频一遍就录完了。我的手有点抖。那一段我留下了。"
+  }
+]
