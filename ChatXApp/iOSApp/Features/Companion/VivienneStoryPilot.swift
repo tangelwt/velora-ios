@@ -32,7 +32,9 @@ final class VivienneStoryPilot {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-VivienneStoryPilot") { return true }
         #endif
-        return Array(digest("cohort", account: account))[0] < 128
+        // Full rollout (owner decision 2026-12-21): sample too small for A/B.
+        // Threshold kept as a switch: 256 = everyone, 128 = 50% cohort.
+        return Int(Array(digest("cohort", account: account))[0]) < 256
     }
 
     func canPlay(_ companion: CompanionProfile, account: String?) -> Bool {
