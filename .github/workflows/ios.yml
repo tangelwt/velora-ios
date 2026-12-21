@@ -15,6 +15,10 @@ on:
         description: Allow this TestFlight build to be submitted to App Review later
         type: boolean
         default: false
+      distribute_existing_internal:
+        description: Distribute an already-uploaded internal-only build to the internal tester group without uploading again
+        type: boolean
+        default: false
       marketing_version:
         description: App version for the TestFlight upload
         type: string
@@ -97,7 +101,7 @@ jobs:
           retention-days: 7
 
       - name: Verify unsigned device build
-        if: ${{ !inputs.tests_only && !inputs.upload_testflight }}
+        if: ${{ !inputs.tests_only && !inputs.upload_testflight && !inputs.distribute_existing_internal }}
         run: |
           xcodebuild build \
             -project Velora.xcodeproj \
@@ -128,7 +132,7 @@ jobs:
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
       - name: Archive and upload to App Store Connect
-        if: ${{ !inputs.tests_only && inputs.upload_testflight }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && !inputs.distribute_existing_internal }}
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
@@ -163,3 +167,14 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: node ci/verify-testflight-build.mjs
+
+      - name: Distribute internal-only build to the internal tester group
+        if: ${{ !inputs.tests_only && (inputs.distribute_existing_internal || inputs.upload_testflight) && !inputs.app_store_eligible && github.ref == 'refs/heads/codex/velora-flagship-three' && inputs.marketing_version == '1.0.2' }}
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          TESTER_SHA256: ${{ secrets.VELORA_TESTFLIGHT_TESTER_SHA256 }}
+        run: node ci/distribute-internal-testflight.mjs
