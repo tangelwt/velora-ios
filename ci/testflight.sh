@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${GITHUB_REF:-}" != refs/heads/main &&
-      ( "${GITHUB_REF:-}" != refs/heads/release/app-store-1.0.1-24 ||
-        "${MARKETING_VERSION:-}" != 1.0.1 ||
-        "${BUILD_NUMBER:-}" != 24 ||
-        "${TESTFLIGHT_INTERNAL_ONLY:-}" != false ) ]]; then
-  echo "::error::Use main or the release branch approved for this App Store build."
+upload_allowed=false
+if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+  upload_allowed=true
+elif [[ "${GITHUB_REF:-}" == refs/heads/release/app-store-1.0.1-24 &&
+        "${MARKETING_VERSION:-}" == 1.0.1 &&
+        "${BUILD_NUMBER:-}" == 24 &&
+        "${TESTFLIGHT_INTERNAL_ONLY:-}" == false ]]; then
+  upload_allowed=true
+elif [[ "${GITHUB_REF:-}" == refs/heads/codex/velora-flagship-three &&
+        "${MARKETING_VERSION:-}" == 1.0.2 &&
+        "${TESTFLIGHT_INTERNAL_ONLY:-}" == true ]]; then
+  # Internal TestFlight only: this build must not be submitted to App Review
+  # while 1.0.1 is still in review.
+  upload_allowed=true
+fi
+if [[ "$upload_allowed" != true ]]; then
+  echo "::error::Use main, the release branch approved for this App Store build, or codex/velora-flagship-three for an internal-only 1.0.2 TestFlight build."
   exit 1
 fi
 if [[ ! "${MARKETING_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
       ! "${BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]]; then
-  echo "::error::Provide an app version such as 1.0.1 and a positive build number."
+  echo "::error::Provide an app version such as 1.0.2 and a positive build number."
   exit 1
 fi
 

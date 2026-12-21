@@ -18,7 +18,7 @@ on:
       marketing_version:
         description: App version for the TestFlight upload
         type: string
-        default: '1.0.1'
+        default: '1.0.2'
       build_number:
         description: Build number for the TestFlight upload
         type: string
@@ -124,7 +124,7 @@ jobs:
         run: swift test --package-path Packages/ChatXNetworking --filter DiscoverFeedTests
 
       - name: Install Xcode project tooling
-        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/release/app-store-1.0.1-24' && inputs.app_store_eligible && inputs.marketing_version == '1.0.1' && inputs.build_number == '24')) }}
+        if: ${{ !inputs.tests_only && inputs.upload_testflight && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/release/app-store-1.0.1-24' && inputs.app_store_eligible && inputs.marketing_version == '1.0.1' && inputs.build_number == '24') || (github.ref == 'refs/heads/codex/velora-flagship-three' && !inputs.app_store_eligible && inputs.marketing_version == '1.0.2')) }}
         run: gem install --user-install --no-document xcodeproj --version 1.27.0
 
       - name: Archive and upload to App Store Connect
