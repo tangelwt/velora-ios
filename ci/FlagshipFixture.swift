@@ -31,21 +31,16 @@ struct FlagshipFixture: App {
         return story
     }
 
-    private var rows: [FlagshipContinueRow.Row] {
-        CompanionProfile.officialDiscover.compactMap { profile in
-            guard let character = profile.flagship else { return nil }
-            let message = FigmaChatMessage(id: 1, fromUser: false, kind: .text(character.script.invitation), time: "2:17 AM")
-            return FlagshipContinueRow.Row(profile: profile, latest: message, status: "New message")
-        }
-    }
-
     var body: some Scene {
         WindowGroup {
             if screen == "-Consent" {
                 PublicLicenseSheet(onAgree: {})
             } else if screen == "-Surfaces" {
                 VStack(spacing: 40) {
-                    FlagshipCards(rows: rows, open: { _ in })
+                    FlagshipStoryCarousel(
+                        cards: CompanionProfile.officialDiscover.filter { $0.flagship != nil }.map { DiscoverCardEntry(profile: $0) },
+                        active: false, onChat: { _ in }, isSaved: { _ in false }, onToggleSaved: { _ in }
+                    )
                     SharedMemoryBanner(namespace: "fixture", open: {})
                 }
                 .preferredColorScheme(.dark)

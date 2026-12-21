@@ -4,7 +4,8 @@ import SwiftUI
 ///
 struct GlassCircleButton: ViewModifier {
 
-    var size: CGFloat = 40
+    nonisolated static let diameter: CGFloat = 44
+    var size: CGFloat = Self.diameter
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -14,16 +15,15 @@ struct GlassCircleButton: ViewModifier {
         if #available(iOS 26.0, *) {
             label.glassEffect(.regular.interactive(), in: Circle())
         } else {
-            label.background(Circle().fill(Color.black.opacity(0.60)))
-                .overlay(Circle().stroke(Color.white.opacity(0.11), lineWidth: 1))
+            label.background(.thinMaterial, in: Circle())
         }
     }
 }
 
 extension View {
-    /// 套用统一的圆形深色按钮外观。
+    /// 套用统一的圆形玻璃按钮外观。
     /// 用法：`Image(systemName: "gear").glassCircleButton()`
-    func glassCircleButton(size: CGFloat = 40) -> some View {
+    func glassCircleButton(size: CGFloat = GlassCircleButton.diameter) -> some View {
         self.modifier(GlassCircleButton(size: size))
     }
 }

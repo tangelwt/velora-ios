@@ -11,6 +11,7 @@ struct SharedStoryView: View {
     let finish: (SharedStory.Boundary) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingEnding: SharedStory.Boundary?
     @State private var writingSignal = false
     @State private var customSignal = ""
 
@@ -118,12 +119,22 @@ struct SharedStoryView: View {
             Text(inPublic ? script.publicChange : script.privateChange)
             Divider()
             Text("Where should the signal belong?").font(.headline)
-            option(script.shared, id: role.screenID + ".boundary.shared") {
-                finish(.shared)
+            option(script.shared, id: role.screenID + ".boundary.shared", busy: pendingEnding == .shared) {
+                selectEnding(.shared)
             }
-            option(script.quiet, id: role.screenID + ".boundary.private") {
-                finish(.afterClosing)
+            option(script.quiet, id: role.screenID + ".boundary.private", busy: pendingEnding == .afterClosing) {
+                selectEnding(.afterClosing)
             }
+        }
+    }
+
+    private func selectEnding(_ boundary: SharedStory.Boundary) {
+        guard pendingEnding == nil else { return }
+        pendingEnding = boundary
+        // End the tap handler before entering the existing main-context save.
+        Task { @MainActor in
+            defer { pendingEnding = nil }
+            finish(boundary)
         }
     }
 
@@ -141,16 +152,21 @@ struct SharedStoryView: View {
         }
     }
 
-    private func option(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, id: String, busy: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Text(title).frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.caption)
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "chevron.right").font(.caption)
+                }
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 8)
         }
         .buttonStyle(.bordered)
+        .disabled(pendingEnding != nil)
         .accessibilityIdentifier(id)
     }
 }

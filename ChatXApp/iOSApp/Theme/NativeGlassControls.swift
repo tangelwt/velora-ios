@@ -109,9 +109,10 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
 
     func updateUIView(_ bar: UISearchBar, context: Context) {
         context.coordinator.parent = self
-        bar.placeholder = placeholder
-        bar.tintColor = UIColor(tint)
-        bar.showsCancelButton = onCancel != nil
+        if bar.placeholder != placeholder { bar.placeholder = placeholder }
+        let color = UIColor(tint)
+        if bar.tintColor != color { bar.tintColor = color }
+        if bar.showsCancelButton != (onCancel != nil) { bar.showsCancelButton = onCancel != nil }
         if bar.text != text { bar.text = text }
         (bar as? InlineSearchBar)?.isSearchVisible = isVisible
         if !isVisible, bar.searchTextField.isFirstResponder {
@@ -131,11 +132,8 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
         }
 
         func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-            if let onSubmit = parent.onSubmit {
-                onSubmit()
-            } else {
-                searchBar.searchTextField.resignFirstResponder()
-            }
+            parent.onSubmit?()
+            searchBar.searchTextField.resignFirstResponder()
         }
 
         func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {

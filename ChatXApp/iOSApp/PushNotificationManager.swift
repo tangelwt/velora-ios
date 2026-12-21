@@ -308,12 +308,12 @@ final class ProactiveInbox {
         let companionID: String
     }
 
-    private struct Entry: Codable, Equatable {
+    private struct Entry: Codable, Equatable, Sendable {
         let identity: ProactiveMessageIdentity
         var storyEvent: String? = nil
     }
 
-    private struct Thread: Codable {
+    private struct Thread: Codable, Sendable {
         var entries: [Entry] = []
         var deletedAt: Date?
         var since: String?
@@ -330,7 +330,7 @@ final class ProactiveInbox {
     private var requests: Set<String> = []
     private var queuedPushFetches: Set<String> = []
     private(set) var pendingRoute: Route?
-    private var revision = 0
+    private(set) var revision = 0
 
     func authenticationChanged() {
         if pendingRoute?.account != BackendAuth.sessionUserID { pendingRoute = nil }
@@ -421,12 +421,14 @@ final class ProactiveInbox {
             ?? (try? Date.ISO8601FormatStyle().parse(value))
     }
 
-    func hasUnreadMessages(for companionID: String) -> Bool {
-        _ = revision
-        guard let account = BackendAuth.sessionUserID else { return false }
-        let thread = load(threadKey(account: account, companionID: companionID))
-        guard let latest = thread.entries.last?.identity.date else { return false }
-        return latest > (thread.readThrough ?? .distantPast)
+    /// Read one thread for both its row and its badge. This path only reads the
+    /// supplied account's local cache. It never marks a thread opened or fetches.
+    nonisolated static func listPreview(
+        _ messages: [FigmaChatMessage], account: String, companionID: String
+    ) -> (FigmaChatMessage?, Bool) {
+        let thread = readThread(key(account: account, companionID: companionID))
+        let unread = thread.entries.last.map { $0.identity.date > (thread.readThrough ?? .distantPast) } ?? false
+        return (merged(messages, thread: thread).last, unread)
     }
 
     func markOpened(_ companionID: String) {
@@ -447,6 +449,11 @@ final class ProactiveInbox {
 
     func merge(_ messages: [FigmaChatMessage], for companionID: String) -> [FigmaChatMessage] {
         _ = revision
+        let thread = BackendAuth.sessionUserID.map { load(threadKey(account: $0, companionID: companionID)) }
+        return Self.merged(messages, thread: thread ?? Thread())
+    }
+
+    nonisolated private static func merged(_ messages: [FigmaChatMessage], thread: Thread) -> [FigmaChatMessage] {
         let cached = messages.filter { message in
             guard message.isProactiveInboxMessage != true else { return false }
             // Older app versions saved proactive selfies as separate assistant photo bubbles.
@@ -454,8 +461,6 @@ final class ProactiveInbox {
                   case .photo(_, let caption, _) = message.kind else { return true }
             return caption != "📸 Selfie"
         }
-        guard let account = BackendAuth.sessionUserID else { return cached }
-        let thread = load(threadKey(account: account, companionID: companionID))
         guard !thread.entries.isEmpty else { return cached }
 
         var merged = cached
@@ -525,10 +530,16 @@ final class ProactiveInbox {
     }
 
     private func threadKey(account: String, companionID: String) -> String {
+        Self.key(account: account, companionID: companionID)
+    }
+
+    nonisolated private static func key(account: String, companionID: String) -> String {
         "velora.proactive.inbox.\(account).\(companionID)"
     }
 
-    private func load(_ key: String) -> Thread {
+    private func load(_ key: String) -> Thread { Self.readThread(key) }
+
+    nonisolated private static func readThread(_ key: String) -> Thread {
         guard let data = UserDefaults.standard.data(forKey: key),
               let thread = try? JSONDecoder().decode(Thread.self, from: data) else { return Thread() }
         return thread

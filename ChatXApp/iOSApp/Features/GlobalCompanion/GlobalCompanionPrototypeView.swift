@@ -22,7 +22,7 @@ struct GlobalCompanionPrototypeRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var screen: VeloraScreen = .discover
     @State private var activeTab: VeloraTab = .discover
-    @State private var keyboardVisible = false
+    @State private var conversationIndex = ConversationIndex()
     @State private var selectedCompanion: CompanionProfile = CompanionProfile.officialDiscover[0]
     @State private var discoverAttribution: DiscoverAttribution?
     @State private var liveReturnTo: VeloraScreen = .discover
@@ -145,6 +145,14 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var showWelcomeGift = false
 
     var body: some View {
+        let request = ConversationIndex.Request(
+            account: AccountLocalCache.accountID,
+            ids: chatCompanions.map(\.id),
+            historyRevision: runtime.historyRevision,
+            inboxRevision: proactiveInbox.revision
+        )
+        let index = request.account == conversationIndex.account
+            ? conversationIndex : ConversationIndex(isLoading: request.account != nil)
         ZStack {
             // App-wide fallback base (checklist §0.1): deep velvet, same
             // ambient trio every screen paints for itself.
@@ -161,7 +169,7 @@ struct GlobalCompanionPrototypeRootView: View {
                             .accessibilityHidden(!isDiscoverVisible)
                     }
                     if !isDiscoverVisible {
-                        screenContent
+                        screenContent(index: index)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -171,12 +179,8 @@ struct GlobalCompanionPrototypeRootView: View {
                 action: goBack
             )
 
-            if showTabBar && !keyboardVisible {
-                VStack {
-                    Spacer()
-                    VeloraTabBar(active: activeTab, unreadCount: unreadChatCount, onChange: handleTabChange)
-                }
-                .ignoresSafeArea(.container, edges: .bottom)
+            if showTabBar {
+                RootTabBar(active: activeTab, unreadCount: index.unreadCount, onChange: handleTabChange)
             }
 
             if #unavailable(iOS 26.0), showWelcomeGift {
@@ -192,12 +196,7 @@ struct GlobalCompanionPrototypeRootView: View {
         } message: {
             Text(welcomeGiftMessage)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            keyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
-        }
+        .task(id: request) { await refreshConversations(request) }
         .task {
             // One-time cleanup: a short-lived in-app language picker
             // (removed 2026-07-17) set an AppleLanguages override; clear it
@@ -260,7 +259,7 @@ struct GlobalCompanionPrototypeRootView: View {
             }
         }
         .onChange(of: proactiveInbox.pendingRoute, initial: true) { _, _ in openProactiveConversation() }
-        .onChange(of: chatCompanions.map(\.id)) { _, _ in openProactiveConversation() }
+        .onChange(of: request.ids) { _, _ in openProactiveConversation() }
         .onChange(of: proactive.account) { _, _ in
             proactiveExplanationCompanionID = nil
             handleAccountChange()
@@ -306,6 +305,21 @@ struct GlobalCompanionPrototypeRootView: View {
         }
     }
 
+    private func refreshConversations(_ request: ConversationIndex.Request) async {
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(request.account) else { return }
+        guard let account = request.account else {
+            conversationIndex = ConversationIndex()
+            return
+        }
+        let legacy = AccountLocalCache.claimLegacyOwnerIfNeeded()
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        let updated = await ConversationIndex.read(request, includeLegacy: legacy)
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(request.account),
+              request.historyRevision == runtime.historyRevision,
+              request.inboxRevision == proactiveInbox.revision else { return }
+        conversationIndex = updated
+    }
+
     private var nativeWelcomeGiftPresented: Binding<Bool> {
         Binding(get: {
             if #available(iOS 26.0, *) { return showWelcomeGift }
@@ -341,8 +355,9 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private var keepsDiscoverMounted: Bool {
-        // Keep the same ScrollView and search/filter state while its detail is open.
-        isDiscoverVisible || isDetailFromDiscover
+        // Retain the scrolled feed during common tab switches. A hidden feed
+        // already suspends its carousel, search focus and impression tracking.
+        showTabBar || isDetailFromDiscover
     }
 
     private var discoverScreen: some View {
@@ -372,7 +387,7 @@ struct GlobalCompanionPrototypeRootView: View {
             onToggleSaved: { runtime.toggleSaved($0) },
             isVisible: isDiscoverVisible,
             trackVisibility: isDiscoverVisible && scenePhase == .active && !showWelcomeGift,
-            nextPublicCursor: runtime.isLoadingPublicCompanions ? nil : runtime.nextPublicCursor,
+            nextPublicCursor: isDiscoverVisible && !runtime.isLoadingPublicCompanions ? runtime.nextPublicCursor : nil,
             publicPagingFailed: runtime.publicPagingFailed,
             refreshPublicFeed: {
                 await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
@@ -395,7 +410,7 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     @ViewBuilder
-    private var screenContent: some View {
+    private func screenContent(index: ConversationIndex) -> some View {
         switch screen {
         case .discover:
             EmptyView()
@@ -518,6 +533,7 @@ struct GlobalCompanionPrototypeRootView: View {
         case .chatlist:
             ChatListScreen(
                 companions: chatCompanions,
+                index: index,
                 runtime: runtime,
                 onNavigate: goTo,
                 onSelectCompanion: { selectedCompanion = $0 }
@@ -543,7 +559,7 @@ struct GlobalCompanionPrototypeRootView: View {
             Live2DRoomScreen(
                 companion: serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
                 runtime: runtime, onBack: goBack, onNavigate: goTo,
-                tabBar: VeloraTabBar(active: .live, unreadCount: unreadChatCount, onChange: handleTabChange)
+                tabBar: VeloraTabBar(active: .live, unreadCount: index.unreadCount, onChange: handleTabChange)
             )
         case .voiceCall:
             VoiceCallScreen(companion: selectedCompanion, runtime: runtime, onBack: goBack, onNavigate: goTo)
@@ -586,7 +602,8 @@ struct GlobalCompanionPrototypeRootView: View {
             MeScreen(
                 runtime: runtime,
                 companions: companions,
-                unreadCount: unreadChatCount,
+                index: index,
+                unreadCount: index.unreadCount,
                 onNavigate: goTo,
                 onSelectCompanion: { selectedCompanion = $0 }
             )
@@ -650,13 +667,6 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private var showTabBar: Bool {
         screen == .discover || screen == .chatlist || screen == .createCompanion || screen == .me
-    }
-
-    /// Chats tab badge: companions with unread proactive messages.
-    /// ProactiveInbox is @Observable and `hasUnreadMessages` reads its
-    /// revision, so the badge re-renders when threads change.
-    private var unreadChatCount: Int {
-        chatCompanions.filter { proactiveInbox.hasUnreadMessages(for: $0.id) }.count
     }
 
     private func handleTabChange(_ tab: VeloraTab) {
@@ -870,6 +880,7 @@ private extension GlobalCompanionPrototypeRootView {
     /// resolving to a different account): drop every in-memory copy of the
     /// previous account's private data and reload under the new namespace.
     func handleAccountChange() {
+        conversationIndex = ConversationIndex()
         migrateLegacyPrivateDataIfNeeded()
         loadUserCreatedCompanions()
         runtime.accountDidChange()
@@ -1050,9 +1061,14 @@ private final class VeloraRuntimeState {
             SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         }
     }()
-    private(set) var catalogSnapshot = VeloraRuntimeState.catalogStore.cachedSnapshot()
+    private(set) var catalogSnapshot = VeloraRuntimeState.catalogStore.cachedSnapshot() {
+        didSet { filteredRoles = nil }
+    }
+    @ObservationIgnored private var filteredRoles: [CompanionCatalogRole]?
     private var catalogIsStarting = true
-    private var catalogFilterRevision = 0
+    private var catalogFilterRevision = 0 {
+        didSet { filteredRoles = nil }
+    }
     private(set) var legacyFeedUnavailable = false
     var waitingForCatalogFirstPage: Bool {
         catalogIsStarting && (catalogSnapshot?.roles.isEmpty ?? true) && catalogSnapshot?.activeIDs.isEmpty != true
@@ -1065,9 +1081,12 @@ private final class VeloraRuntimeState {
     var visibleCatalogRoles: [CompanionCatalogRole]? {
         guard let snapshot = catalogSnapshot else { return nil }
         _ = catalogFilterRevision
+        if let filteredRoles { return filteredRoles }
         let reported = ReportedCompanionStore.ids()
         let blocked = BlockedCreatorStore.ids()
-        return snapshot.roles.filter { !reported.contains($0.companion.id) && !blocked.contains($0.companion.creatorId) }
+        let visible = snapshot.roles.filter { !reported.contains($0.companion.id) && !blocked.contains($0.companion.creatorId) }
+        filteredRoles = visible
+        return visible
     }
 
     var marketCompanions: [PublicCompanionDTO] {
@@ -2234,6 +2253,8 @@ private final class VeloraRuntimeState {
         }
     }
 
+    private(set) var historyRevision = 0
+
     func loadChatMessages(for companion: CompanionProfile, includesGreeting: Bool = true) -> [FigmaChatMessage] {
         let cached = cachedChatMessages(for: companion)
         return ProactiveInbox.shared.merge(cached.isEmpty && includesGreeting ? FigmaChatMessage.seed(for: companion) : cached, for: companion.id)
@@ -2252,6 +2273,7 @@ private final class VeloraRuntimeState {
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
+        historyRevision &+= 1
         if trimmed.contains(where: \.fromUser) {
             var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
             if names[companion.id] != companion.displayName {
@@ -2328,6 +2350,7 @@ private final class VeloraRuntimeState {
             }
         }
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
+        historyRevision &+= 1
         var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
         names.removeValue(forKey: companion.id)
         AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
@@ -2379,6 +2402,7 @@ private final class VeloraRuntimeState {
             AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
         }
         catalogArchivedChats.removeAll { variants.contains($0.id) }
+        historyRevision &+= 1
     }
 
     private static func companionIDVariants(_ rawID: String) -> [String] {
@@ -2388,21 +2412,6 @@ private final class VeloraRuntimeState {
         if bare.hasPrefix("pub-") { bare = String(bare.dropFirst(4)) }
         if bare.hasPrefix("official-") { bare = String(bare.dropFirst(9)) }
         return Array(Set([id, bare, "pub-\(bare)", "official-\(bare)"]))
-    }
-
-    /// 真实聊天记录的最后一条；从未聊过时返回 nil。
-    func lastChatMessage(for companion: CompanionProfile) -> FigmaChatMessage? {
-        ProactiveInbox.shared.merge(cachedChatMessages(for: companion), for: companion.id).last
-    }
-
-    /// A greeting, a pending/failed turn or a stale preferences entry is not a conversation.
-    func lastCompletedThreadPreview(for companion: CompanionProfile) -> FigmaChatMessage? {
-        let messages = cachedChatMessages(for: companion)
-        guard let index = messages.lastIndex(where: { $0.fromUser && $0.didCompleteUserTurn != false }) else { return nil }
-        let completed = messages[index...].prefix { !$0.fromUser || $0.didCompleteUserTurn != false }
-        return ProactiveInbox.shared.merge(Array(completed), for: companion.id).last {
-            !$0.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
     }
 
     private func cachedChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
@@ -2900,6 +2909,7 @@ private final class VeloraRuntimeState {
     /// eligibility is per Apple Account, so products must reload too), then
     /// refresh under the new session.
     func accountDidChange() {
+        historyRevision &+= 1
         catalogFilterRevision += 1
         tier = .free
         hasLoadedEntitlements = false
@@ -3037,7 +3047,7 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .chatlist: return String(localized: "Chats")
+        case .chatlist: return String(localized: "Chat")
         case .live: return String(localized: "Live")
         case .create: return String(localized: "Create")
         case .discover: return String(localized: "Companions")
@@ -3436,8 +3446,10 @@ private struct VeloraEnergyPill: View {
             .font(VeloraRedesign.sans(13, .heavy))
             .foregroundStyle(VeloraRedesign.energyText)
             .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 14)
+            .frame(height: GlassCircleButton.diameter)
             .legacyButtonDecoration { label in
-                label.padding(.horizontal, 14).frame(minHeight: 42).background {
+                label.background {
                     Capsule()
                         .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
                         .overlay(Capsule().fill(VeloraRedesign.topGloss))
@@ -3449,16 +3461,23 @@ private struct VeloraEnergyPill: View {
                 }
             }
         }
-        .nativeProminentGlassButton(tint: VeloraRedesign.champagne, legacy: VeloraPressButtonStyle())
+        .buttonStyle(.plain)
+        .modifier(VeloraUpgradeGlass())
     }
 }
 
-/// Dark translucent surface (owner 2026-12-13): black transparent
-/// like the input fields (inputFill) + flat hairline border. The old
-/// ultraThinMaterial + white tint + top gloss read as white frosted
-/// glass and clashed with the dark UI everywhere it appeared (home
-/// search button, Create Advanced/Finish cards, paywall benefits,
-/// X buttons, hero heart/tags, tab bar...).
+private struct VeloraUpgradeGlass: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(VeloraRedesign.champagne).interactive(), in: Capsule())
+        } else {
+            content
+        }
+    }
+}
+
+/// Legacy decoration for cards and secondary in-content chips.
 private struct VeloraGlass<S: Shape>: ViewModifier {
     let shape: S
     func body(content: Content) -> some View {
@@ -3519,28 +3538,26 @@ private struct VeloraPressButtonStyle: ButtonStyle {
     }
 }
 
+/// One hit target and one native glass surface for round app-bar controls.
+private struct VeloraHeaderIcon: View {
+    let symbol: String
+    var tint: Color = VeloraRedesign.text
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(tint)
+            .glassCircleButton()
+    }
+}
+
 private struct VeloraBackButton: View {
-    let size: CGFloat
-    var iconSize: CGFloat = 18
-    var color: Color = .white
-    var legacyFill: Color = VeloraRedesign.inputFill
-    var legacyStroke: Color = VeloraRedesign.border
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.backward")
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(color)
-                .legacyButtonDecoration { label in
-                    label.frame(width: size, height: size)
-                        .background(legacyFill, in: Circle())
-                        .overlay(Circle().stroke(legacyStroke, lineWidth: 1))
-                }
-        }
-        .nativeGlassButton(circular: true, legacy: PlainButtonStyle())
-        .frame(minWidth: size, minHeight: size)
-        .accessibilityLabel(Text("Back"))
+        Button(action: action) { VeloraHeaderIcon(symbol: "chevron.backward") }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
     }
 }
 
@@ -3870,6 +3887,30 @@ private struct BadgeChip: View {
             .frame(height: 24)
             .background(badge.color.opacity(0.20), in: Capsule())
             .overlay(Capsule().stroke(badge.color.opacity(0.40)))
+        }
+    }
+}
+
+private struct RootTabBar: View {
+    let active: VeloraTab
+    let unreadCount: Int
+    let onChange: (VeloraTab) -> Void
+    @State private var keyboardVisible = false
+
+    var body: some View {
+        VStack {
+            Spacer()
+            VeloraTabBar(active: active, unreadCount: unreadCount, onChange: onChange)
+                .opacity(keyboardVisible ? 0 : 1)
+                .allowsHitTesting(!keyboardVisible)
+                .accessibilityHidden(keyboardVisible)
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
         }
     }
 }
@@ -4878,12 +4919,6 @@ private struct DiscoverScreen: View {
                             .padding(.horizontal, 18)
                             .padding(.bottom, 18)
                     }
-                    if isVisible, let account = AccountLocalCache.accountID {
-                        FlagshipContinueRow(companions: companions.filter { $0.flagship != nil }, runtime: runtime) { profile in
-                            onSelect(DiscoverCardEntry(profile: profile), .chatconvo)
-                        }
-                        .id(account)
-                    }
                     filtersBar
                         .padding(.bottom, 12)
                     if !showcaseCards.isEmpty {
@@ -4965,6 +5000,7 @@ private struct DiscoverScreen: View {
             .frame(height: 116)
             .allowsHitTesting(false)
         }
+        .scrollDismissesKeyboard(.interactively)
         .dismissKeyboardOnTap()
     }
 
@@ -4973,7 +5009,7 @@ private struct DiscoverScreen: View {
     }
 
     /// Redesign top bar (2026-12-10): brand + tagline left, smart
-    /// energy/upgrade pill + 42pt round search button right. No bell, no
+    /// energy/upgrade pill and search button. No bell, no
     /// persistent search box.
     private var stickyHeader: some View {
         HStack(alignment: .bottom, spacing: 9) {
@@ -4994,36 +5030,22 @@ private struct DiscoverScreen: View {
             Spacer()
             VeloraEnergyPill(isPro: isPro, balance: energyBalance, onNavigate: onNavigate)
                 .fixedSize(horizontal: true, vertical: false)
-            searchButton
+            if !isSearchExpanded { searchButton }
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 20)
     }
 
-    /// 42pt round glass search button — opens the search field below the
-    /// header; tapping again (or Cancel) collapses it and clears the query.
+    // Once open, UISearchBar owns the only cancel button.
     private var searchButton: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isSearchExpanded.toggle()
-                if !isSearchExpanded {
-                    searchText = ""
-                    submittedQuery = ""
-                }
-            }
+            isSearchExpanded = true
         } label: {
-            Image(systemName: isSearchExpanded ? "xmark" : "magnifyingglass")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.text)
-                .legacyButtonDecoration { label in
-                    label.frame(width: 42, height: 42)
-                        .veloraGlass(in: Circle())
-                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
-                }
+            VeloraHeaderIcon(symbol: "magnifyingglass")
         }
-        .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
-        .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
+        .buttonStyle(.plain)
+        .accessibilityLabel("Search companions")
     }
 
     private var searchBar: some View {
@@ -5043,7 +5065,7 @@ private struct DiscoverScreen: View {
     private func closeSearch() {
         searchText = ""
         submittedQuery = ""
-        withAnimation(.easeInOut(duration: 0.2)) { isSearchExpanded = false }
+        isSearchExpanded = false
     }
 
     private var filtersBar: some View {
@@ -5351,7 +5373,8 @@ private struct FlagshipStoryCarousel: View {
         .sheet(item: $story) { destination in
             SharedStorySheet(account: destination.account, companion: destination.companion)
         }
-        .onChange(of: AccountLocalCache.accountID) { _, _ in story = nil }
+        .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in story = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in story = nil }
     }
 
     private func enter(_ card: DiscoverCardEntry) {
@@ -5452,14 +5475,9 @@ private struct HeroLikeButton: View {
             onToggleSaved(profile)
             liked = isSaved(profile)
         } label: {
-            Image(systemName: liked ? "heart.fill" : "heart")
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(liked ? Color(hex: 0xFF7BA4) : .white)
-                .legacyButtonDecoration { label in
-                    label.frame(width: 44, height: 44).veloraGlass(in: Circle())
-                }
+            VeloraHeaderIcon(symbol: liked ? "heart.fill" : "heart", tint: liked ? Color(hex: 0xFF7BA4) : .white)
         }
-        .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel("Favorite")
         .onAppear { liked = isSaved(profile) }
     }
@@ -6161,7 +6179,7 @@ private struct CharacterDetailScreen: View {
             .padding(.bottom, 16)
             VStack {
                 HStack {
-                    VeloraBackButton(size: 46, iconSize: 20, action: onBack)
+                    VeloraBackButton(action: onBack)
                     Spacer()
                     HStack(spacing: 8) {
                         Button {
@@ -6179,9 +6197,8 @@ private struct CharacterDetailScreen: View {
                                 }
                             }
                             .padding(.horizontal, likesCount >= 10 ? 11 : 0)
-                            .frame(minWidth: 46)
-                            .frame(height: 46)
-                            .veloraGlass(in: Capsule())
+                            .frame(minWidth: GlassCircleButton.diameter, minHeight: GlassCircleButton.diameter)
+                            .modifier(VeloraControlGlass(cornerRadius: GlassCircleButton.diameter / 2))
                         }
                         .buttonStyle(.plain)
                         Menu {
@@ -6219,11 +6236,7 @@ private struct CharacterDetailScreen: View {
                                 Label("Delete Character", systemImage: "trash")
                             }
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 46, height: 46)
-                                .veloraGlass(in: Circle())
+                            VeloraHeaderIcon(symbol: "ellipsis")
                         }
                     }
                 }
@@ -6368,12 +6381,9 @@ private struct CharacterDetailScreen: View {
             }
             .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
             Button { onNavigate(.voiceCall) } label: {
-                Image(systemName: "phone")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .legacyButtonDecoration { $0.frame(width: 52, height: 52).veloraPanel(in: Circle()) }
+                VeloraHeaderIcon(symbol: "phone")
             }
-            .nativeGlassButton(circular: true, legacy: VeloraPressButtonStyle())
+            .buttonStyle(.plain)
             .accessibilityLabel("Call")
         }
     }
@@ -7153,14 +7163,10 @@ private struct CreateCompanionScreen: View {
                     Button {
                         isViewingAvatarFullscreen = false
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(VeloraRedesign.text)
-                            .frame(width: 42, height: 42)
-                            .veloraGlass(in: Circle())
-                            .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
+                        VeloraHeaderIcon(symbol: "xmark")
                     }
-                    .buttonStyle(VeloraPressButtonStyle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
                 Spacer()
             }
@@ -7185,14 +7191,10 @@ private struct CreateCompanionScreen: View {
                 storeDestination = destination == .paywall ? .plans : .energy
             }
             Button(action: onBack) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .frame(width: 42, height: 42)
-                    .veloraGlass(in: Circle())
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
+                VeloraHeaderIcon(symbol: "xmark")
             }
-            .buttonStyle(VeloraPressButtonStyle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
         }
         .padding(.horizontal, 20)
     }
@@ -9144,16 +9146,59 @@ private struct DetailStat: View {
     }
 }
 
+/// Small, account-scoped list data only. Never retain full messages or photo payloads.
+private struct ConversationIndex: Sendable {
+    struct Request: Equatable, Sendable {
+        let account: String?
+        let ids: [String]
+        let historyRevision: Int
+        let inboxRevision: Int
+    }
+
+    struct Preview: Sendable {
+        let id: Int
+        let time: String
+        let previewText: String
+        let unread: Bool
+    }
+
+    var account: String?
+    var previews: [String: Preview] = [:]
+    var unreadCount = 0
+    var isLoading = false
+
+    static func read(_ request: Request, includeLegacy: Bool) async -> ConversationIndex {
+        guard let account = request.account else { return ConversationIndex() }
+        let work = Task.detached(priority: .userInitiated) {
+            let prefix = "velora.account.\(account).chatHistory."
+            let defaults = UserDefaults.standard
+            let decoder = JSONDecoder()
+            var result = ConversationIndex(account: account)
+            for id in request.ids {
+                if Task.isCancelled { break }
+                let bytes = defaults.data(forKey: prefix + id)
+                    ?? (includeLegacy ? defaults.data(forKey: "velora.chatHistory." + id) : nil)
+                let messages = bytes.flatMap { try? decoder.decode([FigmaChatMessage].self, from: $0) } ?? []
+                let (last, unread) = ProactiveInbox.listPreview(messages, account: account, companionID: id)
+                guard let last else { continue }
+                result.previews[id] = Preview(id: last.id, time: last.time, previewText: last.previewText, unread: unread)
+                if unread { result.unreadCount += 1 }
+            }
+            return result
+        }
+        return await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+    }
+}
+
 private struct ChatListScreen: View {
     let companions: [CompanionProfile]
+    let index: ConversationIndex
     let runtime: VeloraRuntimeState
     let onNavigate: (VeloraScreen) -> Void
     let onSelectCompanion: (CompanionProfile) -> Void
 
     @State private var pendingDelete: CompanionProfile?
     @State private var showDeleteAlert = false
-    /// Bumped after a delete so the computed conversation list re-evaluates.
-    @State private var refreshToken = UUID()
     @State private var searchText = ""
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveInbox = ProactiveInbox.shared
@@ -9161,15 +9206,23 @@ private struct ChatListScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(dismissSearchKeyboard)
             searchField
-            let rows = activeConversations
-            if rows.isEmpty {
-                ScrollView(showsIndicators: false) {
-                    conversations
+            VStack(spacing: 0) {
+                let rows = activeConversations
+                if index.isLoading {
+                    ProgressView()
+                } else if rows.isEmpty {
+                    ScrollView(showsIndicators: false) { conversations }
+                } else {
+                    conversationList(rows)
                 }
-            } else {
-                conversationList(rows)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(dismissSearchKeyboard)
         }
         .background {
             ZStack {
@@ -9196,7 +9249,6 @@ private struct ChatListScreen: View {
                 if let companion = pendingDelete {
                     Task {
                         await runtime.deleteConversation(for: companion)
-                        refreshToken = UUID()
                     }
                 }
                 pendingDelete = nil
@@ -9204,6 +9256,12 @@ private struct ChatListScreen: View {
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
             Text("Your chat with \(pendingDelete?.callName ?? "this companion") will be erased, and their memories of you will be cleared on every device.")
+        }
+    }
+
+    private var dismissSearchKeyboard: some Gesture {
+        TapGesture().onEnded {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
 
@@ -9241,18 +9299,17 @@ private struct ChatListScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollIndicators(.hidden)
-        .id(refreshToken)
     }
 
     private var header: some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Chats")
+                Text("Chat")
                     .font(VeloraRedesign.display(25, .semibold))
                     .tracking(1.5)
                     .foregroundStyle(VeloraRedesign.text)
                     .accessibilityAddTraits(.isHeader)
-                let unread = companions.filter { proactiveInbox.hasUnreadMessages(for: $0.id) }.count
+                let unread = index.unreadCount
                 if unread > 0 {
                     Text("\(unread) unread")
                         .font(VeloraRedesign.sans(11.5, .medium))
@@ -9270,7 +9327,7 @@ private struct ChatListScreen: View {
     private var searchField: some View {
         VeloraNativeSearchBar(
             text: $searchText,
-            placeholder: String(localized: "Search her name…"),
+            placeholder: String(localized: "Search chats"),
             tint: VeloraRedesign.rose
         )
         .frame(height: 46)
@@ -9278,21 +9335,18 @@ private struct ChatListScreen: View {
         .padding(.bottom, 10)
     }
 
-    /// Only companions the user has actually talked to (owner spec
-    /// 2026-07-16): Chats is a message inbox, not a roster mirror — every
-    /// companion used to appear here with a fake preview line.
+    /// Only show real cached or received messages.
     private struct ConversationRow: Identifiable {
         let profile: CompanionProfile
-        let last: FigmaChatMessage
+        let last: ConversationIndex.Preview
         var id: String { profile.id }
     }
 
     private var activeConversations: [ConversationRow] {
-        // Decode a history at most once per pass, including preview, time and search.
-        _ = refreshToken
+        // Search reads just the in-memory previews and live display names.
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         return companions.compactMap { companion -> ConversationRow? in
-            guard let last = runtime.lastChatMessage(for: companion),
+            guard let last = index.previews[companion.id],
                   query.isEmpty || companion.callName.lowercased().contains(query)
                     || companion.displayName.lowercased().contains(query)
                     || last.previewText.lowercased().contains(query) else { return nil }
@@ -9322,8 +9376,8 @@ private struct ChatListScreen: View {
         .padding(.bottom, 102)
     }
 
-    private func conversationRow(_ companion: CompanionProfile, last: FigmaChatMessage) -> some View {
-        let unread = proactiveInbox.hasUnreadMessages(for: companion.id)
+    private func conversationRow(_ companion: CompanionProfile, last: ConversationIndex.Preview) -> some View {
+        let unread = last.unread
         return Button {
             onSelectCompanion(companion)
             onNavigate(.chatconvo)
@@ -9486,98 +9540,6 @@ private struct ChatFullscreenImage: Identifiable {
     enum Content {
         case local(Data)
         case remote(URL)
-    }
-}
-
-private struct FlagshipContinueRow: View {
-    let companions: [CompanionProfile]
-    let runtime: VeloraRuntimeState
-    let open: (CompanionProfile) -> Void
-    @State private var rows: [Row] = []
-
-    struct Row: Identifiable {
-        let profile: CompanionProfile
-        let latest: FigmaChatMessage
-        let status: String
-        var id: String { profile.id }
-    }
-
-    private func refresh() {
-        guard let account = AccountLocalCache.accountID else { rows = []; return }
-        rows = companions.compactMap { profile -> Row? in
-            guard let role = profile.flagship,
-                  let latest = runtime.lastCompletedThreadPreview(for: profile) else { return nil }
-            let story = SharedStoryPilot.shared.story(for: account, role: role)
-            let status: String
-            if ProactiveInbox.shared.hasUnreadMessages(for: profile.id) {
-                status = String(localized: "New message")
-            } else if story.completedAt != nil {
-                status = String(localized: "Back in chat")
-            } else if story.branch != nil {
-                status = String(localized: "Act 2 · Your choice")
-            } else if story.startedAt != nil {
-                status = String(localized: "Act 1 · Your signal")
-            } else {
-                status = latest.time
-            }
-            return Row(profile: profile, latest: latest, status: status)
-        }.sorted { $0.latest.id > $1.latest.id }
-    }
-
-    var body: some View {
-        FlagshipCards(rows: rows, open: open)
-            .task(id: companions.map(\.id)) { refresh() }
-            .onReceive(NotificationCenter.default.publisher(for: .didReceiveProactiveMessage)) { _ in refresh() }
-    }
-}
-
-private struct FlagshipCards: View {
-    let rows: [FlagshipContinueRow.Row]
-    let open: (CompanionProfile) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Continue chatting")
-                        .font(VeloraRedesign.display(23, .semibold))
-                        .foregroundStyle(VeloraRedesign.text)
-                        .padding(.horizontal, 18)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(rows) { row in
-                                Button { open(row.profile) } label: {
-                                    HStack(spacing: 11) {
-                                        VeloraEditorialPortrait(companion: row.profile, size: CGSize(width: 52, height: 52))
-                                            .veloraAvatar(size: 52)
-                                        VStack(alignment: .leading, spacing: 5) {
-                                            HStack {
-                                                Text(row.profile.callName).font(VeloraRedesign.sans(15, .bold))
-                                                Spacer()
-                                                Text(row.status).font(.caption).foregroundStyle(VeloraRedesign.textMuted)
-                                            }
-                                            Text(row.latest.previewText)
-                                                .font(VeloraRedesign.sans(13))
-                                                .foregroundStyle(VeloraRedesign.textSecondary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    .foregroundStyle(VeloraRedesign.text)
-                                    .multilineTextAlignment(.leading)
-                                    .padding(12)
-                                    .frame(width: 292, alignment: .leading)
-                                    .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 20))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("continue." + row.id)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
-                }
-                .padding(.bottom, 18)
-            }
-        }
     }
 }
 
@@ -9893,9 +9855,7 @@ private struct ChatConvoScreen: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            Button(action: onBack) { ChatHeaderIcon(symbol: "chevron.backward") }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
+            VeloraBackButton(action: onBack)
             // Avatar opens the character card (owner request 2026-07-28).
             Button { onNavigate(.detail) } label: {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 44, height: 44))
@@ -9924,15 +9884,16 @@ private struct ChatConvoScreen: View {
             // Live2D model. Until then the voice call sits in its slot.
             if allowsChat {
                 Button { showingMemories = true } label: {
-                    ChatHeaderIcon(symbol: "book")
+                    VeloraHeaderIcon(symbol: "book")
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("What they remember"))
                 .accessibilityIdentifier("chat.memories")
                 Button(action: { onNavigate(.voiceCall) }) {
-                    ChatHeaderIcon(symbol: "phone")
+                    VeloraHeaderIcon(symbol: "phone")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Call")
             }
         }
         .padding(.horizontal, 18)
@@ -10333,8 +10294,7 @@ private struct ChatConvoScreen: View {
                             Image(systemName: speakingMessageId == message.id ? "speaker.wave.2.fill" : "speaker.wave.2")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(speakingMessageId == message.id ? VeloraRedesign.rose : Color.white.opacity(0.72))
-                                .frame(width: 26, height: 26)
-                                .veloraGlass(in: Circle())
+                                .glassCircleButton(size: 26)
                         }
                         .buttonStyle(.plain)
                     }
@@ -10479,7 +10439,7 @@ private struct ChatConvoScreen: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .modifier(ChatComposerGlass(cornerRadius: 22))
+                    .modifier(VeloraControlGlass(cornerRadius: 22))
                     .accessibilityLabel("Attach photo")
                     .transition(composerControlTransition)
                 }
@@ -10665,20 +10625,14 @@ private struct ChatConvoScreen: View {
                     Button {
                         fullscreenChatImage = nil
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .glassCircleButton(size: 42)
+                        VeloraHeaderIcon(symbol: "xmark")
                     }
                     .buttonStyle(.plain)
                     Spacer()
                     Button {
                         downloadFullscreenImage(item)
                     } label: {
-                        Image(systemName: savedToPhotosToast ? "checkmark" : "arrow.down")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .glassCircleButton(size: 42)
+                        VeloraHeaderIcon(symbol: savedToPhotosToast ? "checkmark" : "arrow.down")
                     }
                     .buttonStyle(.plain)
                 }
@@ -10925,18 +10879,6 @@ private struct ChatConvoScreen: View {
     }
 }
 
-private struct ChatHeaderIcon: View {
-    let symbol: String
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 42, height: 42)
-            .contentShape(Circle())
-            .modifier(ChatComposerGlass(cornerRadius: 21))
-    }
-}
-
 private struct ComposerTextField: View {
     let name: String
     @Binding var text: String
@@ -10958,7 +10900,7 @@ private struct ComposerSurface: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, 16)
             .padding(.trailing, 3)
-            .modifier(ChatComposerGlass(cornerRadius: 22))
+            .modifier(VeloraControlGlass(cornerRadius: 22))
     }
 }
 
@@ -11003,39 +10945,23 @@ private struct LiveTextComposer: View {
 // checker fail to produce a diagnostic at the composer call site
 // (simulator build 2026-12-21). Corner radius covers both the capsule
 // field and the circular attach button.
-private struct ChatComposerGlass: ViewModifier {
+private struct VeloraControlGlass: ViewModifier {
     let cornerRadius: CGFloat
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                content.glassEffect(.clear.tint(.black.opacity(0.46)), in: shape)
-            } else {
-                content.background {
-                    shape.fill(.black.opacity(0.42))
-                        .background(.ultraThinMaterial, in: shape)
-                }
-            }
-        }
-        .environment(\.colorScheme, .dark)
-        .overlay {
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [.white.opacity(0.26), .white.opacity(0.09)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.75
-            )
-            .allowsHitTesting(false)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.thinMaterial, in: shape)
         }
     }
 }
 
-struct FigmaChatMessage: Identifiable, Codable {
+struct FigmaChatMessage: Identifiable, Codable, Sendable {
     let id: Int
     let fromUser: Bool
     let kind: Kind
@@ -11075,7 +11001,7 @@ struct FigmaChatMessage: Identifiable, Codable {
         return ChatMessageDTO(role: fromUser ? .user : .assistant, content: text)
     }
 
-    enum Kind: Codable {
+    enum Kind: Codable, Sendable {
         case text(String)
         case photo(unlocked: Bool, caption: String, imageUrl: String? = nil)
         /// Transient shimmer bubble while a requested photo generates —
@@ -11790,10 +11716,7 @@ private struct Live2DRoomScreen: View {
 
     private var liveTopBar: some View {
         HStack(spacing: 12) {
-            VeloraBackButton(size: 36, color: VeloraRedesign.text, action: onBack)
-                .legacyButtonDecoration { button in
-                    button.shadow(color: VeloraRedesign.shadowViolet.opacity(0.5), radius: 12, x: 0, y: 4)
-                }
+            VeloraBackButton(action: onBack)
             // No photo avatar here on purpose: the Live room is a pure
             // Live2D/anime experience — mixing a photoreal portrait into it
             // reads as two different products (owner call, 2026-07-16).
@@ -11809,18 +11732,10 @@ private struct Live2DRoomScreen: View {
             Button {
                 withAnimation(.easeOut(duration: 0.2)) { showGifts.toggle() }
             } label: {
-                Image(systemName: "gift.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(showGifts ? VeloraRedesign.ctaText : VeloraRedesign.text)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        showGifts ? AnyShapeStyle(VeloraRedesign.ctaGradient) : AnyShapeStyle(VeloraRedesign.glass),
-                        in: Circle()
-                    )
-                    .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: (showGifts ? VeloraRedesign.shadowRose : VeloraRedesign.shadowViolet).opacity(0.45), radius: 10, x: 0, y: 4)
+                VeloraHeaderIcon(symbol: "gift.fill", tint: showGifts ? VeloraRedesign.rose : VeloraRedesign.text)
             }
-            .buttonStyle(VeloraPressButtonStyle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Gifts")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -11913,7 +11828,7 @@ private struct Live2DRoomScreen: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 44)
-                .modifier(ChatComposerGlass(cornerRadius: 22))
+                .modifier(VeloraControlGlass(cornerRadius: 22))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isTextInputMode = true
@@ -12283,7 +12198,7 @@ private struct VoiceCallScreen: View {
 
     private var topBar: some View {
         HStack {
-            VeloraBackButton(size: 36, legacyFill: .black.opacity(0.45), legacyStroke: .clear, action: endAndBack)
+            VeloraBackButton(action: endAndBack)
             Spacer()
         }
         .padding(.horizontal, 16)
@@ -12854,13 +12769,10 @@ private struct PaywallScreen: View {
             .padding(.top, 28)
 
             Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .veloraGlass(in: Circle())
+                VeloraHeaderIcon(symbol: "xmark")
             }
-            .buttonStyle(VeloraPressButtonStyle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
             .padding(.top, 8)
             .padding(.trailing, 16)
         }
@@ -14945,7 +14857,7 @@ private struct FigmaBackHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            VeloraBackButton(size: 36, legacyFill: .white.opacity(0.08), legacyStroke: .clear, action: onBack)
+            VeloraBackButton(action: onBack)
             Image(systemName: systemImage)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(VeloraRedesign.ctaText)
@@ -15142,6 +15054,7 @@ private struct MeProCard: View {
 private struct MeScreen: View {
     let runtime: VeloraRuntimeState
     let companions: [CompanionProfile]
+    let index: ConversationIndex
     let unreadCount: Int
     let onNavigate: (VeloraScreen) -> Void
     let onSelectCompanion: (CompanionProfile) -> Void
@@ -15236,7 +15149,7 @@ private struct MeScreen: View {
     // MARK: - Derived data
 
     private var conversationCount: Int {
-        companions.filter { runtime.lastChatMessage(for: $0) != nil }.count
+        companions.filter { index.previews[$0.id] != nil }.count
     }
 
     private var createdCount: Int {
