@@ -10195,8 +10195,12 @@ private struct ChatConvoScreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(VeloraPressButtonStyle())
-        .accessibilityLabel(runtime.isStreaming ? Text("Stop response") : Text("Send"))
+        .accessibilityLabel(composerSendLabel)
         .transition(composerControlTransition)
+    }
+
+    private var composerSendLabel: LocalizedStringKey {
+        runtime.isStreaming ? "Stop response" : "Send"
     }
 
     private var composerMicButton: some View {
@@ -11926,6 +11930,10 @@ private struct VoiceCallScreen: View {
         .animation(.easeInOut(duration: 0.2), value: speechRecognizer.transcript)
     }
 
+    private var muteLabel: LocalizedStringKey {
+        isMuted ? "Unmute" : "Mute"
+    }
+
     private var controlBar: some View {
         HStack(spacing: 36) {
             Button(action: toggleMute) {
@@ -11936,7 +11944,7 @@ private struct VoiceCallScreen: View {
                     .legacyButtonDecoration { $0.background(isMuted ? Color.white : Color.black.opacity(0.45), in: Circle()) }
             }
             .nativeGlassButton(circular: true, tint: isMuted ? .white.opacity(0.85) : .black.opacity(0.25), legacy: PlainButtonStyle())
-            .accessibilityLabel(isMuted ? Text("Unmute") : Text("Mute"))
+            .accessibilityLabel(muteLabel)
             Button(action: endAndBack) {
                 Image(systemName: "phone.down.fill")
                     .font(.system(size: 24, weight: .semibold))
