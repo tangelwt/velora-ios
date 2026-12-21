@@ -144,15 +144,23 @@ struct GlobalCompanionPrototypeRootView: View {
     /// themselves) so reinstalling the app doesn't re-show the popup.
     @State private var showWelcomeGift = false
 
-    var body: some View {
-        let request = ConversationIndex.Request(
+    // Streaming saves each partial reply. Only observe those writes when the
+    // inbox or its badge is on screen, then catch up once on return.
+    private func conversationRequest(ids: [String]) -> ConversationIndex.Request? {
+        guard showTabBar || screen == .live else { return nil }
+        return ConversationIndex.Request(
             account: AccountLocalCache.accountID,
-            ids: chatCompanions.map(\.id),
+            ids: ids,
             historyRevision: runtime.historyRevision,
             inboxRevision: proactiveInbox.revision
         )
-        let index = request.account == conversationIndex.account
-            ? conversationIndex : ConversationIndex(isLoading: request.account != nil)
+    }
+
+    var body: some View {
+        let ids = chatCompanions.map(\.id)
+        let request = conversationRequest(ids: ids)
+        let index = request?.account == conversationIndex.account
+            ? conversationIndex : ConversationIndex(isLoading: request?.account != nil)
         ZStack {
             // App-wide fallback base (checklist §0.1): deep velvet, same
             // ambient trio every screen paints for itself.
@@ -196,7 +204,9 @@ struct GlobalCompanionPrototypeRootView: View {
         } message: {
             Text(welcomeGiftMessage)
         }
-        .task(id: request) { await refreshConversations(request) }
+        .task(id: request) {
+            if let request { await refreshConversations(request) }
+        }
         .task {
             // One-time cleanup: a short-lived in-app language picker
             // (removed 2026-07-17) set an AppleLanguages override; clear it
@@ -259,7 +269,7 @@ struct GlobalCompanionPrototypeRootView: View {
             }
         }
         .onChange(of: proactiveInbox.pendingRoute, initial: true) { _, _ in openProactiveConversation() }
-        .onChange(of: request.ids) { _, _ in openProactiveConversation() }
+        .onChange(of: ids) { _, _ in openProactiveConversation() }
         .onChange(of: proactive.account) { _, _ in
             proactiveExplanationCompanionID = nil
             handleAccountChange()
@@ -2273,7 +2283,7 @@ private final class VeloraRuntimeState {
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
-        historyRevision &+= 1
+        if companion.id != CompanionProfile.liveHost.id { historyRevision &+= 1 }
         if trimmed.contains(where: \.fromUser) {
             var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
             if names[companion.id] != companion.displayName {
