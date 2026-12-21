@@ -10958,8 +10958,7 @@ private struct ComposerSurface: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.leading, 16)
             .padding(.trailing, 3)
-            .padding(.vertical, 1)
-            .modifier(ChatComposerGlass(cornerRadius: 23))
+            .modifier(ChatComposerGlass(cornerRadius: 22))
     }
 }
 
@@ -11886,10 +11885,7 @@ private struct Live2DRoomScreen: View {
 
     /// Tap the transcript to switch to typing (mic pauses); send or tap the mic
     /// icon to switch back (mic resumes) — voice and text are never both live.
-    /// Midnight Rose reskin (2026-12-10): liquid-glass input / listening
-    /// row, rose-gold gloss send button, glossed hang-up button. Logic
-    /// unchanged — including the end-call button staying destructive red,
-    /// which is semantic here, not a brand CTA.
+    /// Match the chat field height and keep the separate call control.
     private var composer: some View {
         HStack(spacing: 8) {
             if isTextInputMode {
@@ -11916,8 +11912,8 @@ private struct Live2DRoomScreen: View {
                     Spacer()
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 46)
-                .modifier(ChatComposerGlass(cornerRadius: 23))
+                .frame(height: 44)
+                .modifier(ChatComposerGlass(cornerRadius: 22))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isTextInputMode = true
@@ -11939,7 +11935,7 @@ private struct Live2DRoomScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
-        .padding(.bottom, 18)
+        .padding(.bottom, inputFocused ? 8 : 18)
         // No band background (owner 2026-12-12, same fix as chat): only
         // the input panel itself is dark translucent.
     }
