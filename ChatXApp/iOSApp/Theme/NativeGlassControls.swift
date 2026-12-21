@@ -28,7 +28,36 @@ extension View {
     }
 
     @ViewBuilder
+    func nativeGlassButton<Legacy: ButtonStyle>(
+        circular: Bool = false,
+        tint: Color = .black.opacity(0.25),
+        legacy: Legacy
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.buttonStyle(.glass(.regular.tint(tint)))
+                .buttonBorderShape(circular ? .circle : .capsule)
+        } else {
+            self.buttonStyle(legacy)
+        }
+    }
+
+    @ViewBuilder
     func nativeProminentGlassButton<Legacy: PrimitiveButtonStyle>(
+        tint: Color,
+        circular: Bool = false,
+        legacy: Legacy
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+                .buttonBorderShape(circular ? .circle : .capsule)
+                .tint(tint)
+        } else {
+            self.buttonStyle(legacy)
+        }
+    }
+
+    @ViewBuilder
+    func nativeProminentGlassButton<Legacy: ButtonStyle>(
         tint: Color,
         circular: Bool = false,
         legacy: Legacy
