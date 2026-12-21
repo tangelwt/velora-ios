@@ -10151,51 +10151,65 @@ private struct ChatConvoScreen: View {
         }
     }
 
+    // Split into subviews on purpose: the single-expression version made
+    // the type checker fail to produce a diagnostic at the glass modifier
+    // (simulator builds 2026-12-21, three rounds).
     private var composerCapsule: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                "Message \(companion.callName)...",
-                text: $inputText,
-                prompt: Text("Type...").foregroundStyle(.white.opacity(0.66)),
-                axis: .vertical
-            )
-            .font(.body)
-            .foregroundStyle(.white)
-            .tint(.white)
-            .lineLimit(1...5)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .focused($isMessageFieldFocused)
-
+            composerTextField
             if runtime.isStreaming || canSend {
-                Button(action: runtime.isStreaming ? stopReply : sendMessage) {
-                    Image(systemName: runtime.isStreaming ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: 44, height: 44)
-                        .background(.white, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(VeloraPressButtonStyle())
-                .accessibilityLabel(runtime.isStreaming ? Text("Stop response") : Text("Send"))
-                .transition(composerControlTransition)
+                composerSendButton
             } else if showsIdleComposerControls && !speechRecognizer.isListening {
-                Button(action: toggleVoiceInput) {
-                    Image(systemName: "mic")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(VeloraPressButtonStyle())
-                .accessibilityLabel(Text("Voice input"))
-                .transition(composerControlTransition)
+                composerMicButton
             }
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
         .modifier(ChatComposerGlass(cornerRadius: 28))
+    }
+
+    private var composerTextField: some View {
+        TextField(
+            "Message \(companion.callName)...",
+            text: $inputText,
+            prompt: Text("Type...").foregroundStyle(.white.opacity(0.66)),
+            axis: .vertical
+        )
+        .font(.body)
+        .foregroundStyle(.white)
+        .tint(.white)
+        .lineLimit(1...5)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .focused($isMessageFieldFocused)
+    }
+
+    private var composerSendButton: some View {
+        Button(action: runtime.isStreaming ? stopReply : sendMessage) {
+            Image(systemName: runtime.isStreaming ? "stop.fill" : "arrow.up")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.black)
+                .frame(width: 44, height: 44)
+                .background(.white, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(VeloraPressButtonStyle())
+        .accessibilityLabel(runtime.isStreaming ? Text("Stop response") : Text("Send"))
+        .transition(composerControlTransition)
+    }
+
+    private var composerMicButton: some View {
+        Button(action: toggleVoiceInput) {
+            Image(systemName: "mic")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(VeloraPressButtonStyle())
+        .accessibilityLabel(Text("Voice input"))
+        .transition(composerControlTransition)
     }
 
     private var canSend: Bool {
