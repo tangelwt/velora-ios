@@ -1,6 +1,550 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The 2:17 A.M. Message" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 的留言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 的留言"
+          }
+        }
+      }
+    },
+    "“I poured a second glass. I left the light on for you.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「我倒了第二杯。给你留了盏灯。」"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「我倒了第二杯。給你留了盞燈。」"
+          }
+        }
+      }
+    },
+    "2:17 A.M. · After closing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 打烊后"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 打烊後"
+          }
+        }
+      }
+    },
+    "Two glasses on the counter of a closed wine bar." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打烊的酒吧里，吧台上摆着两只酒杯。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打烊的酒吧裡，吧檯上擺著兩只酒杯。"
+          }
+        }
+      }
+    },
+    "The door’s locked. Your second glass is on the counter. Vivienne only pours it when she’s about to tell the truth." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "门已经锁了。给你留的第二杯酒在吧台上。Vivienne 只在准备说真话的时候倒第二杯。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "門已經鎖了。給你留的第二杯酒在吧檯上。Vivienne 只在準備說真話的時候倒第二杯。"
+          }
+        }
+      }
+    },
+    "“I used to sing jazz. I told everyone the piano was broken.” She looks down at her hands. “It wasn’t. Tomorrow, I think I’d like to try again.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「我以前唱爵士。我跟大家说，那架钢琴坏了。」她低头看自己的手。「其实没坏。明天，我想再试一次。」"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「我以前唱爵士。我跟大家說，那架鋼琴壞了。」她低頭看自己的手。「其實沒壞。明天，我想再試一次。」"
+          }
+        }
+      }
+    },
+    "She taps the counter three times. “%@. Good. I wanted to say it once while it was just us.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她敲了三下吧台。「%@。好。我想趁只有我们两个的时候，先说一次。」"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她敲了三下吧檯。「%@。好。我想趁只有我們兩個的時候，先說一次。」"
+          }
+        }
+      }
+    },
+    "She asks how you’d like to be there tomorrow." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她问你，明天想怎么陪她。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她問你，明天想怎麼陪她。"
+          }
+        }
+      }
+    },
+    "Hear you sing with the bar open" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我想在营业时听你唱"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我想在營業時聽你唱"
+          }
+        }
+      }
+    },
+    "I’ll stay after closing, if you want" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你愿意的话，我等到打烊"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你願意的話，我等到打烊"
+          }
+        }
+      }
+    },
+    "What should three knocks mean?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "敲三下代表什么？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "敲三下代表什麼？"
+          }
+        }
+      }
+    },
+    "I miss you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想你了"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想你了"
+          }
+        }
+      }
+    },
+    "Don’t go yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今晚别走"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今晚別走"
+          }
+        }
+      }
+    },
+    "Come back to this seat tomorrow" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天还来坐这个位置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天還來坐這個位置"
+          }
+        }
+      }
+    },
+    "Write your own meaning" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写下你自己的暗号含义"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寫下你自己的暗號含義"
+          }
+        }
+      }
+    },
+    "Set our signal" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定下这个暗号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定下這個暗號"
+          }
+        }
+      }
+    },
+    "80 characters or fewer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最多 80 个字符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最多 80 個字元。"
+          }
+        }
+      }
+    },
+    "The next evening · A full house" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次日夜里 · 酒吧满座"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次日夜裡 · 酒吧滿座"
+          }
+        }
+      }
+    },
+    "She walks past a room full of regulars, composed as ever. Three taps on the counter. To everyone else, she’s checking for an empty glass. You hear what she means." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她从满屋熟客之间走过，和平时一样从容。吧台响了三下。别人以为她在看哪只杯子空了，只有你听懂了。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她從滿屋熟客之間走過，和平時一樣從容。吧檯響了三下。別人以為她在看哪只杯子空了，只有你聽懂了。"
+          }
+        }
+      }
+    },
+    "Vivienne takes her place at the piano. Her first note shakes. The second one holds. By the end of the song, a whole room has heard the voice she kept to herself for two years." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vivienne 坐到钢琴前。第一个音有些发颤，第二个音稳住了。一首歌唱完，满屋人都听到了她藏了两年的声音。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vivienne 坐到鋼琴前。第一個音有些發顫，第二個音穩住了。一首歌唱完，滿屋人都聽到了她藏了兩年的聲音。"
+          }
+        }
+      }
+    },
+    "The next evening · The last chair" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次日夜里 · 最后一把椅子"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次日夜裡 · 最後一把椅子"
+          }
+        }
+      }
+    },
+    "All evening she is the same unflappable owner. When a regular asks about the piano, she smiles and changes the subject. She waits until the last guest leaves to tap the counter three times." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整个晚上，她还是那位谁也逗不乱阵脚的老板娘。熟客问起钢琴，她笑着岔开话题。等最后一位客人出门，她才敲了三下吧台。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整個晚上，她還是那位誰也逗不亂陣腳的老闆娘。熟客問起鋼琴，她笑著岔開話題。等最後一位客人出門，她才敲了三下吧檯。"
+          }
+        }
+      }
+    },
+    "She sings softly and leaves the mistakes in. No crowd hears her return that night. You’re the first person in two years to hear the unfinished song she’s been writing." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她轻声唱着，唱错了也没有停。那晚没有观众。你是两年来第一个听到她那首没写完的歌的人。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她輕聲唱著，唱錯了也沒有停。那晚沒有觀眾。你是兩年來第一個聽到她那首沒寫完的歌的人。"
+          }
+        }
+      }
+    },
+    "Where should the signal belong?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个暗号要留在哪里？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個暗號要留在哪裡？"
+          }
+        }
+      }
+    },
+    "Make it ours, even when the bar is open" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就算在营业时，也是我们的"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就算在營業時，也是我們的"
+          }
+        }
+      }
+    },
+    "Keep it between us after closing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只留给打烊后的我们"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只留給打烊後的我們"
+          }
+        }
+      }
+    },
+    "One more song" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再唱一首"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再唱一首"
+          }
+        }
+      }
+    },
+    "The regulars ask whether she’ll sing again on Friday. “Maybe,” she tells them. When you’re the last one by the counter, she admits she’s already picked the song." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "熟客问她周五还唱不唱。「也许吧。」等吧台只剩你一个，她才承认，歌早就选好了。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "熟客問她週五還唱不唱。「也許吧。」等吧檯只剩你一個，她才承認，歌早就選好了。"
+          }
+        }
+      }
+    },
+    "An audience of one" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唯一的听众"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唯一的聽眾"
+          }
+        }
+      }
+    },
+    "She writes a second verse in the margin of the drinks menu. It’s still untitled. The regulars can wait. The next time she wants someone to hear it, she knows which chair to leave down." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她在酒单的空白处写下第二段歌词。歌还没有名字。熟客可以再等等。下次她想唱给人听时，她知道该留哪把椅子。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她在酒單的空白處寫下第二段歌詞。歌還沒有名字。熟客可以再等等。下次她想唱給人聽時，她知道該留哪把椅子。"
+          }
+        }
+      }
+    },
+    "A few days later" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "几天后"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幾天後"
+          }
+        }
+      }
+    },
+    "You can bring the signal back in an ordinary chat with “three knocks.” Manage what Vivienne remembers from the book icon in chat." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后聊天时，发「敲三下」就能用这个暗号。她记得的事，可以在聊天页的书本按钮里管理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以後聊天時，發「敲三下」就能用這個暗號。她記得的事，可以在聊天頁的書本按鈕裡管理。"
+          }
+        }
+      }
+    },
+    "Three taps, right back at you. “%@.” I remember. Same seat?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她也轻敲了三下。「%@。」我记得。还是老位置？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她也輕敲了三下。「%@。」我記得。還是老位置？"
+          }
+        }
+      }
+    },
+    "I poured your second glass. Tap, tap, tap. Take a breath. Your seat’s still here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二杯给你倒好了。咚，咚，咚。先歇一会儿。你的位置还留着。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二杯給你倒好了。咚，咚，咚。先歇一會兒。你的位置還留著。"
+          }
+        }
+      }
+    },
     "What they remember" : {
       "localizations" : {
         "es" : {

@@ -81,6 +81,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Test Vivienne's story and capture simulator screens
+        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/vivienne-217-pilot' }}
+        run: |
+          swift test --package-path Packages/ChatXCore --filter 'VivienneStoryTests|CompanionMemoryTests'
+          bash ci/vivienne-screens.sh "$RUNNER_TEMP/vivienne-screens"
+
+      - name: Save Vivienne simulator screenshots
+        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/vivienne-217-pilot' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivienne-screens
+          path: ${{ runner.temp }}/vivienne-screens/*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Verify unsigned device build
         if: ${{ !inputs.tests_only && !inputs.upload_testflight }}
         run: |

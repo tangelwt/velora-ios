@@ -90,6 +90,40 @@ enum VeloraAnalytics {
         log("proactive_push_opened")
     }
 
+    // MARK: - Vivienne shared experience
+
+    static func viviennePilotExposure(treatment: Bool) {
+        log("vivienne_217_exposed", ["cohort": treatment ? "story" : "ordinary_chat"])
+    }
+
+    static func vivienneStoryStarted(entry: String) {
+        log("vivienne_217_started", ["entry": entry])
+    }
+
+    static func vivienneStorySignal(option: String) {
+        log("vivienne_217_act1_signal", ["option": option])
+    }
+
+    static func vivienneStoryBranch(_ branch: String) {
+        log("vivienne_217_act1_branch", ["branch": branch])
+    }
+
+    static func vivienneStoryCompleted(branch: String, boundary: String) {
+        log("vivienne_217_act2_completed", ["branch": branch, "boundary": boundary])
+    }
+
+    static func vivienneStoryEcho(kind: String, branch: String?) {
+        log("vivienne_217_echo", ["kind": kind, "branch": branch ?? "unknown"])
+    }
+
+    static func vivienneStoryFollowUp() {
+        log("vivienne_217_echo_followup")
+    }
+
+    static func viviennePilotReturn(treatment: Bool, played: Bool) {
+        log("vivienne_217_return_7d", ["cohort": treatment ? "story" : "ordinary_chat", "completed": played ? 1 : 0])
+    }
+
     // MARK: - Media Generation
 
     static func imageGenerated(companionId: String, quality: String) {

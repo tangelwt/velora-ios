@@ -506,6 +506,11 @@ public struct ProactiveMessage: Codable, Sendable {
     public let delivered: Bool?
     public let read_at: String?
 
+    /// Optional metadata from the proactive scheduler. Older gateways and
+    /// messages continue to decode as ordinary proactive messages.
+    public let story_id: String?
+    public let story_event: String?
+
     public var canonicalID: String { id.lowercased() }
 }
 

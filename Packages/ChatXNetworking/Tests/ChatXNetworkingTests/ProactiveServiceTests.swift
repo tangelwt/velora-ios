@@ -193,6 +193,17 @@ final class ProactiveServiceTests: XCTestCase {
         XCTAssertNil(ProactivePushPayload(["velora": ["companion_id": "ren"]]))
     }
 
+    func testStoryMetadataIsOptionalAndDoesNotChangeMessageIdentity() async throws {
+        let service = service { request in
+            try Self.response(request, json: #"{"code":0,"data":{"messages":[{"id":"MESSAGE-A","content":"The piano stayed open tonight.","sent_at":"2026-12-08T12:07:00.123Z","story_id":"vivienne_217","story_event":"public_encore"},{"id":"MESSAGE-B","content":"How was your day?","sent_at":"2026-12-08T12:08:00.123Z"}]}}"#)
+        }
+        let messages = try await service.fetchProactiveMessages(userId: "test", companionId: "vivienne")
+        XCTAssertEqual(messages.map(\.canonicalID), ["message-a", "message-b"])
+        XCTAssertEqual(messages.first?.story_id, "vivienne_217")
+        XCTAssertEqual(messages.first?.story_event, "public_encore")
+        XCTAssertNil(messages.last?.story_id)
+    }
+
     func testOnlyUnidentifiedLegacyMessagesUseContentAndTimeForDeduplication() {
         let delivery = Date(timeIntervalSince1970: 1_766_000_000)
         let first = ProactiveMessageIdentity(id: "first", content: "hello", date: delivery)

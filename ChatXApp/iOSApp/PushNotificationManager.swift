@@ -310,6 +310,7 @@ final class ProactiveInbox {
 
     private struct Entry: Codable, Equatable {
         let identity: ProactiveMessageIdentity
+        var storyEvent: String? = nil
     }
 
     private struct Thread: Codable {
@@ -402,7 +403,10 @@ final class ProactiveInbox {
                 let entries: [Entry] = messages.compactMap { message in
                     guard let date = Self.serverDate(message.sent_at) else { return nil }
                     let identity = ProactiveMessageIdentity(id: message.canonicalID, content: message.content, date: date)
-                    return Entry(identity: identity)
+                    let isVivienneStory = companionID == VivienneStory.companionID && message.story_id == VivienneStory.id
+                    if isVivienneStory && !VivienneStoryPilot.shared.treatment(for: account) { return nil }
+                    let storyEvent = isVivienneStory ? message.story_event : nil
+                    return Entry(identity: identity, storyEvent: storyEvent)
                 }
                 store(entries, account: account, companionID: companionID, since: newest)
                 if messages.count < 50 { break }
@@ -474,7 +478,7 @@ final class ProactiveInbox {
             let time = FigmaChatMessage.currentTimeString(date: identity.date)
             merged.append(FigmaChatMessage(
                 id: id, fromUser: false, kind: .text(text), time: time,
-                isProactiveInboxMessage: true, proactiveMessageID: identity.id
+                isProactiveInboxMessage: true, proactiveMessageID: identity.id, vivienneStoryEvent: entry.storyEvent
             ))
         }
         return merged.sorted { $0.id < $1.id }

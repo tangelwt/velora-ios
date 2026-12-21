@@ -2402,6 +2402,13 @@ private final class VeloraRuntimeState {
         return decoded
     }
 
+    func hasCompletedTextChat(for companion: CompanionProfile) -> Bool {
+        if ProactivePreferencesStore.shared.chattedCompanions.contains(where: { $0.id == companion.id }) { return true }
+        return cachedChatMessages(for: companion).contains {
+            $0.fromUser && $0.didCompleteUserTurn != false && $0.isVivienneStoryEcho != true
+        }
+    }
+
     func hasTextChatHistory(for companion: CompanionProfile) -> Bool {
         if ProactivePreferencesStore.shared.chattedCompanions.contains(where: { $0.id == companion.id }) { return true }
         return cachedChatMessages(for: companion).contains { message in
@@ -2811,8 +2818,11 @@ private final class VeloraRuntimeState {
     private func recentMemories(for companion: CompanionProfile) -> [MemoryItem] {
         guard let modelContext,
               let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return [] }
-        let descriptor = StoredMemoryItem.recentDescriptor(namespace: namespace, limit: 50)
-        return ((try? modelContext.fetch(descriptor)) ?? []).map { $0.toValue() }
+        let storyIDs = VivienneStoryPilot.shared.storyMemoryIDs(companion: companion)
+        let descriptor = StoredMemoryItem.recentDescriptor(namespace: namespace, limit: 50 + storyIDs.count)
+        return ((try? modelContext.fetch(descriptor)) ?? [])
+            .filter { !storyIDs.contains($0.id) }
+            .prefix(50).map { $0.toValue() }
     }
 
     private func extractMemories(
@@ -5949,6 +5959,9 @@ private struct CharacterDetailScreen: View {
     var onUpdateCompanion: ((CompanionProfile) -> Void)?
     var onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var liked = false
+    @State private var storyAccount: String?
+    @State private var storyPilot = VivienneStoryPilot.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveEnabled = false
     @State private var proactiveStyle = "balanced"
@@ -6007,7 +6020,20 @@ private struct CharacterDetailScreen: View {
             proactiveEnabled = ProactiveSettingsStore.isEnabled(for: companion.id)
             proactiveStyle = ProactiveSettingsStore.style(for: companion.id)
         }
-        .task { await proactive.refresh() }
+        .task(id: proactive.account) {
+            await proactive.refresh()
+            let account = proactive.account
+            storyPilot.observe(companion, account: account)
+        }
+        .onChange(of: proactive.account) { _, _ in storyAccount = nil }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { storyPilot.observe(companion, account: proactive.account) }
+        }
+        .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
+            if let storyAccount {
+                VivienneStorySheet(account: storyAccount, companion: companion)
+            }
+        }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
             Button("Delete", role: .destructive) {
                 onDeleteCompanion?(companion)
@@ -6225,6 +6251,19 @@ private struct CharacterDetailScreen: View {
 
             statsRow.padding(.bottom, 24)
             actionButtons.padding(.bottom, 16)
+            if let account = proactive.account, storyPilot.canPlay(companion, account: account) {
+                Button {
+                    storyPilot.open(companion, account: account, entry: .profile)
+                    storyAccount = account
+                } label: {
+                    Label("The 2:17 A.M. Message", systemImage: "moon.stars")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("vivienne217.profile")
+                .padding(.bottom, 16)
+            }
             mediaPanel.padding(.bottom, 16)
             proactivePanel.padding(.bottom, 16)
             // Same condition as the name badge — the two always appear
@@ -9461,6 +9500,8 @@ private struct ChatConvoScreen: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @State private var showingMemories = false
+    @State private var storyAccount: String?
+    @State private var storyPilot = VivienneStoryPilot.shared
     let showProactiveExplanation: Bool
     let allowsChat: Bool
     let onNavigate: (VeloraScreen) -> Void
@@ -9599,7 +9640,10 @@ private struct ChatConvoScreen: View {
                 messages = Self.entryHistory(for: companion, runtime: runtime, includesGreeting: allowsChat)
                 loadedCompanionId = companion.id
             }
-            if allowsChat { CompanionMemorySync.shared.refresh(companion.id) }
+            if allowsChat {
+                storyPilot.observe(companion, account: AccountLocalCache.accountID)
+                CompanionMemorySync.shared.refresh(companion.id)
+            }
             VeloraAnalytics.companionChatStarted(id: companion.id, name: companion.name)
             VeloraAnalytics.screenViewed("chat_convo")
             if scenePhase == .active { ProactiveInbox.shared.markOpened(companion.id) }
@@ -9608,7 +9652,10 @@ private struct ChatConvoScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                if allowsChat { CompanionMemorySync.shared.refresh(companion.id) }
+                if allowsChat {
+                    storyPilot.observe(companion, account: AccountLocalCache.accountID)
+                    CompanionMemorySync.shared.refresh(companion.id)
+                }
                 ProactiveInbox.shared.markOpened(companion.id)
                 Task { await ProactiveInbox.shared.fetch(for: companion.id) }
             }
@@ -9633,6 +9680,11 @@ private struct ChatConvoScreen: View {
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
+        }
+        .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
+            if let storyAccount {
+                VivienneStorySheet(account: storyAccount, companion: companion)
+            }
         }
         .sheet(isPresented: $showingMemories) {
             MemoryCenterScreen(companion: companion, namespace: AccountLocalCache.memoryNamespace(for: companion),
@@ -9749,6 +9801,12 @@ private struct ChatConvoScreen: View {
                 VStack(spacing: 12) {
                     ForEach(messages) { message in
                         chatMessage(message)
+                        if message.vivienneStoryEvent == "invitation" {
+                            vivienneInvitation(.proactive)
+                        }
+                    }
+                    if !messages.contains(where: { $0.vivienneStoryEvent == "invitation" }) {
+                        vivienneInvitation(.chat)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -9799,6 +9857,30 @@ private struct ChatConvoScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func vivienneInvitation(_ entry: VivienneStoryPilot.Entry) -> some View {
+        if allowsChat, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
+           runtime.hasCompletedTextChat(for: companion), storyPilot.story(for: account).completedAt == nil {
+            Button {
+                isMessageFieldFocused = false
+                storyPilot.open(companion, account: account, entry: entry)
+                storyAccount = account
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("The 2:17 A.M. Message").font(.subheadline.bold())
+                    if entry == .chat {
+                        Text("“I poured a second glass. I left the light on for you.”").font(.footnote)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("vivienne217.inbox")
         }
     }
 
@@ -10547,11 +10629,16 @@ private struct ChatConvoScreen: View {
         VeloraAnalytics.messageSent(companionId: companion.id, characterCount: text.count)
 
         let previousMessages = messages
-        let userId = FigmaChatMessage.nextId()
+        let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
         let assistantId = userId + 1
+        let freeEcho = imageData == nil
+            ? storyPilot.takeEcho(for: text, expected: .knock, companion: companion, account: account)
+            : nil
         let userKind: FigmaChatMessage.Kind = imageData.map { .userImage(data: $0, caption: text) } ?? .text(text)
-        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: userKind, time: FigmaChatMessage.currentTimeString(), didCompleteUserTurn: false))
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: userKind, time: FigmaChatMessage.currentTimeString(),
+                                         didCompleteUserTurn: freeEcho != nil, isVivienneStoryEcho: freeEcho == nil ? nil : true))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(freeEcho ?? ""),
+                                         time: FigmaChatMessage.currentTimeString(), isVivienneStoryEcho: freeEcho == nil ? nil : true))
         runtime.saveChatMessages(messages, for: companion)
         inputText = ""
         pendingImageData = nil
@@ -10564,6 +10651,7 @@ private struct ChatConvoScreen: View {
             DictationAudioSession.end()
         }
         speechRecognizer.transcript = ""
+        if freeEcho != nil { return }
 
         replyTask = Task {
             var rawReply = ""
@@ -10575,6 +10663,13 @@ private struct ChatConvoScreen: View {
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: replyText, replyToMessageID: replyToMessageID, account: account)
+                storyPilot.normalChatCompleted(companion: companion, account: account)
+                if imageData == nil, let echo = storyPilot.takeEcho(for: text, expected: .callback, companion: companion, account: account) {
+                    let echoID = max(FigmaChatMessage.nextId(), (messages.last?.id ?? assistantId) + 1)
+                    messages.append(FigmaChatMessage(id: echoID, fromUser: false, kind: .text(echo),
+                                                     time: FigmaChatMessage.currentTimeString(), isVivienneStoryEcho: true))
+                    runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+                }
             }
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
@@ -10733,6 +10828,8 @@ struct FigmaChatMessage: Identifiable, Codable {
     var isProactiveInboxMessage: Bool? = nil
     var proactiveMessageID: String? = nil
     var didCompleteUserTurn: Bool? = nil
+    var isVivienneStoryEcho: Bool? = nil
+    var vivienneStoryEvent: String? = nil
 
     var textContent: String {
         switch kind {
@@ -10750,6 +10847,7 @@ struct FigmaChatMessage: Identifiable, Codable {
     }
 
     var chatDTO: ChatMessageDTO? {
+        guard isVivienneStoryEcho != true, vivienneStoryEvent == nil else { return nil }
         let text = textContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         return ChatMessageDTO(role: fromUser ? .user : .assistant, content: text)
