@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -30,6 +33,10 @@ public struct CompanionCatalogSnapshot: Codable, Sendable {
     public let entries: [CompanionCatalogEntry]
     fileprivate var records: [String: CompanionCatalogRole]
     fileprivate var etag: String?
+
+    // Rebuild file URLs from the current app container. Never persist absolute paths.
+    public fileprivate(set) var avatarFiles: [String: URL] = [:]
+    private enum CodingKeys: String, CodingKey { case entries, records, etag }
 
     public var roles: [CompanionCatalogRole] {
         entries.compactMap { $0.deleted ? nil : records[$0.id] }
@@ -99,10 +106,30 @@ public struct CompanionCatalogClient: Sendable {
         let (data, response) = try await request(URLRequest(url: url))
         try requireOK(response)
         guard response.url?.scheme == "https",
-              response.mimeType?.hasPrefix("image/") == true,
-              !data.isEmpty, data.count <= 16 * 1024 * 1024
+              !data.isEmpty, data.count <= 16 * 1024 * 1024,
+              Self.acceptsImage(data, mimeType: response.mimeType)
         else { throw CompanionCatalogError.invalidAvatar }
         return data
+    }
+
+    /// The seed CDN can serve WebP as binary. Do not accept arbitrary binary
+    /// downloads. The store also checks the manifest digest before committing.
+    public static func acceptsImage(_ data: Data, mimeType: String?) -> Bool {
+        let type = mimeType?.lowercased()
+        if type?.hasPrefix("image/") == true { return true }
+        guard type == "application/octet-stream", data.count >= 20,
+              data.starts(with: "RIFF".utf8),
+              data.dropFirst(8).starts(with: "WEBP".utf8),
+              ["VP8 ", "VP8L", "VP8X"].contains(String(decoding: data.dropFirst(12).prefix(4), as: UTF8.self))
+        else { return false }
+        let length = data.dropFirst(4).prefix(4).reversed().reduce(0) { ($0 << 8) | Int($1) }
+        guard length == data.count - 8 else { return false }
+        #if canImport(ImageIO)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetCount(source) > 0 else { return false }
+        #endif
+        return true
     }
 
     private func requireOK(_ response: URLResponse) throws {
@@ -142,8 +169,13 @@ public actor CompanionCatalogStore {
 
     public nonisolated func cachedSnapshot() -> CompanionCatalogSnapshot? {
         guard let data = try? Data(contentsOf: indexURL),
-              let snapshot = try? JSONDecoder().decode(CompanionCatalogSnapshot.self, from: data),
+              var snapshot = try? JSONDecoder().decode(CompanionCatalogSnapshot.self, from: data),
               Self.isValid(snapshot.entries) else { return nil }
+        // One directory listing at launch instead of a stat per role on every SwiftUI redraw.
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: avatarsDirectory.path)) ?? [])
+        for hash in snapshot.records.values.compactMap(\.avatarHash) where Self.isSHA256(hash) && names.contains(hash) {
+            snapshot.avatarFiles[hash] = avatarsDirectory.appendingPathComponent(hash)
+        }
         return snapshot
     }
 
@@ -168,11 +200,13 @@ public actor CompanionCatalogStore {
             guard Self.isValid(response.entries) else { throw CompanionCatalogError.invalidResponse }
             let previous = snapshot?.records ?? [:]
             let active = Set(response.entries.lazy.filter { !$0.deleted }.map(\.id))
-            let next = CompanionCatalogSnapshot(
+            var next = CompanionCatalogSnapshot(
                 entries: response.entries,
                 records: previous.filter { active.contains($0.key) },
                 etag: response.etag
             )
+            let hashes = Set(next.records.values.compactMap(\.avatarHash))
+            next.avatarFiles = snapshot?.avatarFiles.filter { hashes.contains($0.key) } ?? [:]
             try persist(next)
             await onUpdate(next)
             snapshot = next
@@ -205,6 +239,7 @@ public actor CompanionCatalogStore {
                            role.avatarHash != current.records[entry.id]?.avatarHash,
                            !(await prepareAvatar(for: role, using: client)) { continue }
                         current.records[entry.id] = role
+                        if let hash = role.avatarHash { current.avatarFiles[hash] = avatarFile(hash: hash) }
                     }
                     try persist(current)
                     await onUpdate(current)
@@ -220,10 +255,14 @@ public actor CompanionCatalogStore {
                 let concurrency = 4
                 for offset in stride(from: 0, to: unique.count, by: concurrency) {
                     try Task.checkCancellation()
+                    let batch = unique[offset ..< min(offset + concurrency, unique.count)]
                     await withTaskGroup(of: Void.self) { group in
-                        for role in unique[offset ..< min(offset + concurrency, unique.count)] {
+                        for role in batch {
                             group.addTask { _ = await self.prepareAvatar(for: role, using: client) }
                         }
+                    }
+                    for role in batch {
+                        if let hash = role.avatarHash { current.avatarFiles[hash] = avatarFile(hash: hash) }
                     }
                     await onUpdate(current)
                 }

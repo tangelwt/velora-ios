@@ -54,25 +54,13 @@ struct ChatXAppMain: App {
             print("[AudioSession] Setup failed: \(error)")
         }
 
-        // Make tab bar adaptive to theme
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithDefaultBackground()
-        if themePref == .pureWhite {
-            tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
-            tabAppearance.backgroundColor = UIColor.white.withAlphaComponent(0.8)
-        } else {
-            tabAppearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            tabAppearance.backgroundColor = UIColor.black.withAlphaComponent(0.2)
-        }
-        tabAppearance.shadowColor = .clear
-        UITabBar.appearance().standardAppearance = tabAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .modifier(AppVersionGateModifier())
+                .modifier(DarkKeyboard())
                 .environment(\.dependencyContainer, container)
                 .preferredColorScheme(themePref == .pureWhite ? .light : .dark)
                 .injectTheme()
@@ -296,5 +284,46 @@ struct ChatXAppMain: App {
                 )
             }
         }
+    }
+}
+
+// UIKit owns keyboard translucency. Set the input trait without changing the
+// app's selected palette. Reapply after another app has used a light keyboard.
+struct DarkKeyboard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) {
+                apply(to: $0.object as? UIView)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) {
+                apply(to: $0.object as? UIView)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                for case let scene as UIWindowScene in UIApplication.shared.connectedScenes where scene.activationState == .foregroundActive {
+                    for window in scene.windows where window.isKeyWindow {
+                        apply(to: firstResponder(in: window), refresh: true)
+                    }
+                }
+            }
+    }
+
+    private func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for child in view.subviews {
+            if let found = firstResponder(in: child) { return found }
+        }
+        return nil
+    }
+
+    private func apply(to view: UIView?, refresh: Bool = false) {
+        guard let view, view.isFirstResponder else { return }
+        if let field = view as? UITextField {
+            guard refresh || field.keyboardAppearance != .dark else { return }
+            field.keyboardAppearance = .dark
+        } else if let editor = view as? UITextView {
+            guard refresh || editor.keyboardAppearance != .dark else { return }
+            editor.keyboardAppearance = .dark
+        } else { return }
+        view.reloadInputViews()
     }
 }

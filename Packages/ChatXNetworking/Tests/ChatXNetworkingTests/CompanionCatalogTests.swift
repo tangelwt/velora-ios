@@ -6,6 +6,29 @@ import XCTest
 @testable import ChatXNetworking
 
 final class CompanionCatalogTests: XCTestCase {
+    func testBinaryWebPRepairedAfter304AndAvailableOffline() async throws {
+        let fixture = CatalogFixture(roles: [.init(id: "vivienne", avatar: "a")])
+        let setup = try CatalogSetup(fixture: fixture)
+        defer { setup.cleanUp() }
+        let hash = CatalogFixture.hash("a")
+        let webP = try XCTUnwrap(Data(base64Encoded: "UklGRjYAAABXRUJQVlA4ICoAAABwAQCdASoCAAIAAgA0JaACdAFAAAD++sQ//0JP/+Js//pNnwiowmkjsAA="))
+        await fixture.setBinary(Data("<html>unavailable</html>".utf8))
+        try await setup.store.synchronize(using: setup.client) { _ in }
+        XCTAssertNil(setup.store.avatarFile(hash: hash))
+        XCTAssertFalse(CompanionCatalogClient.acceptsImage(webP.dropLast(), mimeType: "application/octet-stream"))
+        XCTAssertFalse(CompanionCatalogClient.acceptsImage(webP, mimeType: "text/html"))
+        await fixture.setBinary(webP)
+        let updates = CatalogUpdates()
+        try await setup.store.synchronize(using: setup.client) { await updates.add($0) }
+        let published = await updates.available
+        XCTAssertEqual(published, [hash])
+        let file = try XCTUnwrap(setup.store.cachedSnapshot()?.avatarFiles[hash])
+        XCTAssertEqual(try Data(contentsOf: file), webP)
+        try await setup.store.synchronize(using: setup.client) { _ in }
+        let requests = await fixture.avatarRequests
+        XCTAssertEqual(requests, 2)
+    }
+
     func testColdStartOrdersFirstTwentyAnd304DoesNotRedownload() async throws {
         let fixture = CatalogFixture(roles: (0..<23).map { .init(id: "r\($0)") })
         let setup = try CatalogSetup(fixture: fixture)
@@ -119,7 +142,11 @@ final class CompanionCatalogTests: XCTestCase {
 
 private actor CatalogUpdates {
     private(set) var counts: [Int] = []
-    func add(_ snapshot: CompanionCatalogSnapshot) { counts.append(snapshot.roles.count) }
+    private(set) var available: Set<String> = []
+    func add(_ snapshot: CompanionCatalogSnapshot) {
+        counts.append(snapshot.roles.count)
+        available.formUnion(snapshot.avatarFiles.keys)
+    }
 }
 
 private struct CatalogSetup {
@@ -131,7 +158,7 @@ private struct CatalogSetup {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = CompanionCatalogStore(directory: directory.appendingPathComponent("catalog")) { data in
-            CatalogFixture.hash(String(decoding: data, as: UTF8.self))
+            CatalogFixture.hash(data.starts(with: "RIFF".utf8) ? "a" : String(decoding: data, as: UTF8.self))
         }
         client = CompanionCatalogClient(baseURL: URL(string: "https://example.test")!) {
             try await fixture.respond(to: $0)
@@ -172,6 +199,9 @@ private actor CatalogFixture {
 
     private var roles: [Role]
     private var etag = "\"v1\""
+    private var binary: Data?
+    private(set) var avatarRequests = 0
+    func setBinary(_ data: Data) { binary = data }
     private var failedAvatar: String?
     private var offline = false
     private(set) var roleRequests: [[String]] = []
@@ -195,6 +225,11 @@ private actor CatalogFixture {
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
         if url.path.hasPrefix("/avatar/") {
+            avatarRequests += 1
+            if let binary {
+                return (binary, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                               headerFields: ["Content-Type": "application/octet-stream"])!)
+            }
             let byte = url.lastPathComponent
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!
             return (Data((failedAvatar == byte ? "f" : byte).utf8), response)

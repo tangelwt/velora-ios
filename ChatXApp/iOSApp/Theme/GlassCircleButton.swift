@@ -12,7 +12,7 @@ struct GlassCircleButton: ViewModifier {
             .frame(width: size, height: size)
             .contentShape(Rectangle())
         if #available(iOS 26.0, *) {
-            label.glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: Circle())
+            label.glassEffect(.regular.interactive(), in: Circle())
         } else {
             label.background(Circle().fill(Color.black.opacity(0.60)))
                 .overlay(Circle().stroke(Color.white.opacity(0.11), lineWidth: 1))

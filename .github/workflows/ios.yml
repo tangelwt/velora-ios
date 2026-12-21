@@ -87,16 +87,22 @@ jobs:
 
       - name: Test all shared stories and capture simulator screens
         if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-flagship-three' }}
+        env:
+          SCREEN_BUILD: ${{ inputs.build_number }}
         run: |
           swift test --package-path Packages/ChatXCore --filter 'FlagshipStoryTests|VivienneStoryTests|CompanionMemoryTests'
-          bash ci/flagship-screens.sh "$RUNNER_TEMP/flagship-screens"
+          if [[ "$SCREEN_BUILD" == "26" ]]; then
+            bash ci/ui26-screens.sh "$RUNNER_TEMP/flagship-screens"
+          else
+            bash ci/flagship-screens.sh "$RUNNER_TEMP/flagship-screens"
+          fi
 
       - name: Save flagship simulator screenshots
-        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-flagship-three' }}
+        if: ${{ always() && inputs.tests_only && github.ref == 'refs/heads/codex/velora-flagship-three' }}
         uses: actions/upload-artifact@v4
         with:
           name: flagship-screens
-          path: ${{ runner.temp }}/flagship-screens/*.png
+          path: ${{ runner.temp }}/flagship-screens/
           if-no-files-found: error
           retention-days: 7
 

@@ -16,11 +16,12 @@ extension View {
     @ViewBuilder
     func nativeGlassButton<Legacy: PrimitiveButtonStyle>(
         circular: Bool = false,
-        tint: Color = .black.opacity(0.25),
+        tint: Color? = nil,
         legacy: Legacy
     ) -> some View {
         if #available(iOS 26.0, *) {
-            self.buttonStyle(.glass(.regular.tint(tint)))
+            let material = tint.map { Glass.regular.tint($0) } ?? .regular
+            self.buttonStyle(.glass(material))
                 .buttonBorderShape(circular ? .circle : .capsule)
         } else {
             self.buttonStyle(legacy)
@@ -30,11 +31,12 @@ extension View {
     @ViewBuilder
     func nativeGlassButton<Legacy: ButtonStyle>(
         circular: Bool = false,
-        tint: Color = .black.opacity(0.25),
+        tint: Color? = nil,
         legacy: Legacy
     ) -> some View {
         if #available(iOS 26.0, *) {
-            self.buttonStyle(.glass(.regular.tint(tint)))
+            let material = tint.map { Glass.regular.tint($0) } ?? .regular
+            self.buttonStyle(.glass(material))
                 .buttonBorderShape(circular ? .circle : .capsule)
         } else {
             self.buttonStyle(legacy)
@@ -95,8 +97,8 @@ struct VeloraNativeSearchBar: UIViewRepresentable {
     func makeUIView(context: Context) -> UISearchBar {
         let bar = InlineSearchBar()
         bar.searchBarStyle = .minimal
-        bar.searchTextField.background = UIImage()
-        bar.searchTextField.backgroundColor = .clear
+        bar.keyboardAppearance = .dark
+        bar.searchTextField.keyboardAppearance = .dark
         bar.autocapitalizationType = .none
         bar.autocorrectionType = .no
         bar.focusOnMount = focusOnMount

@@ -84,9 +84,10 @@ struct GlobalCompanionPrototypeRootView: View {
     private var catalogAvatarFiles: [String: CatalogAvatarFile] {
         let owned = ownedPublicProfiles
         return (runtime.visibleCatalogRoles ?? []).reduce(into: [:]) { files, role in
-            let avatar = CatalogAvatarFile(url: VeloraRuntimeState.catalogStore.avatarFile(hash: role.avatarHash))
+            let avatar = CatalogAvatarFile(url: role.avatarHash.flatMap { runtime.catalogSnapshot?.avatarFiles[$0] })
             files[role.companion.id] = avatar
             files["pub-\(role.companion.id)"] = avatar
+            if role.companion.isOfficial { files["official-\(role.companion.id)"] = avatar }
             if let id = owned[role.companion.id]?.id { files[id] = avatar }
         }
     }
@@ -175,9 +176,6 @@ struct GlobalCompanionPrototypeRootView: View {
                     Spacer()
                     VeloraTabBar(active: activeTab, unreadCount: unreadChatCount, onChange: handleTabChange)
                 }
-                // Fix 2026-12-10 #4: bar bottom ~16pt from the screen
-                // bottom, not safe-area + 16pt (~50pt). Height, capsule
-                // style, entries and selected state are unchanged.
                 .ignoresSafeArea(.container, edges: .bottom)
             }
 
@@ -533,7 +531,6 @@ struct GlobalCompanionPrototypeRootView: View {
                 allowsChat: profile != nil,
                 onNavigate: goTo,
                 onBack: goBack,
-                tabBar: VeloraTabBar(active: .chatlist, unreadCount: unreadChatCount, onChange: handleTabChange),
                 onSuccessfulUserMessage: { [attribution = discoverAttribution, companion = profile ?? selectedCompanion] account, turn in
                     runtime.recordDiscoverChatStart(profileID: companion.id, attribution: attribution)
                     recordCompletedChat(for: companion, account: account, turn: turn)
@@ -609,7 +606,10 @@ struct GlobalCompanionPrototypeRootView: View {
         } ?? []
         let availableIDs = knownIDs.union(archived.map(\.id))
         let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
-        return profiles + archived + historyOnly
+        // The dedicated Live room keeps its own history, including legacy aliases.
+        let host = CompanionProfile.liveHost.id
+        let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
+        return (profiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
     }
 
     private var chatProfileCompanions: [CompanionProfile] {
@@ -3413,7 +3413,8 @@ private struct VeloraEnergyPill: View {
                     .font(.system(size: 14, weight: .semibold))
                 if showsUpgrade {
                     Text(String(localized: "Upgrade"))
-                        .tracking(1)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 } else {
                     Text(VeloraRedesign.thousands(max(0, balance)))
                         .monospacedDigit()
@@ -3434,13 +3435,9 @@ private struct VeloraEnergyPill: View {
             }
             .font(VeloraRedesign.sans(13, .heavy))
             .foregroundStyle(VeloraRedesign.energyText)
-            // 42pt tall to match the 42pt search button beside it, and
-            // wider than before (fix 2026-12-10 #3). Gold gradient,
-            // shadow and copy are the draft `.smart-pill.is-upgrade`.
-            .padding(.horizontal, showsUpgrade ? 20 : 16)
-            .frame(minWidth: showsUpgrade ? 108 : 80, minHeight: 42)
+            .fixedSize(horizontal: true, vertical: false)
             .legacyButtonDecoration { label in
-                label.background {
+                label.padding(.horizontal, 14).frame(minHeight: 42).background {
                     Capsule()
                         .fill(showsUpgrade ? VeloraRedesign.upgradeGradient : VeloraRedesign.energyGradient)
                         .overlay(Capsule().fill(VeloraRedesign.topGloss))
@@ -3879,96 +3876,19 @@ private struct BadgeChip: View {
 
 private struct VeloraTabBar: View {
     let active: VeloraTab
-    /// Companions with unread proactive messages (0 hides the badge).
     let unreadCount: Int
     let onChange: (VeloraTab) -> Void
 
     var body: some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                NativeVeloraTabBar(active: active, unreadCount: unreadCount, onChange: onChange)
-                    .frame(height: 56)
-                    .padding(.horizontal, 5)
-                    .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
-            } else {
-                legacyBar
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        .zIndex(30)
-    }
-
-    private var legacyBar: some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(VeloraTab.allCases) { tab in
-                Button {
-                    onChange(tab)
-                } label: {
-                    let isActive = active == tab
-                    VStack(spacing: 2) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 21, weight: .semibold))
-                        Text(tab.label)
-                            .font(VeloraRedesign.sans(9.8, .bold))
-                            .tracking(-0.1)
-                    }
-                    .foregroundStyle(isActive ? VeloraRedesign.ctaText : VeloraRedesign.textSecondary)
-                    .padding(.top, 7)
-                    .padding(.bottom, 6)
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        if isActive {
-                            Capsule()
-                                .fill(VeloraRedesign.ctaGradient)
-                                .shadow(color: VeloraRedesign.shadowRose.opacity(0.45), radius: 12, x: 0, y: 12)
-                        }
-                    }
-                    .offset(y: isActive ? -3 : 0)
-                    .overlay(alignment: .topTrailing) {
-                        if tab == .chatlist, unreadCount > 0 {
-                            unreadBadge
-                                .offset(x: -15, y: 4)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active == tab ? .isSelected : [])
-            }
-        }
-        .padding(7)
-        // The shadow lives on the bar's background shape, not the whole
-        // view, so it never shades the tabs themselves.
-        .background {
-            Capsule()
-                .fill(VeloraRedesign.glass)
-                .shadow(color: .black.opacity(0.55), radius: 22, x: 0, y: 24)
-        }
-        .veloraGlass(in: Capsule())
-    }
-
-    /// Chats unread badge (draft `.tab .unread`): 17pt min, rose
-    /// gradient, white 10/800 text, top-right of the Chats tab.
-    private var unreadBadge: some View {
-        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
-            .font(VeloraRedesign.sans(10, .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 4)
-            .frame(minWidth: 17, minHeight: 17)
-            .background(
-                LinearGradient(
-                    colors: [Color(hex: 0xFF8FAE), Color(hex: 0xE63E6E)],
-                    startPoint: .top, endPoint: .bottom
-                ),
-                in: Capsule()
-            )
-            .shadow(color: Color(hex: 0xE63E6E).opacity(0.55), radius: 5, x: 0, y: 4)
+        // UITabBar owns its glass, insets, selection and badge. No enclosing material.
+        NativeVeloraTabBar(active: active, unreadCount: unreadCount, onChange: onChange)
+            .frame(maxWidth: .infinity)
+            .frame(height: 83)
     }
 }
 
 /// A standalone system tab bar keeps the existing screen router in charge.
 /// The delegate also forwards taps on the active tab, including Chats reselect.
-@available(iOS 26.0, *)
 private struct NativeVeloraTabBar: UIViewRepresentable {
     let active: VeloraTab
     let unreadCount: Int
@@ -3976,10 +3896,6 @@ private struct NativeVeloraTabBar: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITabBar {
         let tabBar = UITabBar()
-        let appearance = UITabBarAppearance()
-        appearance.configureWithTransparentBackground()
-        tabBar.standardAppearance = appearance
-        tabBar.scrollEdgeAppearance = appearance
         tabBar.itemPositioning = .fill
         tabBar.tintColor = UIColor(VeloraRedesign.rose)
         tabBar.unselectedItemTintColor = UIColor(VeloraRedesign.textSecondary)
@@ -3995,8 +3911,11 @@ private struct NativeVeloraTabBar: UIViewRepresentable {
         for (item, tab) in zip(tabBar.items ?? [], VeloraTab.allCases) {
             if tab == active && tabBar.selectedItem !== item { tabBar.selectedItem = item }
             if tab == .chatlist {
-                item.badgeValue = unreadCount == 0 ? nil : unreadCount > 99 ? "99+" : "\(unreadCount)"
-                item.badgeColor = UIColor(VeloraRedesign.rose)
+                let badge = unreadCount == 0 ? nil : unreadCount > 99 ? "99+" : "\(unreadCount)"
+                if item.badgeValue != badge {
+                    item.badgeValue = badge
+                    item.badgeColor = UIColor(VeloraRedesign.rose)
+                }
             }
         }
     }
@@ -4390,7 +4309,8 @@ private struct VeloraEditorialPortrait: View {
                     .offset(y: (height - size.height) * (0.5 - verticalCrop))
                     .frame(width: size.width, height: size.height)
             } else {
-                CompanionImage(companion: companion, publicAvatarResolution: publicAvatarResolution)
+                CompanionImage(companion: companion, publicAvatarResolution: publicAvatarResolution
+                               ?? (max(size.width, size.height) <= 120 ? .thumbnail : .portrait))
                     .frame(width: size.width, height: size.height, alignment: verticalCrop == 0.5 ? .center : .top)
             }
         }
@@ -4416,14 +4336,14 @@ private struct CachedPublicAvatar: View {
             }
         }
         .task(id: url) { @MainActor in
-            if resolution == .portrait, let portrait = cache.cachedPortrait(url) {
-                loaded = (url, portrait)
+            if resolution == .portrait, url.isFileURL {
+                // Catalog originals are already on disk. Decode just the requested size.
+                if let image = await cache.portrait(for: url), !Task.isCancelled { loaded = (url, image) }
                 return
             }
             guard let image = await cache.image(for: url), !Task.isCancelled else { return }
             loaded = (url, image)
-            let portrait = await cache.portrait(for: url)
-            if resolution == .portrait, let portrait, !Task.isCancelled {
+            if resolution == .portrait, let portrait = await cache.portrait(for: url), !Task.isCancelled {
                 loaded = (url, portrait)
             }
         }
@@ -4468,13 +4388,9 @@ private final class PublicAvatarImageCache {
 
         let load = Task { @MainActor in
             defer { inFlight[url] = nil }
-            if let diskData = await files.read(url), storeThumbnail(diskData, for: url) { return }
-            guard !url.isFileURL, let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  response.mimeType?.hasPrefix("image/") == true,
-                  data.count <= PublicAvatarFiles.maxImageBytes,
-                  storeThumbnail(data, for: url) else { return }
-            await files.write(data, for: url)
+            guard let thumbnail = await files.thumbnail(url) else { return }
+            thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
+                                 cost: thumbnail.bytesPerRow * thumbnail.height)
         }
         inFlight[url] = load
         await load.value
@@ -4502,12 +4418,7 @@ private final class PublicAvatarImageCache {
         return cachedPortrait(url)
     }
 
-    private func storeThumbnail(_ data: Data, for url: URL) -> Bool {
-        guard let thumbnail = PublicAvatarFiles.decode(data, maxPixels: 512) else { return false }
-        thumbnails.setObject(UIImage(cgImage: thumbnail), forKey: url as NSURL,
-                             cost: thumbnail.bytesPerRow * thumbnail.height)
-        return true
-    }
+
 }
 
 private actor PublicAvatarFiles {
@@ -4525,6 +4436,18 @@ private actor PublicAvatarFiles {
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    // Keep ImageIO and disk I/O off the main actor, including legacy URLs.
+    func thumbnail(_ url: URL) async -> CGImage? {
+        if let data = read(url), let thumbnail = Self.decode(data, maxPixels: 512) { return thumbnail }
+        guard !url.isFileURL, let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= Self.maxImageBytes,
+              CompanionCatalogClient.acceptsImage(data, mimeType: response.mimeType),
+              let thumbnail = Self.decode(data, maxPixels: 512) else { return nil }
+        write(data, for: url)
+        return thumbnail
     }
 
     func readPortrait(_ url: URL) -> CGImage? {
@@ -4764,7 +4687,6 @@ private struct DiscoverScreen: View {
     /// (redesign 2026-12-10 — typing filters immediately, the old
     /// submit-only behaviour is gone).
     @State private var submittedQuery = ""
-    @FocusState private var isSearchFocused: Bool
 
     private var isFiltering: Bool {
         filters.isActive || !submittedQuery.isEmpty
@@ -4993,9 +4915,6 @@ private struct DiscoverScreen: View {
             .allowsHitTesting(false)
         }
         .refreshable { await refreshPublicFeed() }
-        .onChange(of: isVisible) { _, isVisible in
-            if !isVisible { isSearchFocused = false }
-        }
         .onChange(of: serverCards != nil) { _, hasServerFeed in
             if !hasServerFeed && filters.category == .new { filters.category = .all }
         }
@@ -5033,6 +4952,8 @@ private struct DiscoverScreen: View {
                 Text("VELORA")
                     .font(VeloraRedesign.display(25, .semibold))
                     .tracking(7.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .foregroundStyle(VeloraRedesign.text)
                 Text("She's been waiting for you.")
                     .font(VeloraRedesign.sans(11.5, .medium))
@@ -5043,6 +4964,7 @@ private struct DiscoverScreen: View {
             }
             Spacer()
             VeloraEnergyPill(isPro: isPro, balance: energyBalance, onNavigate: onNavigate)
+                .fixedSize(horizontal: true, vertical: false)
             searchButton
         }
         .padding(.horizontal, 20)
@@ -5059,7 +4981,6 @@ private struct DiscoverScreen: View {
                 if !isSearchExpanded {
                     searchText = ""
                     submittedQuery = ""
-                    isSearchFocused = false
                 }
             }
         } label: {
@@ -5076,72 +4997,23 @@ private struct DiscoverScreen: View {
         .accessibilityLabel(isSearchExpanded ? "Close search" : "Search companions")
     }
 
-    @ViewBuilder
     private var searchBar: some View {
-        if #available(iOS 26.0, *) {
-            VeloraNativeSearchBar(
-                text: $searchText,
-                placeholder: String(localized: "Search companions"),
-                tint: VeloraRedesign.rose,
-                isVisible: isVisible,
-                focusOnMount: true,
-                onSubmit: { submittedQuery = trimmedQuery },
-                onCancel: closeSearch
-            )
-            .frame(height: 44)
-            .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
-            .onChange(of: searchText) { _, _ in submittedQuery = trimmedQuery }
-        } else {
-            legacySearchBar
-        }
-    }
-
-    private var legacySearchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(VeloraRedesign.textMuted)
-            TextField("Search companions", text: $searchText)
-                .font(VeloraRedesign.sans(14.5, .semibold))
-                .foregroundStyle(VeloraRedesign.text)
-                .tint(VeloraRedesign.rose)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($isSearchFocused)
-                .submitLabel(.search)
-                .onSubmit {
-                    submittedQuery = trimmedQuery
-                }
-                .onChange(of: searchText) { _, _ in
-                    submittedQuery = trimmedQuery
-                }
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                    submittedQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.45))
-                }
-                .buttonStyle(.plain)
-            }
-            Button("Cancel", action: closeSearch)
-            .font(VeloraRedesign.sans(14, .semibold))
-            .foregroundStyle(VeloraRedesign.rose)
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14)
+        VeloraNativeSearchBar(
+            text: $searchText,
+            placeholder: String(localized: "Search companions"),
+            tint: VeloraRedesign.rose,
+            isVisible: isVisible,
+            focusOnMount: true,
+            onSubmit: { submittedQuery = trimmedQuery },
+            onCancel: closeSearch
+        )
         .frame(height: 44)
-        .veloraInput(in: Capsule())
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.4), radius: 16, x: 0, y: 6)
-        .onAppear { isSearchFocused = true }
+        .onChange(of: searchText) { _, _ in submittedQuery = trimmedQuery }
     }
 
     private func closeSearch() {
         searchText = ""
         submittedQuery = ""
-        isSearchFocused = false
         withAnimation(.easeInOut(duration: 0.2)) { isSearchExpanded = false }
     }
 
@@ -5290,7 +5162,7 @@ private struct DiscoverScreen: View {
         let companion = card.profile
         return GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-                CompanionImage(companion: companion, publicAvatarResolution: .thumbnail)
+                CompanionImage(companion: companion, publicAvatarResolution: .portrait)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                     .clipped()
                 // Bottom scrim (draft §1.3): 28% at top, clear 34–52%,
@@ -9233,18 +9105,18 @@ private struct ChatListScreen: View {
     @State private var searchText = ""
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveInbox = ProactiveInbox.shared
-    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             header
             searchField
-            if activeConversations.isEmpty {
+            let rows = activeConversations
+            if rows.isEmpty {
                 ScrollView(showsIndicators: false) {
                     conversations
                 }
             } else {
-                conversationList
+                conversationList(rows)
             }
         }
         .background {
@@ -9284,10 +9156,11 @@ private struct ChatListScreen: View {
     }
 
     /// List (not ScrollView) so rows get native trailing swipe actions.
-    private var conversationList: some View {
+    private func conversationList(_ rows: [ConversationRow]) -> some View {
         List {
-            ForEach(activeConversations) { companion in
-                conversationRow(companion)
+            ForEach(rows) { row in
+                let companion = row.profile
+                conversationRow(companion, last: row.last)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 5.5, leading: 18, bottom: 5.5, trailing: 18))
@@ -9342,49 +9215,13 @@ private struct ChatListScreen: View {
         .padding(.bottom, 16)
     }
 
-    @ViewBuilder
     private var searchField: some View {
-        if #available(iOS 26.0, *) {
-            VeloraNativeSearchBar(
-                text: $searchText,
-                placeholder: String(localized: "Search her name…"),
-                tint: VeloraRedesign.rose
-            )
-            .frame(height: 46)
-            .glassEffect(.regular.tint(.black.opacity(0.25)), in: Capsule())
-            .padding(.horizontal, 18)
-            .padding(.bottom, 10)
-        } else {
-            legacySearchField
-        }
-    }
-
-    private var legacySearchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.textMuted)
-            TextField("Search chats", text: $searchText, prompt: Text("Search her name…").foregroundStyle(VeloraRedesign.textMuted))
-                .font(VeloraRedesign.sans(14, .semibold))
-                .foregroundStyle(VeloraRedesign.text)
-                .tint(VeloraRedesign.rose)
-                .focused($searchFocused)
-                .autocorrectionDisabled()
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(VeloraRedesign.textMuted)
-                        .frame(width: 32, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 16)
+        VeloraNativeSearchBar(
+            text: $searchText,
+            placeholder: String(localized: "Search her name…"),
+            tint: VeloraRedesign.rose
+        )
         .frame(height: 46)
-        .veloraPanel(in: Capsule(), top: VeloraRedesign.card, bottom: VeloraRedesign.card)
         .padding(.horizontal, 18)
         .padding(.bottom, 10)
     }
@@ -9392,17 +9229,23 @@ private struct ChatListScreen: View {
     /// Only companions the user has actually talked to (owner spec
     /// 2026-07-16): Chats is a message inbox, not a roster mirror — every
     /// companion used to appear here with a fake preview line.
-    private var activeConversations: [CompanionProfile] {
-        let active = companions.compactMap { companion in
-            runtime.lastChatMessage(for: companion).map { (companion, $0.id) }
-        }.sorted { $0.1 > $1.1 }.map { $0.0 }
+    private struct ConversationRow: Identifiable {
+        let profile: CompanionProfile
+        let last: FigmaChatMessage
+        var id: String { profile.id }
+    }
+
+    private var activeConversations: [ConversationRow] {
+        // Decode a history at most once per pass, including preview, time and search.
+        _ = refreshToken
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return active }
-        return active.filter {
-            $0.callName.lowercased().contains(query)
-                || $0.displayName.lowercased().contains(query)
-                || (runtime.lastChatMessage(for: $0)?.previewText.lowercased().contains(query) ?? false)
-        }
+        return companions.compactMap { companion -> ConversationRow? in
+            guard let last = runtime.lastChatMessage(for: companion),
+                  query.isEmpty || companion.callName.lowercased().contains(query)
+                    || companion.displayName.lowercased().contains(query)
+                    || last.previewText.lowercased().contains(query) else { return nil }
+            return ConversationRow(profile: companion, last: last)
+        }.sorted { $0.last.id > $1.last.id }
     }
 
     private var conversations: some View {
@@ -9427,8 +9270,9 @@ private struct ChatListScreen: View {
         .padding(.bottom, 102)
     }
 
-    private func conversationRow(_ companion: CompanionProfile) -> some View {
-        Button {
+    private func conversationRow(_ companion: CompanionProfile, last: FigmaChatMessage) -> some View {
+        let unread = proactiveInbox.hasUnreadMessages(for: companion.id)
+        return Button {
             onSelectCompanion(companion)
             onNavigate(.chatconvo)
         } label: {
@@ -9468,7 +9312,7 @@ private struct ChatListScreen: View {
                                 .padding(.vertical, 2.5)
                                 .overlay(Capsule().stroke(VeloraRedesign.champagne.opacity(0.55), lineWidth: 1))
                         }
-                        if proactiveInbox.hasUnreadMessages(for: companion.id) {
+                        if unread {
                             Circle()
                                 .fill(VeloraRedesign.rose)
                                 .frame(width: 7, height: 7)
@@ -9476,13 +9320,11 @@ private struct ChatListScreen: View {
                                 .accessibilityLabel("Unread proactive messages")
                         }
                         Spacer()
-                        if let last = runtime.lastChatMessage(for: companion) {
-                            Text(last.time)
-                                .font(VeloraRedesign.sans(11.5, .bold))
-                                .foregroundStyle(VeloraRedesign.textTimestamp)
-                        }
+                        Text(last.time)
+                            .font(VeloraRedesign.sans(11.5, .bold))
+                            .foregroundStyle(VeloraRedesign.textTimestamp)
                     }
-                    Text(runtime.lastChatMessage(for: companion)?.previewText ?? veloraContentLocalized(companion.figmaLastMessage))
+                    Text(last.previewText)
                         .font(VeloraRedesign.sans(13.5))
                         .foregroundStyle(VeloraRedesign.textSecondary)
                         .lineLimit(1)
@@ -9496,13 +9338,13 @@ private struct ChatListScreen: View {
             .veloraPanel(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 // Unread rows get a rose-gold rim on top of the panel border.
-                if proactiveInbox.hasUnreadMessages(for: companion.id) {
+                if unread {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(VeloraRedesign.rose.opacity(0.45), lineWidth: 1)
                 }
             }
             // Violet glow normally, rose glow on unread rows — never black.
-            .shadow(color: proactiveInbox.hasUnreadMessages(for: companion.id) ? VeloraRedesign.shadowRose.opacity(0.35) : VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
+            .shadow(color: unread ? VeloraRedesign.shadowRose.opacity(0.35) : VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
         }
         .buttonStyle(VeloraPressButtonStyle())
     }
@@ -9772,7 +9614,6 @@ private struct ChatConvoScreen: View {
     let allowsChat: Bool
     let onNavigate: (VeloraScreen) -> Void
     let onBack: () -> Void
-    let tabBar: VeloraTabBar
     let onSuccessfulUserMessage: (String?, ProactiveCompletedTurn) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9811,7 +9652,6 @@ private struct ChatConvoScreen: View {
         allowsChat: Bool,
         onNavigate: @escaping (VeloraScreen) -> Void,
         onBack: @escaping () -> Void,
-        tabBar: VeloraTabBar,
         onSuccessfulUserMessage: @escaping (String?, ProactiveCompletedTurn) -> Void
     ) {
         self.companion = companion
@@ -9820,7 +9660,6 @@ private struct ChatConvoScreen: View {
         self.allowsChat = allowsChat
         self.onNavigate = onNavigate
         self.onBack = onBack
-        self.tabBar = tabBar
         self.onSuccessfulUserMessage = onSuccessfulUserMessage
         _messages = State(initialValue: Self.entryHistory(for: companion, runtime: runtime, includesGreeting: allowsChat))
         _loadedCompanionId = State(initialValue: companion.id)
@@ -9881,12 +9720,6 @@ private struct ChatConvoScreen: View {
                     .font(.system(size: 12))
                     .foregroundStyle(VeloraRedesign.textMuted)
                     .padding(12)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !isMessageFieldFocused {
-                tabBar
-                    .padding(.top, 8)
             }
         }
         // Companion photo full-screen behind the thread — restored
@@ -10008,7 +9841,9 @@ private struct ChatConvoScreen: View {
 
     private var header: some View {
         HStack(spacing: 11) {
-            VeloraBackButton(size: 42, color: VeloraRedesign.text, action: onBack)
+            Button(action: onBack) { ChatHeaderIcon(symbol: "chevron.backward") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
             // Avatar opens the character card (owner request 2026-07-28).
             Button { onNavigate(.detail) } label: {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 44, height: 44))
@@ -10037,13 +9872,13 @@ private struct ChatConvoScreen: View {
             // Live2D model. Until then the voice call sits in its slot.
             if allowsChat {
                 Button { showingMemories = true } label: {
-                    IconCircle(systemImage: "book", size: 42)
+                    ChatHeaderIcon(symbol: "book")
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("What they remember"))
                 .accessibilityIdentifier("chat.memories")
                 Button(action: { onNavigate(.voiceCall) }) {
-                    IconCircle(systemImage: "phone", size: 42)
+                    ChatHeaderIcon(symbol: "phone")
                 }
                 .buttonStyle(.plain)
             }
@@ -10588,7 +10423,7 @@ private struct ChatConvoScreen: View {
                         Image(systemName: "plus")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 48, height: 48)
+                            .frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -10630,26 +10465,12 @@ private struct ChatConvoScreen: View {
                     .transition(composerControlTransition)
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .modifier(ChatComposerGlass(cornerRadius: 28))
+        .modifier(ComposerSurface())
     }
 
     private var composerTextField: some View {
-        TextField(
-            "Message \(companion.callName)...",
-            text: $inputText,
-            prompt: Text("Type...").foregroundStyle(.white.opacity(0.66)),
-            axis: .vertical
-        )
-        .font(.body)
-        .foregroundStyle(.white)
-        .tint(.white)
-        .lineLimit(1...5)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .focused($isMessageFieldFocused)
+        ComposerTextField(name: companion.callName, text: $inputText)
+            .focused($isMessageFieldFocused)
     }
 
     private var composerSendButton: some View {
@@ -10660,12 +10481,7 @@ private struct ChatConvoScreen: View {
                 sendMessage()
             }
         } label: {
-            Image(systemName: composerSendIcon)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.black)
-                .frame(width: 44, height: 44)
-                .background(.white, in: Circle())
-                .contentShape(Circle())
+            ComposerSendIcon(symbol: composerSendIcon)
         }
         .buttonStyle(VeloraPressButtonStyle())
         .accessibilityLabel(Text(composerSendLabel))
@@ -11057,6 +10873,81 @@ private struct ChatConvoScreen: View {
     }
 }
 
+private struct ChatHeaderIcon: View {
+    let symbol: String
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 42, height: 42)
+            .contentShape(Circle())
+            .modifier(ChatComposerGlass(cornerRadius: 21))
+    }
+}
+
+private struct ComposerTextField: View {
+    let name: String
+    @Binding var text: String
+
+    var body: some View {
+        TextField("Message \(name)...", text: $text,
+                  prompt: Text("Type...").foregroundStyle(.white.opacity(0.72)), axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.body)
+            .foregroundStyle(.white)
+            .tint(.white)
+            .lineLimit(1...5)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
+private struct ComposerSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.leading, 16)
+            .padding(.trailing, 3)
+            .padding(.vertical, 1)
+            .modifier(ChatComposerGlass(cornerRadius: 23))
+    }
+}
+
+private struct ComposerSendIcon: View {
+    var symbol = "arrow.up"
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.black)
+            .frame(width: 36, height: 36)
+            .background(.white, in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+    }
+}
+
+private struct LiveTextComposer: View {
+    let name: String
+    @Binding var text: String
+    let send: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            ComposerTextField(name: name, text: $text)
+                .onSubmit { if canSend { send() } }
+            if canSend {
+                Button(action: send) { ComposerSendIcon() }
+                    .buttonStyle(VeloraPressButtonStyle())
+                    .accessibilityLabel("Send")
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .modifier(ComposerSurface())
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: canSend)
+    }
+}
+
 // Non-generic on purpose: the generic shape version made the type
 // checker fail to produce a diagnostic at the composer call site
 // (simulator build 2026-12-21). Corner radius covers both the capsule
@@ -11070,10 +10961,10 @@ private struct ChatComposerGlass: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if #available(iOS 26.0, *) {
-                content.glassEffect(.regular.tint(.black.opacity(0.28)), in: shape)
+                content.glassEffect(.clear.tint(.black.opacity(0.46)), in: shape)
             } else {
                 content.background {
-                    shape.fill(.black.opacity(0.26))
+                    shape.fill(.black.opacity(0.42))
                         .background(.ultraThinMaterial, in: shape)
                 }
             }
@@ -11501,23 +11392,7 @@ private struct LiveRoomScreen: View {
 
             HStack(spacing: 8) {
                 IconCircle(systemImage: "sparkles", size: 36)
-                TextField("Message \(companion.callName)...", text: $liveInput)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white)
-                    .tint(VeloraPalette.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.11)))
-                Button(action: sendMessage) {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(liveInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .white : VeloraRedesign.ctaText)
-                        .frame(width: 36, height: 36)
-                        .background(liveInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(Color.white.opacity(0.07)) : AnyShapeStyle(VeloraPalette.primaryGradient), in: Circle())
-                        .overlay(Circle().stroke(liveInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.white.opacity(0.10) : .clear))
-                }
-                .buttonStyle(.plain)
+                LiveTextComposer(name: companion.callName, text: $liveInput, send: sendMessage)
             }
         }
         .padding(.horizontal, 16)
@@ -11966,18 +11841,8 @@ private struct Live2DRoomScreen: View {
     private var composer: some View {
         HStack(spacing: 8) {
             if isTextInputMode {
-                TextField("Message \(companion.callName)...", text: $inputText)
+                LiveTextComposer(name: companion.callName, text: $inputText, send: sendTyped)
                     .focused($inputFocused)
-                    .font(.system(size: 13))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .tint(VeloraRedesign.rose)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    // Deep translucent panel (fix 2026-12-10 #7): draft
-                    // .live-input rgba(24,10,34,.55).
-                    .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.55), bottom: Color(hex: 0x180A22).opacity(0.55))
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
-                    .onSubmit { sendTyped() }
             } else {
                 HStack(spacing: 6) {
                     Circle()
@@ -11999,11 +11864,8 @@ private struct Live2DRoomScreen: View {
                     Spacer()
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 40)
-                // Deep translucent panel (fix 2026-12-10 #7): draft
-                // .live-input rgba(24,10,34,.55).
-                .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.55), bottom: Color(hex: 0x180A22).opacity(0.55))
-                .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
+                .frame(height: 46)
+                .modifier(ChatComposerGlass(cornerRadius: 23))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     isTextInputMode = true
@@ -12012,24 +11874,6 @@ private struct Live2DRoomScreen: View {
                 }
             }
 
-            if isTextInputMode {
-                Button(action: sendTyped) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? VeloraRedesign.textMuted : VeloraRedesign.ctaText)
-                        // 42pt send button (fix 2026-12-10 #7): draft
-                        // `.live-input .send{width:42px;height:42px}`.
-                        .frame(width: 42, height: 42)
-                        .background(
-                            inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AnyShapeStyle(VeloraRedesign.glass) : AnyShapeStyle(VeloraRedesign.ctaGradient),
-                            in: Circle()
-                        )
-                        .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
-                        .shadow(color: VeloraRedesign.shadowRose.opacity(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 0.45), radius: 10, x: 0, y: 4)
-                }
-                .buttonStyle(VeloraPressButtonStyle())
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
             Button(action: endAndBack) {
                 Image(systemName: "phone.down.fill")
                     .font(.system(size: 14, weight: .semibold))
