@@ -62,6 +62,25 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/VeloraSimulatorDerivedData" \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Test shared memory and pending deletions
+        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-pilot-foundation' }}
+        run: |
+          swift test --package-path Packages/ChatXCore --filter 'CompanionMemoryTests|MemoryItemTests|MemoryInjectionTests'
+          swift test --package-path Packages/ChatXStorage --filter 'testPendingDeletionErasesTextAndSurvivesAContextReload'
+
+      - name: Capture isolated memory screens
+        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-pilot-foundation' }}
+        run: bash ci/memory-screens.sh "$RUNNER_TEMP/memory-screens"
+
+      - name: Save simulator screenshots
+        if: ${{ inputs.tests_only && github.ref == 'refs/heads/codex/velora-pilot-foundation' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-screens
+          path: ${{ runner.temp }}/memory-screens/*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Verify unsigned device build
         if: ${{ !inputs.tests_only && !inputs.upload_testflight }}
         run: |
