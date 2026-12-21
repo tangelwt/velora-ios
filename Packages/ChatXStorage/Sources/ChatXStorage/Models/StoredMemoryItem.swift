@@ -14,6 +14,20 @@ public final class StoredMemoryItem {
     public var createdAt: Date
     public var updatedAt: Date
     public var source: String              // "auto" | "user"
+    // Nil for legacy local-only rows. Mutations and their retry state live
+    // in one transaction, so a restart never loses an unsent deletion.
+    public var syncCompanionID: String?
+    public var pendingRevision: UUID?
+    public var pendingDeletion: Bool = false
+
+    public func stageSync(for companionID: String, deleting: Bool = false) {
+        syncCompanionID = companionID
+        pendingRevision = UUID()
+        if deleting {
+            text = ""
+            pendingDeletion = true
+        }
+    }
 
     public init(
         id: UUID = UUID(),
@@ -54,7 +68,7 @@ public final class StoredMemoryItem {
 
     public static func recentDescriptor(namespace: String, limit: Int? = nil) -> FetchDescriptor<StoredMemoryItem> {
         var descriptor = FetchDescriptor<StoredMemoryItem>(
-            predicate: #Predicate { $0.namespace == namespace },
+            predicate: #Predicate { $0.namespace == namespace && !$0.pendingDeletion },
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         if let limit {

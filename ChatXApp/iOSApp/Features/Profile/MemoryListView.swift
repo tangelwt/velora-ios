@@ -21,7 +21,7 @@ struct MemoryListView: View {
         self.companionId = companionId
         self.namespace = namespace
         _stored = Query(
-            filter: #Predicate<StoredMemoryItem> { $0.namespace == namespace },
+            filter: #Predicate<StoredMemoryItem> { $0.namespace == namespace && !$0.pendingDeletion },
             sort: \.updatedAt,
             order: .reverse
         )

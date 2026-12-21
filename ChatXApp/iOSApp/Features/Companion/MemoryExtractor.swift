@@ -33,15 +33,17 @@ final class MemoryExtractor {
         let trimmed = userMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 5 else { return }
 
+        let revision = CompanionMemorySync.shared.revision(namespace)
         Task {
             do {
                 let memories = try await callLLMForExtraction(userMessage: trimmed, companionResponse: companionResponse)
-                guard BackendAuth.sessionUserID == expectedAccount else { return }
+                guard BackendAuth.sessionUserID == expectedAccount,
+                      revision == CompanionMemorySync.shared.revision(namespace) else { return }
                 for memory in memories {
-                    await saveMemory(memory)
+                    try saveMemory(memory)
                 }
             } catch {
-                print("[MemoryExtractor] Failed: \(error)")
+                print("[MemoryExtractor] Could not save memory")
             }
         }
     }
@@ -106,10 +108,10 @@ final class MemoryExtractor {
             .filter { $0.count > 3 }
     }
 
-    private func saveMemory(_ text: String) async {
+    private func saveMemory(_ text: String) throws {
         let memoryNamespace = namespace
         let descriptor = FetchDescriptor<StoredMemoryItem>(
-            predicate: #Predicate { $0.namespace == memoryNamespace },
+            predicate: #Predicate { $0.namespace == memoryNamespace && !$0.pendingDeletion },
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         let existing = (try? modelContext.fetch(descriptor)) ?? []
@@ -123,21 +125,7 @@ final class MemoryExtractor {
 
         let item = StoredMemoryItem(text: text, namespace: memoryNamespace, source: "auto")
         modelContext.insert(item)
-        try? modelContext.save()
-        print("[MemoryExtractor] Saved: \(text)")
-
-        let syncPayload: [[String: String]] = [[
-            "id": item.id.uuidString,
-            "text": item.text,
-            "source": item.source,
-            "created_at": ISO8601DateFormatter().string(from: item.createdAt),
-            "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
-        ]]
-        let cid = companionId
-        let account = expectedAccount
-        Task.detached {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: syncPayload, expectedAccount: account)
-        }
+        try CompanionMemorySync.shared.stage([item], for: companionId)
     }
 
     private func characterOverlap(_ a: String, _ b: String) -> Double {

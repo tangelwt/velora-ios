@@ -15,6 +15,29 @@ final class PersistenceTests: XCTestCase {
     }
 
     @MainActor
+    func testPendingDeletionErasesTextAndSurvivesAContextReload() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let item = StoredMemoryItem(text: "Private", namespace: "account.one.companion.a")
+        let other = StoredMemoryItem(text: "Unrelated", namespace: "account.two.companion.a")
+        context.insert(item)
+        context.insert(other)
+        item.stageSync(for: "a")
+        try context.save()
+        let edit = try XCTUnwrap(item.pendingRevision)
+        item.stageSync(for: "a", deleting: true)
+        try context.save()
+        let reload = ModelContext(container)
+        XCTAssertTrue(try reload.fetch(StoredMemoryItem.recentDescriptor(namespace: item.namespace)).isEmpty)
+        XCTAssertEqual(try reload.fetch(StoredMemoryItem.recentDescriptor(namespace: other.namespace)).first?.text, "Unrelated")
+        let pending = try reload.fetch(FetchDescriptor<StoredMemoryItem>(predicate: #Predicate { $0.pendingRevision != nil }))
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending.first?.text, "")
+        XCTAssertEqual(pending.first?.syncCompanionID, "a")
+        XCTAssertNotEqual(pending.first?.pendingRevision, edit)
+    }
+
+    @MainActor
     func test_conversation_with_messages_round_trips() throws {
         let container = try makeContainer()
         let context = container.mainContext

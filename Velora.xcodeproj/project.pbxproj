@@ -99,6 +99,7 @@
 		C80E060C05A8A73270214B33 /* PaywallTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 975247109C382DD203482F9A /* PaywallTrigger.swift */; };
 		C83AC6AF2505ED7E740B7FD0 /* texture_01.png in Resources */ = {isa = PBXBuildFile; fileRef = 718D73B84629C7B769D1E2D3 /* texture_01.png */; };
 		C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */; };
+		3AEF898040264289852F5CE6 /* CompanionMemorySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79AB91705E9E4238A829842E /* CompanionMemorySync.swift */; };
 		1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */; };
 		D439E9B630D2EE72F6C6D57B /* texture_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C3A28FF5E031FDD91BA89006 /* texture_02.png */; };
 		D4BAD1900F3C73446F864842 /* ChatXAudio in Frameworks */ = {isa = PBXBuildFile; productRef = FCDCC00CF198EFB72A02C4D0 /* ChatXAudio */; };
@@ -210,6 +211,7 @@
 		CF8AFD566A417FAA36AA71FB /* AppEntitlements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEntitlements.swift; sourceTree = "<group>"; };
 		CFC47B3C8EE7D775971A47BD /* voice_sarah.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_sarah.mp3; sourceTree = "<group>"; };
 		D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryExtractor.swift; sourceTree = "<group>"; };
+		79AB91705E9E4238A829842E /* CompanionMemorySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionMemorySync.swift; sourceTree = "<group>"; };
 		D51AD45BB3674471862863D4 /* voice_rex.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_rex.mp3; sourceTree = "<group>"; };
 		D6DB4AFAF23D3AC20AFAB5BF /* voice_diana.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_diana.mp3; sourceTree = "<group>"; };
 		DBA8C04BF7971EC14E32D8C2 /* voice_marcus.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_marcus.mp3; sourceTree = "<group>"; };
@@ -368,6 +370,7 @@
 				D385EF58B756E31C32B469B6 /* Live2D */,
 				1A708061C79A0EA31665D2E4 /* Live2DCharacterView.swift */,
 				D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */,
+				79AB91705E9E4238A829842E /* CompanionMemorySync.swift */,
 				8AC337188749E97C5A76B692 /* SpeechRecognizer.swift */,
 			);
 			path = Companion;
@@ -751,6 +754,7 @@
 				89AF7DE55584C12C1D5BA2A7 /* Live2DCharacterView.swift in Sources */,
 				137E527E0DAB81940C84462F /* MarkdownText.swift in Sources */,
 				C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */,
+				3AEF898040264289852F5CE6 /* CompanionMemorySync.swift in Sources */,
 				1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */,
 				8D336858E68C6CCFB143CE03 /* MemoryListView.swift in Sources */,
 				3C4737107208652059B91624 /* MessageBubble.swift in Sources */,

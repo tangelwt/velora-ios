@@ -410,6 +410,7 @@ final class AppleAuthManager {
         for sm in memories {
             guard let uuid = UUID(uuidString: sm.id) else { continue }
             guard let namespace = AccountLocalCache.memoryNamespace(companionID: sm.companion_id) else { continue }
+            guard !CompanionMemorySync.shared.wasDeleted(uuid, namespace: namespace) else { continue }
 
             let descriptor = FetchDescriptor<StoredMemoryItem>(
                 predicate: #Predicate { $0.id == uuid }
@@ -427,6 +428,7 @@ final class AppleAuthManager {
                 updatedAt: updated,
                 source: sm.source ?? "auto"
             )
+            item.syncCompanionID = sm.companion_id
             context.insert(item)
             inserted += 1
         }

@@ -56,6 +56,18 @@ enum VeloraAnalytics {
 
     // MARK: - Proactive Messages
 
+    static func proactiveTurnAccepted(enabled: Bool) {
+        log("proactive_turn_accepted", ["role_enabled": enabled ? 1 : 0])
+    }
+
+    static func proactiveRegistration(succeeded: Bool) {
+        log("proactive_device_registration", ["success": succeeded ? 1 : 0])
+    }
+
+    static func proactiveForegroundReceipt() {
+        log("proactive_foreground_receipt")
+    }
+
     static func proactiveEnabled(companionId: String, style: String) {
         log("proactive_enabled", [
             "style": style

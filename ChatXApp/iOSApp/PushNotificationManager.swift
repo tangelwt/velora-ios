@@ -18,6 +18,7 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         let account: String
         let token: String
         let timezone: String
+        let tier: String
     }
 
     private static let userIdKey = "velora.device.userId"
@@ -128,18 +129,18 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     @MainActor
     func retryServerRegistrationIfNeeded() async {
         guard PushMasterSwitch.isOn, let account = BackendAuth.sessionUserID, let token = deviceToken else { return }
-        let registration = DeviceRegistration(account: account, token: token, timezone: TimeZone.current.identifier)
+        let tier = AppEntitlements.shared.tier.rawValue
+        let registration = DeviceRegistration(account: account, token: token, timezone: TimeZone.current.identifier, tier: tier)
         guard registration != serverRegistration, registrationInFlight == nil else { return }
         registrationInFlight = registration
         defer {
             registrationInFlight = nil
-            if account != BackendAuth.sessionUserID || token != deviceToken {
+            if account != BackendAuth.sessionUserID || token != deviceToken || tier != AppEntitlements.shared.tier.rawValue {
                 Task { await retryServerRegistrationIfNeeded() }
             }
         }
-        let tier = AppEntitlements.shared.tier.rawValue
         let energyBalance = await currentEnergyBalance()
-        guard account == BackendAuth.sessionUserID, PushMasterSwitch.isOn else { return }
+        guard account == BackendAuth.sessionUserID, tier == AppEntitlements.shared.tier.rawValue, PushMasterSwitch.isOn else { return }
         do {
             try await proactiveService.registerDevice(
                 userId: Self.userId,
@@ -151,9 +152,10 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
             )
             guard account == BackendAuth.sessionUserID, token == deviceToken, PushMasterSwitch.isOn else { return }
             serverRegistration = registration
+            VeloraAnalytics.proactiveRegistration(succeeded: true)
             await ProactivePreferencesStore.shared.refresh()
         } catch {
-            print("[Push] Server registration failed: \(error)")
+            VeloraAnalytics.proactiveRegistration(succeeded: false)
         }
     }
 
@@ -179,7 +181,8 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     @MainActor
     var registeredForCurrentAccount: Bool {
         guard let serverRegistration, let token = deviceToken else { return false }
-        return serverRegistration.account == BackendAuth.sessionUserID && serverRegistration.token == token
+        return serverRegistration.account == BackendAuth.sessionUserID && serverRegistration.token == token &&
+            serverRegistration.tier == AppEntitlements.shared.tier.rawValue
     }
 
     private func currentEnergyBalance() async -> Int {
@@ -349,6 +352,7 @@ final class ProactiveInbox {
         }
         if let recipient = payload.recipientID, recipient.lowercased() != account.lowercased() { return }
 
+        if !opened { VeloraAnalytics.proactiveForegroundReceipt() }
         Task { await fetch(for: payload.companionID, expectedAccount: account, requestedByPush: true) }
         if opened {
             VeloraAnalytics.proactivePushOpened(companionId: payload.companionID)
@@ -664,6 +668,12 @@ final class ProactivePreferencesStore {
         if let data = try? JSONEncoder().encode(chattedCompanions) {
             UserDefaults.standard.set(data, forKey: chatKey(expectedAccount))
         }
+        // A trial or purchase may have started since the last preferences
+        // load. Re-check the gateway before dropping the first eligible turn.
+        if preferences?.eligible == false, AppEntitlements.shared.tier == .pro {
+            await refresh()
+            guard account == expectedAccount, account == BackendAuth.sessionUserID else { return }
+        }
         let legacyOff = ProactiveSettingsStore.wasDisabled(for: companion.id)
         let isOff = legacyOff || preferences.map { !allowsChatExcerpts($0, for: companion.id) } == true
         guard !isOff || turn.replyToMessageID != nil || legacyOff else { return }
@@ -712,6 +722,7 @@ final class ProactivePreferencesStore {
             do {
                 let result = try await service.updatePreferences(action, expectedAccount: account)
                 guard accountVersion == self.accountVersion, account == BackendAuth.sessionUserID else { return }
+                if !receiptOnly { VeloraAnalytics.proactiveTurnAccepted(enabled: result.isEnabled(for: chat.companion.id)) }
                 pendingChats.removeAll { $0.turn.id == chat.turn.id }
                 persistPendingChats(account: account)
                 if !isSaving, generation == self.generation {
@@ -736,9 +747,7 @@ final class ProactivePreferencesStore {
     }
 
     private func allowsChatExcerpts(_ preferences: ProactivePreferences, for companionID: String) -> Bool {
-        preferences.supportsMultipleCompanions && preferences.eligible && preferences.masterIsOn
-            && !preferences.disabledCompanionIDs.contains(companionID)
-            && !ProactiveSettingsStore.wasDisabled(for: companionID)
+        preferences.acceptsCompletedTurn(for: companionID, legacyOptOut: ProactiveSettingsStore.wasDisabled(for: companionID))
     }
 
     private func reconcilePendingChats(using preferences: ProactivePreferences?, account: String) {

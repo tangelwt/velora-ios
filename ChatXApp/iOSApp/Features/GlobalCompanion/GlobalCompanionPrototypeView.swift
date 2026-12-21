@@ -701,7 +701,9 @@ struct GlobalCompanionPrototypeRootView: View {
             if let tab = VeloraTab(screen: liveReturnTo) {
                 activeTab = tab
             }
-        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .memory, .accountSettings, .profile:
+        case .memory:
+            screen = .detail
+        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .accountSettings, .profile:
             screen = activeTab.screen
         default:
             screen = .discover
@@ -2286,9 +2288,22 @@ private final class VeloraRuntimeState {
     /// server-side relationship (usage, memories, tombstone) so web and
     /// phone agree; re-chatting revives it server-side.
     func deleteConversation(for companion: CompanionProfile) {
+        if let modelContext, let scope = AccountLocalCache.memoryNamespace(for: companion) {
+            do {
+                let items = try modelContext.fetch(StoredMemoryItem.recentDescriptor(namespace: scope))
+                try CompanionMemorySync.shared.stage(items, for: companion.id, deleting: true)
+            } catch {
+                statusMessage = String(localized: "Couldn't save changes on this device.")
+                return
+            }
+        }
         if let service = container?.creatorCompanionService {
             let companionID = companion.id
-            Task { try? await service.deleteChattedCompanion(companionId: companionID) }
+            let account = BackendAuth.sessionUserID
+            Task {
+                guard let account, account == BackendAuth.sessionUserID else { return }
+                try? await service.deleteChattedCompanion(companionId: companionID)
+            }
         }
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
         var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
@@ -6200,7 +6215,7 @@ private struct CharacterDetailScreen: View {
     private var statsRow: some View {
         HStack(spacing: 10) {
             DetailStat(label: "Images", value: String(localized: runtime.tier == .free ? "Standard" : "HD"))
-            DetailStat(label: "Memories", value: String(localized: runtime.tier == .free ? "Off" : "Long-term"))
+            DetailStat(label: "Memories", value: String(localized: "Editable"))
             DetailStat(label: "Voice", value: String(localized: runtime.tier == .free ? "Off" : "Enabled"))
         }
     }
@@ -6339,7 +6354,9 @@ private struct CharacterDetailScreen: View {
                 } else if enabled && !preferences.masterIsOn {
                     Text("Proactive messages are paused in Account Settings.")
                 }
-                if (enabled && !preferences.supportsMultipleCompanions) || proactive.hasError {
+                if enabled && preferences.masterIsOn {
+                    ProactiveAlertOptIn(companionID: companion.id)
+                } else if proactive.hasError {
                     ProactiveDeliveryStatus(showSuccess: false)
                 }
             }
@@ -9365,6 +9382,7 @@ private struct ChatFullscreenImage: Identifiable {
 private struct ChatConvoScreen: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
+    @State private var showingMemories = false
     let showProactiveExplanation: Bool
     let allowsChat: Bool
     let onNavigate: (VeloraScreen) -> Void
@@ -9460,13 +9478,7 @@ private struct ChatConvoScreen: View {
             header
                 .dismissKeyboardOnTap()
             if showProactiveExplanation {
-                Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(VeloraRedesign.text)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(VeloraRedesign.background.opacity(0.90))
+                ProactiveIntroduction(companionID: companion.id)
             }
             messageList
                 .dismissKeyboardOnTap()
@@ -9509,6 +9521,7 @@ private struct ChatConvoScreen: View {
                 messages = Self.entryHistory(for: companion, runtime: runtime, includesGreeting: allowsChat)
                 loadedCompanionId = companion.id
             }
+            if allowsChat { CompanionMemorySync.shared.refresh(companion.id) }
             VeloraAnalytics.companionChatStarted(id: companion.id, name: companion.name)
             VeloraAnalytics.screenViewed("chat_convo")
             if scenePhase == .active { ProactiveInbox.shared.markOpened(companion.id) }
@@ -9517,6 +9530,7 @@ private struct ChatConvoScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                if allowsChat { CompanionMemorySync.shared.refresh(companion.id) }
                 ProactiveInbox.shared.markOpened(companion.id)
                 Task { await ProactiveInbox.shared.fetch(for: companion.id) }
             }
@@ -9541,6 +9555,9 @@ private struct ChatConvoScreen: View {
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
+        }
+        .sheet(isPresented: $showingMemories) {
+            MemoryCenterScreen(companion: companion, onBack: { showingMemories = false })
         }
         .fullScreenCover(item: $fullscreenChatImage) { item in
             chatImageFullscreenViewer(for: item)
@@ -9608,6 +9625,12 @@ private struct ChatConvoScreen: View {
             // comes back per-companion once each profile can carry its own
             // Live2D model. Until then the voice call sits in its slot.
             if allowsChat {
+                Button { showingMemories = true } label: {
+                    IconCircle(systemImage: "book", size: 42)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("What they remember"))
+                .accessibilityIdentifier("chat.memories")
                 Button(action: { onNavigate(.voiceCall) }) {
                     IconCircle(systemImage: "phone", size: 42)
                 }
@@ -13588,10 +13611,13 @@ private struct MemoryCenterScreen: View {
                 systemImage: "book.fill",
                 onBack: onBack
             )
-            VeloraMemoryList(
-                companionId: companion.id,
-                namespace: AccountLocalCache.memoryNamespace(for: companion) ?? "velora.signed-out"
-            )
+            if let namespace = AccountLocalCache.memoryNamespace(for: companion) {
+                VeloraMemoryList(companionId: companion.id, namespace: namespace)
+                    .id(namespace)
+            } else {
+                Text("Connect your account to manage memories.")
+                Spacer()
+            }
         }
         .background {
             ZStack {
@@ -13610,10 +13636,10 @@ private struct VeloraMemoryList: View {
 
     @Query private var stored: [StoredMemoryItem]
     @Environment(\.modelContext) private var context
-    @State private var editingItem: StoredMemoryItem?
-    @State private var draftText = ""
-    @State private var showAddAlert = false
-    @State private var showEditAlert = false
+    @State private var editor: MemoryDraft?
+    @State private var deletingID: UUID?
+    @State private var localError = false
+    @State private var sync = CompanionMemorySync.shared
     @State private var showDeleteAllAlert = false
 
     init(companionId: String, namespace: String) {
@@ -13626,14 +13652,17 @@ private struct VeloraMemoryList: View {
         )
     }
 
+    private var visible: [StoredMemoryItem] { stored.filter { !$0.pendingDeletion } }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 10) {
-                if stored.isEmpty {
+                syncStatus
+                if visible.isEmpty {
                     emptyState
                 } else {
                     countHeader
-                    ForEach(stored, id: \.id) { item in
+                    ForEach(visible, id: \.id) { item in
                         memoryCard(item)
                     }
                 }
@@ -13643,23 +13672,41 @@ private struct VeloraMemoryList: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
         }
-        .alert("Add Memory", isPresented: $showAddAlert) {
-            TextField("Something they should remember", text: $draftText)
-            Button("Add") { addMemory() }
-            Button("Cancel", role: .cancel) { draftText = "" }
-        } message: {
-            Text("Written memories are treated as facts about you.")
+        .onAppear { sync.refresh(companionId) }
+        .sheet(item: $editor) { draft in
+            MemoryEditor(draft: draft) { text in
+                save(draft: draft, text: text)
+            }
         }
-        .alert("Edit Memory", isPresented: $showEditAlert) {
-            TextField("Memory", text: $draftText)
-            Button("Save") { saveEdit() }
-            Button("Cancel", role: .cancel) { editingItem = nil; draftText = "" }
+        .alert("Delete memory?", isPresented: Binding(
+            get: { deletingID != nil }, set: { if !$0 { deletingID = nil } }
+        ), presenting: deletingID) { id in
+            Button("Delete", role: .destructive) { remove(visible.filter { $0.id == id }) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Couldn't save changes on this device.", isPresented: $localError) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        if sync.active.contains(namespace) {
+            ProgressView().accessibilityLabel(Text("Syncing memories"))
+        } else if sync.failed.contains(namespace) || stored.contains(where: { $0.pendingRevision != nil }) {
+            HStack {
+                Text("Memory sync incomplete. Other devices may still show old memories.")
+                    .foregroundStyle(VeloraPalette.muted)
+                Spacer()
+                Button("Retry") { sync.refresh(companionId) }
+                    .foregroundStyle(VeloraPalette.primary)
+            }
+            .font(.footnote)
         }
     }
 
     private var countHeader: some View {
         HStack {
-            Text("\(stored.count) \(stored.count == 1 ? "MEMORY" : "MEMORIES")")
+            Text("\(visible.count) \(visible.count == 1 ? "MEMORY" : "MEMORIES")")
                 .font(.system(size: 10.5, weight: .bold))
                 .tracking(1.1)
                 .foregroundStyle(VeloraPalette.muted)
@@ -13676,68 +13723,56 @@ private struct VeloraMemoryList: View {
         .padding(.horizontal, 2)
         .padding(.bottom, 2)
         .alert("Delete all memories?", isPresented: $showDeleteAllAlert) {
-            Button("Delete All", role: .destructive) { deleteAll() }
+            Button("Delete All", role: .destructive) { remove(visible) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Everything this companion remembers about you will be erased. This cannot be undone.")
         }
     }
 
-    private func deleteAll() {
-        for item in stored {
-            delete(item)
-        }
-    }
-
     private func memoryCard(_ item: StoredMemoryItem) -> some View {
-        Button {
-            editingItem = item
-            draftText = item.text
-            showEditAlert = true
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(item.text)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    Text(item.source == "auto" ? "Auto-remembered" : "Added by you")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(item.source == "auto" ? VeloraPalette.cyan : VeloraPalette.green)
-                        .padding(.horizontal, 8)
-                        .frame(height: 20)
-                        .background(
-                            (item.source == "auto" ? VeloraPalette.cyan : VeloraPalette.green).opacity(0.12),
-                            in: Capsule()
-                        )
-                    Text(relativeTime(item.updatedAt))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(VeloraPalette.muted)
-                    Spacer()
-                    Button {
-                        delete(item)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 13))
-                            .foregroundStyle(VeloraPalette.destructive.opacity(0.85))
-                            .frame(width: 30, height: 30)
-                            .background(Color.white.opacity(0.05), in: Circle())
+        let content = CompanionMemory(storedText: item.text)
+        return HStack(spacing: 8) {
+            Button {
+                editor = MemoryDraft(id: item.id, content: content)
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    if content.kind != .fact {
+                        Text(content.subject).font(.subheadline.bold())
                     }
-                    .buttonStyle(.plain)
+                    Text(content.value)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Text(content.kind.label)
+                        if item.source == "auto" { Text("Auto-remembered") }
+                        Text(item.updatedAt, style: .relative)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(VeloraPalette.muted)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08)))
+            .accessibilityHint(Text("Edit Memory"))
+            Button(role: .destructive) { deletingID = item.id } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(VeloraPalette.destructive)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("Delete"))
         }
         .buttonStyle(.plain)
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08)))
     }
 
     private var addButton: some View {
         Button {
-            draftText = ""
-            showAddAlert = true
+            editor = MemoryDraft()
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
@@ -13779,62 +13814,114 @@ private struct VeloraMemoryList: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.07)))
     }
 
-    // MARK: Persistence + server sync (same behavior as the old screen)
-
-    private func addMemory() {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        draftText = ""
-        // No signed-in account, no private persistence.
-        guard !trimmed.isEmpty, AccountLocalCache.accountID != nil else { return }
-        let item = StoredMemoryItem(text: trimmed, namespace: namespace, source: "user")
-        context.insert(item)
-        try? context.save()
-        sync(item)
+    private func save(draft: MemoryDraft, text: String) {
+        guard AccountLocalCache.memoryNamespace(companionID: companionId) == namespace else { return }
+        let item: StoredMemoryItem
+        if draft.content != nil {
+            guard let existing = visible.first(where: { $0.id == draft.id }) else { localError = true; return }
+            item = existing
+            item.text = text
+            item.updatedAt = .now
+            item.source = "user"
+        } else {
+            item = StoredMemoryItem(id: draft.id, text: text, namespace: namespace, source: "user")
+            context.insert(item)
+        }
+        do { try sync.stage([item], for: companionId) }
+        catch { localError = true }
     }
 
-    private func saveEdit() {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        draftText = ""
-        guard let item = editingItem, !trimmed.isEmpty else { editingItem = nil; return }
-        item.text = trimmed
-        item.updatedAt = .now
-        item.source = "user"
-        try? context.save()
-        sync(item)
-        editingItem = nil
+    private func remove(_ items: [StoredMemoryItem]) {
+        guard AccountLocalCache.memoryNamespace(companionID: companionId) == namespace else { return }
+        do { try sync.stage(items, for: companionId, deleting: true) }
+        catch { localError = true }
     }
+}
 
-    private func delete(_ item: StoredMemoryItem) {
-        let memoryId = item.id.uuidString
-        context.delete(item)
-        try? context.save()
-        let cid = companionId
-        let account = BackendAuth.sessionUserID
-        Task {
-            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId, expectedAccount: account)
+private struct MemoryDraft: Identifiable {
+    var id = UUID()
+    var content: CompanionMemory?
+}
+
+private extension CompanionMemory.Kind {
+    var label: LocalizedStringKey {
+        switch self {
+        case .fact: "Memory"
+        case .signal: "Secret signal"
+        case .choice: "Shared choice"
+        case .date: "Important date"
         }
     }
+}
 
-    private func sync(_ item: StoredMemoryItem) {
-        let payload: [[String: String]] = [[
-            "id": item.id.uuidString,
-            "text": item.text,
-            "source": item.source,
-            "created_at": ISO8601DateFormatter().string(from: item.createdAt),
-            "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
-        ]]
-        let cid = companionId
-        let account = BackendAuth.sessionUserID
-        Task {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload, expectedAccount: account)
-        }
+private struct MemoryEditor: View {
+    let draft: MemoryDraft
+    let onSave: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: CompanionMemory.Kind
+    @State private var subject: String
+    @State private var value: String
+    @State private var day: Date
+
+    private static var dayFormatter: DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
     }
 
-    private func relativeTime(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: .now)
+    init(draft: MemoryDraft, onSave: @escaping (String) -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        let value = draft.content?.value ?? ""
+        _kind = State(initialValue: draft.content?.kind ?? .fact)
+        _subject = State(initialValue: draft.content?.subject ?? "")
+        _value = State(initialValue: value)
+        _day = State(initialValue: Self.dayFormatter.date(from: value) ?? .now)
+    }
+
+    private var memory: CompanionMemory? {
+        let text = kind == .date ? Self.dayFormatter.string(from: day) : value
+        return CompanionMemory(kind: kind, subject: subject, value: text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $kind) {
+                    ForEach(CompanionMemory.Kind.allCases, id: \.self) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                if kind != .fact {
+                    TextField("Title", text: $subject)
+                }
+                if kind == .date {
+                    DatePicker("Important date", selection: $day, displayedComponents: .date)
+                } else {
+                    TextField("Something they should remember", text: $value, axis: .vertical)
+                        .lineLimit(2...6)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(VeloraRedesign.ambientBackground)
+            .navigationTitle(Text(kind.label))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let memory else { return }
+                        onSave(memory.storedText)
+                        dismiss()
+                    }
+                    .disabled(memory == nil)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -14158,6 +14245,54 @@ private struct AccountSettingsScreen: View {
         }
         .buttonStyle(VeloraPressButtonStyle())
         .disabled(action == nil)
+    }
+}
+
+private struct ProactiveIntroduction: View {
+    let companionID: String
+    @State private var dismissed = false
+
+    var body: some View {
+        if !dismissed {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
+                    ProactiveAlertOptIn(companionID: companionID)
+                }
+                Spacer(minLength: 4)
+                Button { dismissed = true } label: {
+                    Image(systemName: "xmark").frame(width: 32, height: 32)
+                }
+                .accessibilityLabel(Text("Close"))
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(VeloraRedesign.text)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(VeloraRedesign.background.opacity(0.90))
+        }
+    }
+}
+
+private struct ProactiveAlertOptIn: View {
+    let companionID: String
+    @State private var store = ProactivePreferencesStore.shared
+
+    var body: some View {
+        if store.preferences?.canOfferMobileAlerts(for: companionID) == true, PushMasterSwitch.isOn {
+            Button("Enable phone alerts") {
+                guard let account = store.account else { return }
+                Task {
+                    guard await store.save(.setMobileAlerts(true), expectedAccount: account),
+                          account == BackendAuth.sessionUserID,
+                          store.preferences?.mobileAlertsEnabled == true else { return }
+                    await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                }
+            }
+            .disabled(store.isSaving)
+            .foregroundStyle(VeloraPalette.primary)
+        }
+        ProactiveDeliveryStatus(showSuccess: false)
     }
 }
 

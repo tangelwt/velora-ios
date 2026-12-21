@@ -54,7 +54,7 @@ public final class ProactiveService: Sendable {
             "apns_env": isProduction ? "production" : "sandbox"
         ]
         if let energyBalance { body["energy_balance"] = energyBalance }
-        _ = try await requestData(path: "v1/device/register", body: body, expectedAccount: expectedAccount)
+        try await acknowledged("v1/device/register", body: body, expectedAccount: expectedAccount)
     }
 
     public func syncCompanions(userId: String, companions: [[String: String]]) async throws {
@@ -117,6 +117,7 @@ public final class ProactiveService: Sendable {
 
         let data = try await requestData(path: "v1/proactive/messages", body: body, expectedAccount: expectedAccount)
         let response = try JSONDecoder().decode(ProactiveMessagesResponse.self, from: data)
+        if let code = response.code, code != 0 { throw ProactiveError.serverError(code) }
         return response.data?.messages ?? []
     }
 
@@ -184,32 +185,39 @@ public final class ProactiveService: Sendable {
 
     // MARK: - Memories
 
-    public func syncMemories(userId: String, companionId: String, memories: [[String: String]]) async throws {
+    public func syncMemories(userId: String, companionId: String, memories: [[String: String]], expectedAccount: String? = nil) async throws {
         let body: [String: Any] = [
             "user_id": userId,
             "companion_id": companionId,
             "memories": memories
         ]
-        try await post(path: "v1/memories/sync", body: body)
+        try await acknowledged("v1/memories/sync", body: body, expectedAccount: expectedAccount)
     }
 
-    public func deleteMemory(userId: String, companionId: String, memoryId: String) async throws {
+    public func deleteMemory(userId: String, companionId: String, memoryId: String, expectedAccount: String? = nil) async throws {
         let body: [String: String] = [
             "user_id": userId,
             "companion_id": companionId,
             "memory_id": memoryId
         ]
-        try await post(path: "v1/memories/delete", body: body)
+        try await acknowledged("v1/memories/delete", body: body, expectedAccount: expectedAccount)
     }
 
-    public func fetchMemories(userId: String, companionId: String) async throws -> [ServerMemory] {
+    public func fetchMemories(userId: String, companionId: String, expectedAccount: String? = nil) async throws -> [ServerMemory] {
         let body: [String: String] = [
             "user_id": userId,
             "companion_id": companionId
         ]
-        let data = try await postData(path: "v1/memories/fetch", body: body)
+        let data = try await requestData(path: "v1/memories/fetch", body: body, requiresAuthorization: true, expectedAccount: expectedAccount)
         let response = try JSONDecoder().decode(MemoriesResponse.self, from: data)
-        return response.data?.memories ?? []
+        guard response.code == 0, let snapshot = response.data, let rows = snapshot.memories,
+              snapshot.has_more != true, snapshot.next_cursor == nil,
+              snapshot.total == nil || snapshot.total == rows.count,
+              rows.allSatisfy({ $0.companion_id == companionId && UUID(uuidString: $0.id) != nil }),
+              Set(rows.compactMap { UUID(uuidString: $0.id) }).count == rows.count else {
+            throw ProactiveError.serverError(response.code ?? -1)
+        }
+        return rows
     }
 
     // MARK: - Companion stats (social-proof counters, owner request 2026-07-17)
@@ -257,7 +265,14 @@ public final class ProactiveService: Sendable {
     /// App-level notifications master switch — muted users are skipped by
     /// the server's proactive scheduler.
     public func setPushMuted(userId: String, muted: Bool, expectedAccount: String? = nil) async throws {
-        _ = try await requestData(path: "v1/push/mute", body: ["user_id": userId, "muted": muted], expectedAccount: expectedAccount)
+        try await acknowledged("v1/push/mute", body: ["user_id": userId, "muted": muted], expectedAccount: expectedAccount)
+    }
+
+    private func acknowledged(_ path: String, body: [String: Any], expectedAccount: String?) async throws {
+        struct Receipt: Decodable { let code: Int }
+        let data = try await requestData(path: path, body: body, requiresAuthorization: true, expectedAccount: expectedAccount)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.code == 0 else { throw ProactiveError.serverError(receipt.code) }
     }
 
     @discardableResult
@@ -322,6 +337,18 @@ public struct ProactivePreferences: Decodable, Sendable, Equatable {
 
     public func isEnabled(for companionID: String) -> Bool {
         !disabledCompanionIDs.contains(companionID) && enabledCompanions.contains { $0.id == companionID }
+    }
+
+    /// In-app eligibility is independent of APNs authorization. The gateway
+    /// remains authoritative for Pro / trial status, scheduling and quotas.
+    public func acceptsCompletedTurn(for id: String, legacyOptOut: Bool) -> Bool {
+        supportsMultipleCompanions && eligible && masterIsOn &&
+            !legacyOptOut && !disabledCompanionIDs.contains(id)
+    }
+
+    public func canOfferMobileAlerts(for id: String) -> Bool {
+        acceptsCompletedTurn(for: id, legacyOptOut: false) && isEnabled(for: id)
+            && !notificationsMuted && !mobileAlertsEnabled
     }
 
     private var fallbackCompanion: [ProactiveCompanionSummary] {
@@ -584,4 +611,7 @@ private struct CompanionStatsResponse: Codable {
 
 private struct MemoriesData: Codable {
     let memories: [ServerMemory]?
+    let has_more: Bool?
+    let next_cursor: String?
+    let total: Int?
 }

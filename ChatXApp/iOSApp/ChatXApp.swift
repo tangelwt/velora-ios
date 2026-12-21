@@ -108,6 +108,10 @@ struct ChatXAppMain: App {
                     guard phase == .active, AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed else { return }
                     Task { await refreshGatewaySession() }
                 }
+                .onChange(of: AppEntitlements.shared.tier) { _, _ in
+                    guard AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed else { return }
+                    refreshAuthenticatedServices()
+                }
                 .alert(
                     "Account Recovery Needed",
                     isPresented: Binding(
@@ -235,6 +239,7 @@ struct ChatXAppMain: App {
 
     @MainActor
     private func refreshAuthenticatedServices() {
+        CompanionMemorySync.shared.retryPending()
         Task {
             let proactive = ProactivePreferencesStore.shared
             await proactive.refresh()
