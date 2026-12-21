@@ -47,8 +47,8 @@ public final actor MockCreatorCompanionService: CreatorCompanionService {
         companions.removeAll { $0.id == request.sourceId }
     }
 
-    public func adoptedCompanions(userId: String) async throws -> [PublicCompanionDTO] {
-        []
+    public func adoptedCompanions(userId: String) async throws -> AdoptedCompanions {
+        AdoptedCompanions(companions: [])
     }
 
     public func report(_ request: CompanionReportRequest) async throws {

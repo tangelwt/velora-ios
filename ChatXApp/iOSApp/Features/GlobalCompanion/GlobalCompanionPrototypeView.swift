@@ -212,6 +212,7 @@ struct GlobalCompanionPrototypeRootView: View {
             }
             runtime.bind(container: dependencies, modelContext: modelContext)
             runtime.reloadCatalogArchivedChats(known: localCompanions + runtime.publicCompanions.map(\.asProfile))
+            Task { await runtime.syncAdoptedDeletions() }
             async let publicFeed: Void = runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
             await runtime.refresh()
             Task { await runtime.loadCompanionStats() }
@@ -286,6 +287,7 @@ struct GlobalCompanionPrototypeRootView: View {
             // Replacing the feed while covered would discard the pages the user was browsing.
             guard phase == .active, !isDetailFromDiscover else { return }
             Task { await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService) }
+            Task { await runtime.syncAdoptedDeletions() }
         }
         // Any upgrade-gated action a free user hits presents the paywall
         // directly, instead of only leaving a status-text hint.
@@ -661,6 +663,9 @@ struct GlobalCompanionPrototypeRootView: View {
         }
         activeTab = tab
         screen = tab.screen
+        if tab == .chatlist {
+            Task { await runtime.syncAdoptedDeletions() }
+        }
     }
 
     private func goTo(_ next: VeloraScreen) {
@@ -2327,6 +2332,61 @@ private final class VeloraRuntimeState {
         AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
         catalogArchivedChats.removeAll { $0.id == companion.id }
         ProactiveInbox.shared.deleteMessages(for: companion.id)
+    }
+
+
+    /// Web-delete -> phone sync (owner request 2026-12-21): the adopted
+    /// endpoint returns server tombstones for conversations deleted on
+    /// another device. Apply them to local state so Chats agrees with
+    /// web. Guards: only the signed-in account that started the fetch,
+    /// and any failure (offline, server error) deletes nothing locally.
+    /// Re-chatting clears the tombstone server-side, so a character the
+    /// user revived never appears in the deleted list.
+    func syncAdoptedDeletions() async {
+        guard let account = BackendAuth.sessionUserID,
+              let service = container?.creatorCompanionService else { return }
+        let adopted: AdoptedCompanions
+        do {
+            adopted = try await service.adoptedCompanions(userId: account)
+        } catch {
+            return
+        }
+        guard account == BackendAuth.sessionUserID,
+              !adopted.deletedCompanionIDs.isEmpty else { return }
+        var variants = Set<String>()
+        for id in adopted.deletedCompanionIDs {
+            variants.formUnion(Self.companionIDVariants(id))
+        }
+        guard !variants.isEmpty else { return }
+        // Local memories: stage deletion so sync cannot resurrect them.
+        if let modelContext {
+            for id in variants {
+                guard let scope = AccountLocalCache.memoryNamespace(companionID: id),
+                      let items = try? modelContext.fetch(StoredMemoryItem.recentDescriptor(namespace: scope)),
+                      !items.isEmpty else { continue }
+                try? CompanionMemorySync.shared.stage(items, for: id, deleting: true)
+            }
+        }
+        for id in variants {
+            AccountLocalCache.remove(legacyKey: "velora.chatHistory.\(id)")
+            ProactiveInbox.shared.deleteMessages(for: id)
+        }
+        var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
+        let previousNames = names
+        for id in variants { names.removeValue(forKey: id) }
+        if names != previousNames {
+            AccountLocalCache.set(names, forLegacyKey: Self.catalogChatNamesKey)
+        }
+        catalogArchivedChats.removeAll { variants.contains($0.id) }
+    }
+
+    private static func companionIDVariants(_ rawID: String) -> [String] {
+        let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return [] }
+        var bare = id
+        if bare.hasPrefix("pub-") { bare = String(bare.dropFirst(4)) }
+        if bare.hasPrefix("official-") { bare = String(bare.dropFirst(9)) }
+        return Array(Set([id, bare, "pub-\(bare)", "official-\(bare)"]))
     }
 
     /// 真实聊天记录的最后一条；从未聊过时返回 nil。

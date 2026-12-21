@@ -13,7 +13,7 @@ public protocol CreatorCompanionService: Sendable {
     func unpublish(_ request: CompanionUnpublishRequest) async throws
     /// Characters this user adopted (chatted with) — served even after the
     /// creator delisted them, so existing relationships never break.
-    func adoptedCompanions(userId: String) async throws -> [PublicCompanionDTO]
+    func adoptedCompanions(userId: String) async throws -> AdoptedCompanions
     /// Delete this user's chatted relationship with a companion:
     /// server clears usage/relationship/memories and writes a tombstone
     /// so adopted/chatted lists (web + phone) drop it. Re-chatting
@@ -25,6 +25,20 @@ public protocol CreatorCompanionService: Sendable {
     /// session against the owner Apple-ID allowlist — no admin secret is
     /// ever embedded in the app binary.
     func moderate(companionId: String, status: String, reason: String) async throws
+}
+
+/// Adopted (chatted) companions plus server tombstones: ids the user
+/// deleted on another device (web-delete -> phone sync). Clients clear
+/// local threads for deletedCompanionIDs; re-chatting clears the
+/// tombstone server-side, so a revived character never appears here.
+public struct AdoptedCompanions: Sendable {
+    public let companions: [PublicCompanionDTO]
+    public let deletedCompanionIDs: [String]
+
+    public init(companions: [PublicCompanionDTO], deletedCompanionIDs: [String] = []) {
+        self.companions = companions
+        self.deletedCompanionIDs = deletedCompanionIDs
+    }
 }
 
 public struct PublicCompanionPage: Sendable {

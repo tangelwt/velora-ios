@@ -82,7 +82,7 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
         let _: ReportEnvelope = try await post(path: "v1/companions/unpublish", body: request, acceptedStatusCodes: [200])
     }
 
-    public func adoptedCompanions(userId: String) async throws -> [PublicCompanionDTO] {
+    public func adoptedCompanions(userId: String) async throws -> AdoptedCompanions {
         struct AdoptedRequest: Encodable {
             let userId: String
             enum CodingKeys: String, CodingKey { case userId = "user_id" }
@@ -92,7 +92,13 @@ public final class BackendCreatorCompanionService: CreatorCompanionService, @unc
             body: AdoptedRequest(userId: userId),
             acceptedStatusCodes: [200]
         )
-        return envelope.data.companions
+        guard envelope.code == 0 else {
+            throw CreatorCompanionError.backend("code=\(envelope.code)")
+        }
+        return AdoptedCompanions(
+            companions: envelope.data.companions,
+            deletedCompanionIDs: envelope.data.deletedCompanionIDs
+        )
     }
 
     public func deleteChattedCompanion(companionId: String) async throws {
@@ -218,10 +224,13 @@ private struct CompanionListEnvelope: Decodable {
         let companions: [PublicCompanionDTO]
         let nextCursor: String?
         let hasPagination: Bool
+        // Web-delete tombstones (adopted endpoint only; absent elsewhere).
+        let deletedCompanionIDs: [String]
 
         private enum CodingKeys: String, CodingKey {
             case companions
             case nextCursor = "next_cursor"
+            case deletedCompanionIDs = "deleted_companion_ids"
         }
 
         init(from decoder: Decoder) throws {
@@ -229,6 +238,7 @@ private struct CompanionListEnvelope: Decodable {
             companions = try values.decode([PublicCompanionDTO].self, forKey: .companions)
             nextCursor = try values.decodeIfPresent(String.self, forKey: .nextCursor)
             hasPagination = values.contains(.nextCursor)
+            deletedCompanionIDs = try values.decodeIfPresent([String].self, forKey: .deletedCompanionIDs) ?? []
         }
     }
 }
