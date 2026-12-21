@@ -6,13 +6,17 @@ final class DiscoverFeedTests: XCTestCase {
     func testSubmitPreservesPublicReviewTextLimitError() async throws {
         let service = service { request in
             XCTAssertEqual(request.url?.path, "/v1/companions/submit")
+            let body = try XCTUnwrap(request.httpBody)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(payload["visibility"] as? String, "public")
+            XCTAssertEqual(payload["license_accepted_at"] as? String, "2026-01-01T00:00:00Z")
             let rejection = Data(#"{"code":413,"error_code":"COMPANION_REVIEW_TEXT_TOO_LARGE","message":"Character details are too long to review."}"#.utf8)
             return try Self.response(request, status: 413, body: rejection)
         }
         let draft = CompanionSubmitRequest(
             name: "Example", age: 25, subtitle: "A companion", tags: [], relationshipStyle: "Friend",
             promptProfile: "A long profile", avatarURL: "", roomScene: "room", voiceId: "voice",
-            creatorDisplayName: "Creator"
+            creatorDisplayName: "Creator", licenseAcceptedAt: Date(timeIntervalSince1970: 1767225600)
         )
 
         do {

@@ -351,6 +351,7 @@ struct GlobalCompanionPrototypeRootView: View {
         let offlineSeedIDs = Set(CompanionProfile.officialDiscover.prefix(4).map(\.id))
         let offlineProfiles = companions.filter { !$0.isOfficial || offlineSeedIDs.contains($0.id) }
         return DiscoverScreen(
+            runtime: runtime,
             companions: serverCatalogProfiles ?? (runtime.legacyFeedUnavailable ? offlineProfiles : companions),
             isLoadingCatalog: runtime.waitingForCatalogFirstPage,
             serverCards: serverDiscoverCards,
@@ -406,7 +407,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 runtime: runtime,
                 onNavigate: goTo,
                 onBack: goBack,
-                onUpdateCompanion: { updated in
+                onUpdateCompanion: { updated, acceptance in
                     if updated.isOfficial && !updated.isUserCreated {
                         // Admin edit to a shipped official — the override
                         // itself is device-local (binary stays untouched),
@@ -484,7 +485,9 @@ struct GlobalCompanionPrototypeRootView: View {
                         // version forever (batch 3 self-check).
                         switch updated.publishState {
                         case .published, .pendingReview:
-                            Task { await runtime.submitForPublication(updated) }
+                            if let acceptance {
+                                Task { await runtime.submitForPublication(updated, acceptance: acceptance) }
+                            }
                         case .privateOnly, .rejected:
                             break
                         }
@@ -915,7 +918,8 @@ private extension GlobalCompanionPrototypeRootView {
         localCompanions = OfficialOverrideStore.officialRoster() + userCreated
     }
 
-    func saveCreatedCompanion(_ draft: CompanionProfileDraft) {
+    func saveCreatedCompanion(_ draft: CompanionProfileDraft, acceptance: PublicationAcceptance?) {
+        guard draft.visibility != "Public" || acceptance?.isCurrent == true else { return }
         var profile = CompanionProfile.privateCreated(from: draft)
         if AdminAccess.isAdmin {
             // Owner-created characters carry the official mark (owner request
@@ -962,13 +966,13 @@ private extension GlobalCompanionPrototypeRootView {
                 visibility: profile.isPubliclyVisible ? "public" : "private",
                 expectedAccount: account
             )
-            if draft.visibility == "Public", AccountLocalCache.isStillCurrent(account) {
+            if draft.visibility == "Public", let acceptance, AccountLocalCache.isStillCurrent(account) {
                 // Public means IN THE CLOUD POOL, not a local badge (owner
                 // rule, re-affirmed 2026-07-18 after this was found to be
                 // display-only: creation never called submit, and the manual
                 // publish panel was gated to private-only characters — so
                 // "public" characters could never actually reach other users).
-                await runtime.submitForPublication(profile)
+                await runtime.submitForPublication(profile, acceptance: acceptance)
             }
         }
     }
@@ -1683,8 +1687,8 @@ private final class VeloraRuntimeState {
         PublicCompanionCache.save(publicCompanions)
     }
 
-    func submitForPublication(_ companion: CompanionProfile) async {
-        guard let container else { return }
+    func submitForPublication(_ companion: CompanionProfile, acceptance: PublicationAcceptance) async {
+        guard acceptance.isCurrent, let container else { return }
         let account = AccountLocalCache.accountID
         publicationReviewErrors[companion.id] = nil
         // asset:// and local:// only resolve on THIS device — publishing one
@@ -1710,10 +1714,7 @@ private final class VeloraRuntimeState {
                 creatorDisplayName: "Velora Creator",
                 sourceId: companion.id,
                 userId: PushNotificationManager.userId,
-                // Explicit publish intent: without this the server's
-                // default-private rule keeps the character private even
-                // though the user chose Public (batch 3 self-check).
-                visibility: "public"
+                licenseAcceptedAt: acceptance.date
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return }
             statusMessage = result.status == "published"
@@ -2394,6 +2395,16 @@ private final class VeloraRuntimeState {
         ProactiveInbox.shared.merge(cachedChatMessages(for: companion), for: companion.id).last
     }
 
+    /// A greeting, a pending/failed turn or a stale preferences entry is not a conversation.
+    func lastCompletedThreadPreview(for companion: CompanionProfile) -> FigmaChatMessage? {
+        let messages = cachedChatMessages(for: companion)
+        guard let index = messages.lastIndex(where: { $0.fromUser && $0.didCompleteUserTurn != false }) else { return nil }
+        let completed = messages[index...].prefix { !$0.fromUser || $0.didCompleteUserTurn != false }
+        return ProactiveInbox.shared.merge(Array(completed), for: companion.id).last {
+            !$0.previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     private func cachedChatMessages(for companion: CompanionProfile) -> [FigmaChatMessage] {
         guard let data = AccountLocalCache.data(forLegacyKey: chatHistoryKey(for: companion)),
               let decoded = try? JSONDecoder().decode([FigmaChatMessage].self, from: data) else {
@@ -2818,7 +2829,7 @@ private final class VeloraRuntimeState {
     private func recentMemories(for companion: CompanionProfile) -> [MemoryItem] {
         guard let modelContext,
               let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return [] }
-        let storyIDs = VivienneStoryPilot.shared.storyMemoryIDs(companion: companion)
+        let storyIDs = SharedStoryPilot.shared.storyMemoryIDs(companion: companion)
         let descriptor = StoredMemoryItem.recentDescriptor(namespace: namespace, limit: 50 + storyIDs.count)
         return ((try? modelContext.fetch(descriptor)) ?? [])
             .filter { !storyIDs.contains($0.id) }
@@ -3711,6 +3722,7 @@ private extension CompanionProfile {
     }
 
     var chatGreeting: String {
+        if let flagship { return flagship.script.hook }
         let greeting = extractSegment(after: "Opening greeting: ", from: systemPromptProfile)
         if !greeting.isEmpty { return greeting }
         return "Hey, I'm \(name). I was hoping you'd come by tonight."
@@ -4719,6 +4731,7 @@ private struct ZoomableAvatarImage<Content: View>: View {
 }
 
 private struct DiscoverScreen: View {
+    let runtime: VeloraRuntimeState
     let companions: [CompanionProfile]
     let isLoadingCatalog: Bool
     let serverCards: [DiscoverCardEntry]?
@@ -4906,6 +4919,12 @@ private struct DiscoverScreen: View {
                 } else if isFiltering {
                     filteredResults
                 } else {
+                    if isVisible, let account = AccountLocalCache.accountID {
+                        FlagshipContinueRow(companions: companions.filter { $0.flagship != nil }, runtime: runtime) { profile in
+                            onSelect(DiscoverCardEntry(profile: profile), .chatconvo)
+                        }
+                        .id(account)
+                    }
                     if let hero = featuredCard {
                         VStack(alignment: .leading, spacing: 11) {
                             sectionHeading("Featured")
@@ -5896,6 +5915,64 @@ private extension DiscoverFeedItem.Reason {
 
 /// Private | Public slider switch — the highlight capsule slides to the
 /// active side (owner design 2026-07-19, replacing a single action button).
+/// One presentation authorizes one public submit. Never cached across edits or accounts.
+private struct PublicationPrompt: Identifiable {
+    let id = UUID()
+    let account = AccountLocalCache.accountID
+    let companionID: String?
+}
+
+private struct PublicationAcceptance {
+    let account: String?
+    let date: Date
+    var isCurrent: Bool { AccountLocalCache.isStillCurrent(account) }
+}
+
+struct PublicLicenseSheet: View {
+    let onAgree: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Publish this character?").font(.title2.bold())
+                    Text("I have the rights to publish this character and agree to the public publishing and distribution license in Section 7 of Velora’s Terms of Service.")
+                    Link("Read Section 7 · User-created characters", destination: URL(string: "https://velora.black/terms.html#t7")!)
+                        .accessibilityIdentifier("publish.terms")
+                    Button {
+                        onAgree()
+                    } label: {
+                        Text("Agree and submit for review").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("publish.agree")
+                    Button("Cancel", role: .cancel) { dismiss() }.frame(maxWidth: .infinity)
+                }
+                .padding(24)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+}
+
+private extension View {
+    func publicationConsent(_ prompt: Binding<PublicationPrompt?>, companionID: String? = nil,
+                            onAgree: @escaping (PublicationAcceptance) -> Void) -> some View {
+        sheet(item: prompt) { request in
+            PublicLicenseSheet {
+                guard prompt.wrappedValue?.id == request.id else { return }
+                prompt.wrappedValue = nil
+                let acceptance = PublicationAcceptance(account: request.account, date: .now)
+                guard acceptance.isCurrent, request.companionID == companionID else { return }
+                onAgree(acceptance)
+            }
+        }
+    }
+}
+
 private struct VisibilitySwitch: View {
     let isPublicSide: Bool
     let isBusy: Bool
@@ -5956,11 +6033,12 @@ private struct CharacterDetailScreen: View {
     let runtime: VeloraRuntimeState
     let onNavigate: (VeloraScreen) -> Void
     let onBack: () -> Void
-    var onUpdateCompanion: ((CompanionProfile) -> Void)?
+    var onUpdateCompanion: ((CompanionProfile, PublicationAcceptance?) -> Void)?
+    @State private var publicationPrompt: PublicationPrompt?
     var onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var liked = false
     @State private var storyAccount: String?
-    @State private var storyPilot = VivienneStoryPilot.shared
+    @State private var storyPilot = SharedStoryPilot.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveEnabled = false
@@ -6031,7 +6109,7 @@ private struct CharacterDetailScreen: View {
         }
         .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
             if let storyAccount {
-                VivienneStorySheet(account: storyAccount, companion: companion)
+                SharedStorySheet(account: storyAccount, companion: companion)
             }
         }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
@@ -6074,9 +6152,17 @@ private struct CharacterDetailScreen: View {
         } message: {
             Text("Only you see this name. Everyone else still sees \(companion.displayName).")
         }
+        .publicationConsent($publicationPrompt, companionID: companion.id) { acceptance in
+            guard !isSwitchingVisibility, !isOnPublicSide, canManageVisibility else { return }
+            isSwitchingVisibility = true
+            Task {
+                defer { isSwitchingVisibility = false }
+                await runtime.submitForPublication(companion, acceptance: acceptance)
+            }
+        }
         .sheet(isPresented: $showEditSheet) {
-            EditCompanionSheet(companion: companion, runtime: runtime) { updated in
-                onUpdateCompanion?(updated)
+            EditCompanionSheet(companion: companion, runtime: runtime) { updated, acceptance in
+                onUpdateCompanion?(updated, acceptance)
             }
         }
     }
@@ -6243,6 +6329,12 @@ private struct CharacterDetailScreen: View {
             }
             .padding(.bottom, 15)
 
+            if let role = companion.flagship {
+                Text(role.script.signature)
+                    .font(VeloraRedesign.display(19, .semibold))
+                    .foregroundStyle(VeloraRedesign.text)
+                    .padding(.bottom, 10)
+            }
             Text(veloraContentLocalized(companion.figmaBio))
                 .font(VeloraRedesign.sans(14.5))
                 .lineSpacing(6)
@@ -6251,17 +6343,17 @@ private struct CharacterDetailScreen: View {
 
             statsRow.padding(.bottom, 24)
             actionButtons.padding(.bottom, 16)
-            if let account = proactive.account, storyPilot.canPlay(companion, account: account) {
+            if let role = companion.flagship, let account = proactive.account, storyPilot.canPlay(companion, account: account) {
                 Button {
                     storyPilot.open(companion, account: account, entry: .profile)
                     storyAccount = account
                 } label: {
-                    Label("The 2:17 A.M. Message", systemImage: "moon.stars")
+                    Label(role.script.title, systemImage: "moon.stars")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
                 .buttonStyle(.bordered)
-                .accessibilityIdentifier("vivienne217.profile")
+                .accessibilityIdentifier(role.screenID + ".profile")
                 .padding(.bottom, 16)
             }
             mediaPanel.padding(.bottom, 16)
@@ -6604,14 +6696,14 @@ private struct CharacterDetailScreen: View {
                     isBusy: isSwitchingVisibility
                 ) { wantsPublic in
                     guard wantsPublic != isOnPublicSide, !isSwitchingVisibility else { return }
-                    Task {
+                    if wantsPublic {
+                        publicationPrompt = PublicationPrompt(companionID: companion.id)
+                    } else {
                         isSwitchingVisibility = true
-                        if wantsPublic {
-                            await runtime.submitForPublication(companion)
-                        } else {
+                        Task {
+                            defer { isSwitchingVisibility = false }
                             await runtime.unpublishCompanion(companion)
                         }
-                        isSwitchingVisibility = false
                     }
                 }
             }
@@ -6936,7 +7028,8 @@ private struct FaceLockAuthorizationRow: View {
 private struct CreateCompanionScreen: View {
     let runtime: VeloraRuntimeState
     let onBack: () -> Void
-    let onSave: (CompanionProfileDraft) -> Void
+    let onSave: (CompanionProfileDraft, PublicationAcceptance?) -> Void
+    @State private var publicationPrompt: PublicationPrompt?
 
     @Environment(\.dependencyContainer) private var dependencies
 
@@ -7057,6 +7150,10 @@ private struct CreateCompanionScreen: View {
         .swipeBack(action: goBack)
         .onChange(of: selectedPhotoItem) { _, item in
             Task { await loadAvatar(from: item) }
+        }
+        .publicationConsent($publicationPrompt) { acceptance in
+            guard visibility == "Public" else { return }
+            save(acceptance: acceptance)
         }
         .sheet(isPresented: $showingCustomArchetypeInput) {
             CustomInputSheet(
@@ -7950,10 +8047,12 @@ private struct CreateCompanionScreen: View {
 
         return Button {
             cancelAutoAdvance()
-            if isFinish {
-                save()
-            } else {
+            if !isFinish {
                 advance()
+            } else if visibility == "Public" {
+                publicationPrompt = PublicationPrompt(companionID: nil)
+            } else {
+                save(acceptance: nil)
             }
         } label: {
             Text(title)
@@ -8443,7 +8542,7 @@ private struct CreateCompanionScreen: View {
         autoAdvanceTask = nil
     }
 
-    private func save() {
+    private func save(acceptance: PublicationAcceptance?) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { return }
         let draft = CompanionProfileDraft(
@@ -8460,7 +8559,7 @@ private struct CreateCompanionScreen: View {
             exampleLine: exampleLine.trimmingCharacters(in: .whitespacesAndNewlines),
             visibility: visibility
         )
-        onSave(draft)
+        onSave(draft, acceptance)
     }
 
     @MainActor
@@ -9496,12 +9595,179 @@ private struct ChatFullscreenImage: Identifiable {
     }
 }
 
+private struct FlagshipContinueRow: View {
+    let companions: [CompanionProfile]
+    let runtime: VeloraRuntimeState
+    let open: (CompanionProfile) -> Void
+    @State private var rows: [Row] = []
+
+    struct Row: Identifiable {
+        let profile: CompanionProfile
+        let latest: FigmaChatMessage
+        let status: String
+        var id: String { profile.id }
+    }
+
+    private func refresh() {
+        guard let account = AccountLocalCache.accountID else { rows = []; return }
+        rows = companions.compactMap { profile -> Row? in
+            guard let role = profile.flagship,
+                  let latest = runtime.lastCompletedThreadPreview(for: profile) else { return nil }
+            let story = SharedStoryPilot.shared.story(for: account, role: role)
+            let status: String
+            if ProactiveInbox.shared.hasUnreadMessages(for: profile.id) {
+                status = String(localized: "New message")
+            } else if story.completedAt != nil {
+                status = String(localized: "Back in chat")
+            } else if story.branch != nil {
+                status = String(localized: "Act 2 · Your choice")
+            } else if story.startedAt != nil {
+                status = String(localized: "Act 1 · Your signal")
+            } else {
+                status = latest.time
+            }
+            return Row(profile: profile, latest: latest, status: status)
+        }.sorted { $0.latest.id > $1.latest.id }
+    }
+
+    var body: some View {
+        FlagshipCards(rows: rows, open: open)
+            .task(id: companions.map(\.id)) { refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .didReceiveProactiveMessage)) { _ in refresh() }
+    }
+}
+
+private struct FlagshipCards: View {
+    let rows: [FlagshipContinueRow.Row]
+    let open: (CompanionProfile) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Continue chatting")
+                        .font(VeloraRedesign.display(23, .semibold))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .padding(.horizontal, 18)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(rows) { row in
+                                Button { open(row.profile) } label: {
+                                    HStack(spacing: 11) {
+                                        VeloraEditorialPortrait(companion: row.profile, size: CGSize(width: 52, height: 52))
+                                            .veloraAvatar(size: 52)
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            HStack {
+                                                Text(row.profile.callName).font(VeloraRedesign.sans(15, .bold))
+                                                Spacer()
+                                                Text(row.status).font(.caption).foregroundStyle(VeloraRedesign.textMuted)
+                                            }
+                                            Text(row.latest.previewText)
+                                                .font(VeloraRedesign.sans(13))
+                                                .foregroundStyle(VeloraRedesign.textSecondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    .foregroundStyle(VeloraRedesign.text)
+                                    .multilineTextAlignment(.leading)
+                                    .padding(12)
+                                    .frame(width: 292, alignment: .leading)
+                                    .background(VeloraRedesign.card, in: RoundedRectangle(cornerRadius: 20))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("continue." + row.id)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                }
+                .padding(.bottom, 18)
+            }
+        }
+    }
+}
+
+private struct SharedMemoryBanner: View {
+    @Query private var items: [StoredMemoryItem]
+    let open: () -> Void
+
+    init(namespace: String, open: @escaping () -> Void) {
+        self.open = open
+        _items = Query(filter: #Predicate<StoredMemoryItem> {
+            $0.namespace == namespace && !$0.pendingDeletion
+        }, sort: \.updatedAt, order: .reverse)
+    }
+
+    private var memory: CompanionMemory? {
+        let shared = items.map { CompanionMemory(storedText: $0.text) }.filter { $0.kind != .fact }
+        return shared.first { $0.kind == .signal } ?? shared.first
+    }
+
+    var body: some View {
+        if let memory {
+            Button(action: open) {
+                HStack(spacing: 6) {
+                    Text("She remembers —").foregroundStyle(VeloraPalette.cyan)
+                    Text(memory.subject + " · " + memory.value)
+                        .foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").foregroundStyle(VeloraPalette.cyan)
+                }
+                .font(.footnote)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.black.opacity(0.48), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("chat.shared-memory")
+        }
+    }
+}
+
+private struct FlagshipChatPortrait: View {
+    let companion: CompanionProfile
+    let photos: [String: String]
+    let emotion: String?
+    let familiar: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathing = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { time in
+            let hour = Calendar.current.component(.hour, from: time.date)
+            let url = FlagshipPortrait.photo(in: photos, emotion: emotion, localHour: hour, hasRelationship: familiar)
+            ZStack {
+                CompanionImage(companion: companion)
+                if let url {
+                    AsyncImage(url: url, transaction: Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.4))) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFill().transition(.opacity)
+                        }
+                    }
+                    .id(url)
+                }
+            }
+            .scaleEffect(!reduceMotion && breathing ? 1.015 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 4).repeatForever(autoreverses: true), value: breathing)
+            .onAppear { breathing = true }
+        }
+    }
+}
+
 private struct ChatConvoScreen: View {
+    @State private var portraitEmotion: String?
+
+    private var emotionPhotos: [String: String] {
+        guard let role = companion.flagship else { return [:] }
+        let catalog = runtime.visibleCatalogRoles?.map(\.companion) ?? runtime.publicCompanions
+        return catalog.first { FlagshipRole(catalogID: $0.id) == role }?.emotionPhotos ?? [:]
+    }
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @State private var showingMemories = false
     @State private var storyAccount: String?
-    @State private var storyPilot = VivienneStoryPilot.shared
+    @State private var storyPilot = SharedStoryPilot.shared
     let showProactiveExplanation: Bool
     let allowsChat: Bool
     let onNavigate: (VeloraScreen) -> Void
@@ -9596,6 +9862,13 @@ private struct ChatConvoScreen: View {
         VStack(spacing: 0) {
             header
                 .dismissKeyboardOnTap()
+            if allowsChat, companion.flagship != nil, let scope = AccountLocalCache.memoryNamespace(for: companion) {
+                SharedMemoryBanner(namespace: scope) {
+                    isMessageFieldFocused = false
+                    showingMemories = true
+                }
+                .id(scope)
+            }
             if showProactiveExplanation {
                 ProactiveIntroduction(companionID: companion.id)
             }
@@ -9624,9 +9897,16 @@ private struct ChatConvoScreen: View {
         // flat black 0.28 scrim for text legibility.
         .background {
             ZStack {
-                CompanionImage(companion: companion)
-                    .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
-                    .clipped()
+                Group {
+                    if allowsChat, companion.flagship != nil, !emotionPhotos.isEmpty {
+                        FlagshipChatPortrait(companion: companion, photos: emotionPhotos, emotion: portraitEmotion,
+                                             familiar: messages.contains { $0.fromUser && $0.didCompleteUserTurn != false })
+                    } else {
+                        CompanionImage(companion: companion)
+                    }
+                }
+                .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
+                .clipped()
                 Color.black.opacity(0.28)
             }
             .ignoresSafeArea()
@@ -9683,7 +9963,7 @@ private struct ChatConvoScreen: View {
         }
         .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
             if let storyAccount {
-                VivienneStorySheet(account: storyAccount, companion: companion)
+                SharedStorySheet(account: storyAccount, companion: companion)
             }
         }
         .sheet(isPresented: $showingMemories) {
@@ -9802,11 +10082,11 @@ private struct ChatConvoScreen: View {
                     ForEach(messages) { message in
                         chatMessage(message)
                         if message.vivienneStoryEvent == "invitation" {
-                            vivienneInvitation(.proactive)
+                            storyInvitation(.proactive)
                         }
                     }
                     if !messages.contains(where: { $0.vivienneStoryEvent == "invitation" }) {
-                        vivienneInvitation(.chat)
+                        storyInvitation(.chat)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -9861,19 +10141,19 @@ private struct ChatConvoScreen: View {
     }
 
     @ViewBuilder
-    private func vivienneInvitation(_ entry: VivienneStoryPilot.Entry) -> some View {
-        if allowsChat, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
+    private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
+        if allowsChat, let role = companion.flagship, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
            entry == .proactive || runtime.hasCompletedTextChat(for: companion),
-           storyPilot.story(for: account).completedAt == nil {
+           storyPilot.story(for: account, role: role).completedAt == nil {
             Button {
                 isMessageFieldFocused = false
                 storyPilot.open(companion, account: account, entry: entry)
                 storyAccount = account
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("The 2:17 A.M. Message").font(.subheadline.bold())
+                    Text(role.script.title).font(.subheadline.bold())
                     if entry == .chat {
-                        Text("“I poured a second glass. I left the light on for you.”").font(.footnote)
+                        Text(role.script.invitation).font(.footnote)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -9881,7 +10161,7 @@ private struct ChatConvoScreen: View {
             }
             .buttonStyle(.bordered)
             .padding(.horizontal, 16)
-            .accessibilityIdentifier("vivienne217.inbox")
+            .accessibilityIdentifier(role.screenID + ".inbox")
         }
     }
 
@@ -10606,7 +10886,7 @@ private struct ChatConvoScreen: View {
     }
 
     private func regenerate(from message: FigmaChatMessage) {
-        guard !message.fromUser else { return }
+        guard !message.fromUser, message.isVivienneStoryEcho != true, message.vivienneStoryEvent == nil else { return }
         let startIndex = messages.firstIndex { $0.id == message.id } ?? messages.endIndex
         let priorMessages = Array(messages[..<startIndex])
         guard let lastUserMessage = priorMessages.last(where: { $0.fromUser }),
@@ -10632,8 +10912,9 @@ private struct ChatConvoScreen: View {
         let previousMessages = messages
         let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
         let assistantId = userId + 1
+        // Resolve the scripted turn before the normal chat allowance check.
         let freeEcho = imageData == nil
-            ? storyPilot.takeEcho(for: text, expected: .knock, companion: companion, account: account)
+            ? storyPilot.takeEcho(for: text, companion: companion, account: account)
             : nil
         let userKind: FigmaChatMessage.Kind = imageData.map { .userImage(data: $0, caption: text) } ?? .text(text)
         messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: userKind, time: FigmaChatMessage.currentTimeString(),
@@ -10664,13 +10945,10 @@ private struct ChatConvoScreen: View {
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: replyText, replyToMessageID: replyToMessageID, account: account)
-                storyPilot.normalChatCompleted(companion: companion, account: account)
-                if imageData == nil, let echo = storyPilot.takeEcho(for: text, expected: .callback, companion: companion, account: account) {
-                    let echoID = max(FigmaChatMessage.nextId(), (messages.last?.id ?? assistantId) + 1)
-                    messages.append(FigmaChatMessage(id: echoID, fromUser: false, kind: .text(echo),
-                                                     time: FigmaChatMessage.currentTimeString(), isVivienneStoryEcho: true))
-                    runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+                if companion.flagship != nil {
+                    portraitEmotion = EmotionTags.extractLast(from: rawReply).emotion
                 }
+                storyPilot.normalChatCompleted(companion: companion, account: account)
             }
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
@@ -10829,6 +11107,7 @@ struct FigmaChatMessage: Identifiable, Codable {
     var isProactiveInboxMessage: Bool? = nil
     var proactiveMessageID: String? = nil
     var didCompleteUserTurn: Bool? = nil
+    // Retain the original Codable keys for all three story threads.
     var isVivienneStoryEcho: Bool? = nil
     var vivienneStoryEvent: String? = nil
 
@@ -13271,7 +13550,16 @@ private struct CreditPackCard: View {
 private struct EditCompanionSheet: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
-    let onSave: (CompanionProfile) -> Void
+    let onSave: (CompanionProfile, PublicationAcceptance?) -> Void
+    @State private var publicationPrompt: PublicationPrompt?
+
+    private var requiresPublicReview: Bool {
+        guard companion.isUserCreated else { return false }
+        switch companion.publishState {
+        case .published, .pendingReview: return true
+        default: return false
+        }
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dependencyContainer) private var dependencies
     @State private var editName: String = ""
@@ -13334,13 +13622,20 @@ private struct EditCompanionSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "Saving…" : "Save") {
-                        Task { await save() }
+                        if requiresPublicReview {
+                            publicationPrompt = PublicationPrompt(companionID: companion.id)
+                        } else {
+                            Task { await save(acceptance: nil) }
+                        }
                     }
                     .fontWeight(.semibold)
                     .foregroundStyle(VeloraPalette.primary)
                     .disabled(isSaving)
                 }
             }
+        }
+        .publicationConsent($publicationPrompt, companionID: companion.id) { acceptance in
+            Task { await save(acceptance: acceptance) }
         }
         .onAppear {
             editName = companion.displayName
@@ -13703,7 +13998,8 @@ private struct EditCompanionSheet: View {
     }
 
     @MainActor
-    private func save() async {
+    private func save(acceptance: PublicationAcceptance?) async {
+        guard !requiresPublicReview || acceptance?.isCurrent == true else { return }
         let account = AccountLocalCache.accountID
         let trimmedName = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = (canEditName && !trimmedName.isEmpty) ? trimmedName : companion.displayName
@@ -13757,7 +14053,7 @@ private struct EditCompanionSheet: View {
         // Delete AFTER the save lands: doing it first meant a failed/rejected
         // save left the profile pointing at a file that was already gone.
         let replaced = companion.avatarSource
-        onSave(updated)
+        onSave(updated, acceptance)
         if replaced != editAvatar {
             CompanionAvatarStore().deleteAvatar(replaced)
         }

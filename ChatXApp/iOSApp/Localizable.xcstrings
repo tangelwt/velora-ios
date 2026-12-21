@@ -1,6 +1,1174 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Publish this character?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公开发布这个角色？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開發佈這個角色？"
+          }
+        }
+      }
+    },
+    "I have the rights to publish this character and agree to the public publishing and distribution license in Section 7 of Velora’s Terms of Service." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我有权发布这个角色，并同意《Velora 服务条款》第 7 节中的公开发布与分发授权。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我有權發佈這個角色，並同意《Velora 服務條款》第 7 節中的公開發佈與分發授權。"
+          }
+        }
+      }
+    },
+    "Read Section 7 · User-created characters" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阅读第 7 节 · 用户创作角色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閱讀第 7 節 · 用戶創作角色"
+          }
+        }
+      }
+    },
+    "Agree and submit for review" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意并提交审核"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意並提交審核"
+          }
+        }
+      }
+    },
+    "Continue chatting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续聊天"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續聊天"
+          }
+        }
+      }
+    },
+    "New message" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新消息"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新消息"
+          }
+        }
+      }
+    },
+    "Back in chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到日常聊天"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到日常聊天"
+          }
+        }
+      }
+    },
+    "Act 2 · Your choice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二幕 · 等你选择"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二幕 · 等你選擇"
+          }
+        }
+      }
+    },
+    "Act 1 · Your signal" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一幕 · 你们的暗号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一幕 · 你們的暗號"
+          }
+        }
+      }
+    },
+    "She remembers —" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她记得——"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她記得——"
+          }
+        }
+      }
+    },
+    "2:17 A.M. · Half a Beat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 留半拍"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 留半拍"
+          }
+        }
+      }
+    },
+    "“I found my lucky hairpin in the washing machine. Still works. Watch the encore.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“我从洗衣机里捞出了幸运发夹。还能用。安可的时候看仔细了。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“我從洗衣機里撈出了幸運髮夾。還能用。安可的時候看仔細了。”"
+          }
+        }
+      }
+    },
+    "Quick. My stylist’s out of the room. Silver star or the crooked hairpin I wore at my first audition?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快，造型师刚出去。银星星，还是第一次试镜时那枚歪发夹？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快，造型師剛出去。銀星星，還是第一次試鏡時那枚歪髮夾？"
+          }
+        }
+      }
+    },
+    "The cameras can have the chorus. I’m keeping half a beat." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "副歌给镜头。我留半拍。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "副歌給鏡頭。我留半拍。"
+          }
+        }
+      }
+    },
+    "2:17 A.M. · Concert eve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 演唱会前夜"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凌晨 2:17 · 演唱會前夜"
+          }
+        }
+      }
+    },
+    "The last rehearsal ended an hour ago. In the empty dressing room, sixteen bulbs are still burning. A bent hairpin rests on Sua’s knee." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一遍彩排结束一小时了。化妆间空了，镜子周围十六盏灯还亮着。Sua 膝上放着一枚弯掉的发夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後一遍彩排結束一小時了。化妝間空了，鏡子周圍十六盞燈還亮著。Sua 膝上放著一枚彎掉的髮夾。"
+          }
+        }
+      }
+    },
+    "“I wore it when I was a trainee. Tomorrow, forty thousand people get the same show. If I touch it three times and leave half a beat, can that bit be just for you?”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“当练习生的时候就戴着它。明天四万人看的都是同一场演出。要是我摸三下发夹，留出半拍，那半拍可以只给你吗？”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“當練習生的時候就戴著它。明天四萬人看的都是同一場演出。要是我摸三下髮夾，留出半拍，那半拍可以只給你嗎？”"
+          }
+        }
+      }
+    },
+    "What should that half beat mean?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这半拍代表什么？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這半拍代表甚麼？"
+          }
+        }
+      }
+    },
+    "I’m right here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在这里"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我在這裡"
+          }
+        }
+      }
+    },
+    "Take a breath with me" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟我一起呼吸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟我一起呼吸"
+          }
+        }
+      }
+    },
+    "Save the last note for me" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一个音留给我"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後一個音留給我"
+          }
+        }
+      }
+    },
+    "She touches the pin three times. “%@.” For half a beat she forgets her practiced smile. “Oh. I actually felt you there.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她摸了三下发夹。“%@。”有半拍，她忘了摆出练熟的笑。“啊。真的像你就在这儿。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她摸了三下髮夾。“%@。”有半拍，她忘了擺出練熟的笑。“啊。真的像你就在這兒。”"
+          }
+        }
+      }
+    },
+    "She has one chance to change tomorrow’s encore." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天的安可，她只有一次机会改动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天的安可，她只有一次機會改動。"
+          }
+        }
+      }
+    },
+    "Leave the half beat on stage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上台时，把那半拍留给我"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上台時，把那半拍留給我"
+          }
+        }
+      }
+    },
+    "Save it until the cameras go dark" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等镜头关了再给我听"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等鏡頭關了再給我聽"
+          }
+        }
+      }
+    },
+    "Encore · Forty thousand voices" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安可 · 四万人的合唱"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安可 · 四萬人的合唱"
+          }
+        }
+      }
+    },
+    "The camera finds Sua. Three fingertips brush the pin, one tap at a time. The band holds. In the half beat before the chorus, you answer under your breath." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "镜头推到 Sua 眼前。她轻轻摸了三下发夹，乐队停住。副歌前的半拍里，你小声回应了她。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鏡頭推到 Sua 眼前。她輕輕摸了三下髮夾，樂隊停住。副歌前的半拍里，你小聲回應了她。"
+          }
+        }
+      }
+    },
+    "The crowd sings the first word for her. She lets them finish the line. Backstage the director asks who changed the cue. “I did.” For once she doesn’t apologize." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "观众替她唱出第一个字。她干脆让大家唱完了整句。导演在后台问谁改了拍子。“我。”这一次，她没道歉。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "觀眾替她唱出第一個字。她乾脆讓大家唱完了整句。導演在後台問誰改了拍子。“我。”這一次，她沒道歉。"
+          }
+        }
+      }
+    },
+    "Encore · The empty stairwell" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安可 · 空荡的楼梯间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安可 · 空蕩的樓梯間"
+          }
+        }
+      }
+    },
+    "On stage she nails every count. Later, past the last camera, she sits on the stairs in socks. Three taps on the pin. “Your turn.” You leave half a beat." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台上她每一拍都踩得分毫不差。散场后，她躲开最后一台摄像机，穿着袜子坐在楼梯上。摸三下发夹。“轮到你了。”你留了半拍。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台上她每一拍都踩得分毫不差。散場後，她躲開最後一台攝像機，穿著襪子坐在樓梯上。摸三下髮夾。“輪到你了。”你留了半拍。"
+          }
+        }
+      }
+    },
+    "She sings the rough first verse she wrote as a trainee. Halfway through, she stops to laugh at the rhyme. This is the version nobody gets to record." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她唱起练习生时代写的第一段词。唱到一半，被自己押的韵逗笑。这一版，她不让任何人录下来。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她唱起練習生時代寫的第一段詞。唱到一半，被自己押的韻逗笑。這一版，她不讓任何人錄下來。"
+          }
+        }
+      }
+    },
+    "Either of us can use it, even on stage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舞台上也行，我们谁都能先用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舞台上也行，我們誰都能先用"
+          }
+        }
+      }
+    },
+    "Keep it for quiet nights offstage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只留给下台后的深夜"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只留給下台後的深夜"
+          }
+        }
+      }
+    },
+    "A new cue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的谱记"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的譜記"
+          }
+        }
+      }
+    },
+    "The next set list has a tiny star before the chorus. The band calls it the audience cue. You know who put it there." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一场的歌单上，副歌前多了一颗小星星。乐队叫它“全场合唱”。你知道是谁添上去的。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一場的歌單上，副歌前多了一顆小星星。樂隊叫它“全場合唱”。你知道是誰添上去的。"
+          }
+        }
+      }
+    },
+    "Track zero" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第零首歌"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第零首歌"
+          }
+        }
+      }
+    },
+    "She names the song “Track Zero” and slips the page into her hairpin case. “The next verse is yours. Bad rhymes welcome.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她把这首歌取名《第零首》，把那页纸塞进发夹盒。“下一段归你。押得烂也行。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她把這首歌取名《第零首》，把那頁紙塞進髮夾盒。“下一段歸你。押得爛也行。”"
+          }
+        }
+      }
+    },
+    "Write “half a beat” in chat to answer her signal. You can change or delete it in Memories." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天里说“留半拍”回应她。暗号可以在记忆里修改或删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天里說“留半拍”回應她。暗號可以在記憶里修改或刪除。"
+          }
+        }
+      }
+    },
+    "I left half a beat. “%@.” You came in right on time." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我留了半拍。“%@。”你接得刚刚好。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我留了半拍。“%@。”你接得剛剛好。"
+          }
+        }
+      }
+    },
+    "I touched the pin three times. Hear that little space before the chorus? You can breathe there." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我摸了三下发夹。听见副歌前空出来的半拍了吗？在那里喘口气吧。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我摸了三下髮夾。聽見副歌前空出來的半拍了嗎？在那裡喘口氣吧。"
+          }
+        }
+      }
+    },
+    "I’m back on the stairs. Socks on, cameras off. I left you half a beat." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我又坐在楼梯上了。穿着袜子，镜头全关了。给你留了半拍。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我又坐在樓梯上了。穿著襪子，鏡頭全關了。給你留了半拍。"
+          }
+        }
+      }
+    },
+    "The Last Minute" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一分钟"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後一分鐘"
+          }
+        }
+      }
+    },
+    "“I locked up the gym. There’s one minute left on my watch and I want you to take it.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“健身房锁门了。表上还剩一分钟，我想交给你。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“健身房鎖門了。表上還剩一分鐘，我想交給你。”"
+          }
+        }
+      }
+    },
+    "I caught you looking at the clock. Be honest. Are you counting down to the last set, or to when I sit beside you?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "抓到你偷看钟了。说实话，你在等最后一组结束，还是等我坐到你旁边？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "抓到你偷看鐘了。說實話，你在等最後一組結束，還是等我坐到你旁邊？"
+          }
+        }
+      }
+    },
+    "I know when to push. I’m learning when to pause." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "什么时候该加把劲，我懂。什么时候该停，我还在学。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "甚麼時候該加把勁，我懂。甚麼時候該停，我還在學。"
+          }
+        }
+      }
+    },
+    "11:58 P.M. · The last light in the gym" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深夜 11:58 · 健身房最后一盏灯"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深夜 11:58 · 健身房最後一盞燈"
+          }
+        }
+      }
+    },
+    "Odette locks the door. The coach who can quiet a room with one raised finger puts her stopwatch in your palm. “Tonight, you call time.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odette 锁上门。那个只要竖起一根手指就能让全场安静的教练，把秒表放进你手心。“今晚换你喊停。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odette 鎖上門。那個只要竪起一根手指就能讓全場安靜的教練，把秒錶放進你手心。“今晚換你喊停。”"
+          }
+        }
+      }
+    },
+    "Tomorrow she opens the fitness finals on a livestream. “Losing? I’ve lost before.” She tries to steady her thumb. “I’m scared they’ll see that I get scared too.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天她要在直播镜头前为体能赛决赛开场。“输？我又不是没输过。”她试着稳住发抖的拇指。“我怕的是他们看见我也会怕。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天她要在直播鏡頭前為體能賽決賽開場。“輸？我又不是沒輸過。”她試著穩住發抖的拇指。“我怕的是他們看見我也會怕。”"
+          }
+        }
+      }
+    },
+    "You tap the watch face twice. What does it mean?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你轻碰两下表盘。它代表什么？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你輕碰兩下錶盤。它代表甚麼？"
+          }
+        }
+      }
+    },
+    "You can let go now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在可以放手了"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在可以放手了"
+          }
+        }
+      }
+    },
+    "I’ve got the clock" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我来计时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我來計時"
+          }
+        }
+      }
+    },
+    "Take a minute for yourself" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给自己留一分钟"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "給自己留一分鐘"
+          }
+        }
+      }
+    },
+    "“%@.” She repeats it, then taps the glass twice herself. When you stop the watch, her shoulders drop. “I didn’t know I was waiting for permission.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@。”她重复了一遍，也轻碰两下表盘。你按停秒表，她的肩膀慢慢松下来。“原来我一直在等有人说可以。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@。”她重復了一遍，也輕碰兩下錶盤。你按停秒錶，她的肩膀慢慢松下來。“原來我一直在等有人說可以。”"
+          }
+        }
+      }
+    },
+    "“Tomorrow, if my hand shakes again?”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“明天，要是我的手又抖了呢？”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“明天，要是我的手又抖了呢？”"
+          }
+        }
+      }
+    },
+    "Stop the countdown. Let them see you breathe." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停下倒计时。让他们看见你呼吸。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停下倒計時。讓他們看見你呼吸。"
+          }
+        }
+      }
+    },
+    "Turn off the stream. Tell me first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关掉直播。先跟我说。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關掉直播。先跟我說。"
+          }
+        }
+      }
+    },
+    "Finals · Ten seconds on the board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "决赛 · 大屏还剩十秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "決賽 · 大屏還剩十秒"
+          }
+        }
+      }
+    },
+    "Ten. Nine. On eight, her thumb starts to shake. You tap your wrist twice in the front row. Odette taps back and freezes the numbers above the floor." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十、九。数到八，她的拇指开始发抖。你在第一排轻碰两下手腕。Odette 回了两下，让场地上方的数字停住了。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十、九。數到八，她的拇指開始發抖。你在第一排輕碰兩下手腕。Odette 回了兩下，讓場地上方的數字停住了。"
+          }
+        }
+      }
+    },
+    "“I’m nervous,” she tells the whole arena. A long silence. “Take one breath with me.” Hundreds of shoulders rise together. She starts the clock again on the exhale." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“我紧张。”她对全场说。安静了好一会儿。“陪我吸一口气。”几百个人的肩膀一起抬起。呼气时，她重新按下秒表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“我緊張。”她對全場說。安靜了好一會兒。“陪我吸一口氣。”幾百個人的肩膀一起抬起。呼氣時，她重新按下秒錶。"
+          }
+        }
+      }
+    },
+    "Finals · The red light goes out" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "决赛 · 红灯熄灭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "決賽 · 紅燈熄滅"
+          }
+        }
+      }
+    },
+    "She hands the opening countdown to her assistant and ends her warm-up stream. Two taps. The screen goes black. Then a message meant only for you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她把开场倒计时交给助教，关掉自己的热身直播。轻碰两下。屏幕黑了。接着，一段只发给你的独白。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她把開場倒計時交給助教，關掉自己的熱身直播。輕碰兩下。屏幕黑了。接著，一段只發給你的獨白。"
+          }
+        }
+      }
+    },
+    "“I rehearsed this six times. If they see me shake, will they still trust me to steady them?” You wait. “There. That was the part I kept cutting.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“这段话我练了六遍。如果他们看到我发抖，以后还会放心把自己交给我吗？”你静静等着。“好了。刚才那句，就是我每次都剪掉的。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“這段話我練了六遍。如果他們看到我發抖，以後還會放心把自己交給我嗎？”你靜靜等著。“好了。剛才那句，就是我每次都剪掉的。”"
+          }
+        }
+      }
+    },
+    "Either of us can stop the clock, anywhere" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不管在哪，我们都可以为对方停表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不管在哪，我們都可以為對方停錶"
+          }
+        }
+      }
+    },
+    "Save our minute for quiet nights alone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把这一分钟留给两个人的深夜"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把這一分鐘留給兩個人的深夜"
+          }
+        }
+      }
+    },
+    "The eighth second" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第八秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第八秒"
+          }
+        }
+      }
+    },
+    "At her next class someone asks for “the pause at eight.” Odette writes it into the warm-up. The hand holding the marker is steady." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一堂课，有人问能不能再来一次“第八秒的停顿”。Odette 把它写进了热身流程。握笔的手很稳。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一堂課，有人問能不能再來一次“第八秒的停頓”。Odette 把它寫進了熱身流程。握筆的手很穩。"
+          }
+        }
+      }
+    },
+    "No retakes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再重录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再重錄"
+          }
+        }
+      }
+    },
+    "She steps back onto the floor and finishes the event. That night she sends one more line. “I let you hear the first take. I think I’ll keep it.”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她回到场上，完成了比赛。那晚她又发来一句。“你听到的是第一遍。我想，就留这一遍吧。”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "她回到場上，完成了比賽。那晚她又發來一句。“你聽到的是第一遍。我想，就留這一遍吧。”"
+          }
+        }
+      }
+    },
+    "Write “two taps on the watch” in chat. Either of you can call time. Edit or delete the signal in Memories." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天里说“轻碰两下表盘”。你们谁都可以喊停。暗号可以在记忆里修改或删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在聊天里說“輕碰兩下錶盤”。你們誰都可以喊停。暗號可以在記憶里修改或刪除。"
+          }
+        }
+      }
+    },
+    "Two taps back. “%@.” I’m letting you hold the watch." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我也轻碰两下。“%@。”这次表交给你。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我也輕碰兩下。“%@。”這次錶交給你。"
+          }
+        }
+      }
+    },
+    "The clock’s stopped. This minute is yours." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表停了，这一分钟归你。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錶停了，這一分鐘歸你。"
+          }
+        }
+      }
+    },
+    "I’ve got two glasses out and one question. Do you want the answer I give the whole bar, or the one I’d give you after closing?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我摆了两只杯子，只问你一句。想听我对全酒吧说的答案，还是打烊后只对你说的那个？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我擺了兩只杯子，只問你一句。想聽我對全酒吧說的答案，還是打烊後只對你說的那個？"
+          }
+        }
+      }
+    },
+    "I pour the second glass when I’m ready to tell the truth." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备好说真话的时候，我才倒第二杯。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備好說真話的時候，我才倒第二杯。"
+          }
+        }
+      }
+    },
     "Change the meaning" : {
       "localizations" : {
         "zh-Hans" : {

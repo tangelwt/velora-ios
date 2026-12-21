@@ -19,6 +19,8 @@ public struct PublicCompanionDTO: Codable, Sendable, Identifiable, Equatable {
     public let likeCount: Int
     public let usageCount: Int
     public let reportCount: Int
+    /// Optional catalog extension. Older manifests continue to use the main portrait.
+    public var emotionPhotos: [String: String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -39,6 +41,7 @@ public struct PublicCompanionDTO: Codable, Sendable, Identifiable, Equatable {
         case likeCount = "like_count"
         case usageCount = "usage_count"
         case reportCount = "report_count"
+        case emotionPhotos = "emotion_photos"
     }
 }
 
@@ -61,6 +64,7 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
     /// runs public review/publish for "public"; anything else (including
     /// a missing field from old clients) stays private.
     public let visibility: String
+    public let licenseAcceptedAt: String
 
     enum CodingKeys: String, CodingKey {
         case name
@@ -76,6 +80,7 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         case sourceId = "source_id"
         case userId = "user_id"
         case visibility
+        case licenseAcceptedAt = "license_accepted_at"
     }
 
     public init(
@@ -91,7 +96,7 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         creatorDisplayName: String,
         sourceId: String = "",
         userId: String = "",
-        visibility: String = "public"
+        licenseAcceptedAt: Date
     ) {
         self.name = name
         self.age = age
@@ -105,7 +110,8 @@ public struct CompanionSubmitRequest: Codable, Sendable, Equatable {
         self.creatorDisplayName = creatorDisplayName
         self.sourceId = sourceId
         self.userId = userId
-        self.visibility = visibility
+        self.visibility = "public"
+        self.licenseAcceptedAt = licenseAcceptedAt.formatted(.iso8601)
     }
 }
 

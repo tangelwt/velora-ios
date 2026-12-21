@@ -101,8 +101,9 @@
 		C83AC6AF2505ED7E740B7FD0 /* texture_01.png in Resources */ = {isa = PBXBuildFile; fileRef = 718D73B84629C7B769D1E2D3 /* texture_01.png */; };
 		C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */; };
 		3AEF898040264289852F5CE6 /* CompanionMemorySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79AB91705E9E4238A829842E /* CompanionMemorySync.swift */; };
-		EDBABDF0E30B490D814F53DB /* VivienneStoryPilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178EA035F95B4DECAADBDBF0 /* VivienneStoryPilot.swift */; };
-		59951AB0D1D54CE5B633236A /* VivienneStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B0BB0E26D424A7DA2B31C2B /* VivienneStoryView.swift */; };
+		EDBABDF0E30B490D814F53DB /* SharedStoryPilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */; };
+		59951AB0D1D54CE5B633236A /* SharedStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */; };
+		A861F5B2726A47D9B93024A6 /* FlagshipScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */; };
 		1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */; };
 		D439E9B630D2EE72F6C6D57B /* texture_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C3A28FF5E031FDD91BA89006 /* texture_02.png */; };
 		D4BAD1900F3C73446F864842 /* ChatXAudio in Frameworks */ = {isa = PBXBuildFile; productRef = FCDCC00CF198EFB72A02C4D0 /* ChatXAudio */; };
@@ -216,8 +217,9 @@
 		CFC47B3C8EE7D775971A47BD /* voice_sarah.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_sarah.mp3; sourceTree = "<group>"; };
 		D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryExtractor.swift; sourceTree = "<group>"; };
 		79AB91705E9E4238A829842E /* CompanionMemorySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionMemorySync.swift; sourceTree = "<group>"; };
-		178EA035F95B4DECAADBDBF0 /* VivienneStoryPilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VivienneStoryPilot.swift; sourceTree = "<group>"; };
-		3B0BB0E26D424A7DA2B31C2B /* VivienneStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VivienneStoryView.swift; sourceTree = "<group>"; };
+		178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoryPilot.swift; sourceTree = "<group>"; };
+		3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoryView.swift; sourceTree = "<group>"; };
+		F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagshipScript.swift; sourceTree = "<group>"; };
 		D51AD45BB3674471862863D4 /* voice_rex.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_rex.mp3; sourceTree = "<group>"; };
 		D6DB4AFAF23D3AC20AFAB5BF /* voice_diana.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_diana.mp3; sourceTree = "<group>"; };
 		DBA8C04BF7971EC14E32D8C2 /* voice_marcus.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_marcus.mp3; sourceTree = "<group>"; };
@@ -377,8 +379,9 @@
 				1A708061C79A0EA31665D2E4 /* Live2DCharacterView.swift */,
 				D4563E4E5CCE4E6EB05A02F2 /* MemoryExtractor.swift */,
 				79AB91705E9E4238A829842E /* CompanionMemorySync.swift */,
-				178EA035F95B4DECAADBDBF0 /* VivienneStoryPilot.swift */,
-				3B0BB0E26D424A7DA2B31C2B /* VivienneStoryView.swift */,
+				178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */,
+				3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */,
+				F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */,
 				8AC337188749E97C5A76B692 /* SpeechRecognizer.swift */,
 			);
 			path = Companion;
@@ -764,8 +767,9 @@
 				137E527E0DAB81940C84462F /* MarkdownText.swift in Sources */,
 				C86A21BBB421331C04579284 /* MemoryExtractor.swift in Sources */,
 				3AEF898040264289852F5CE6 /* CompanionMemorySync.swift in Sources */,
-				EDBABDF0E30B490D814F53DB /* VivienneStoryPilot.swift in Sources */,
-				59951AB0D1D54CE5B633236A /* VivienneStoryView.swift in Sources */,
+				EDBABDF0E30B490D814F53DB /* SharedStoryPilot.swift in Sources */,
+				59951AB0D1D54CE5B633236A /* SharedStoryView.swift in Sources */,
+				A861F5B2726A47D9B93024A6 /* FlagshipScript.swift in Sources */,
 				1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */,
 				8D336858E68C6CCFB143CE03 /* MemoryListView.swift in Sources */,
 				3C4737107208652059B91624 /* MessageBubble.swift in Sources */,

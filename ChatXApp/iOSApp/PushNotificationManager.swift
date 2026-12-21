@@ -403,9 +403,8 @@ final class ProactiveInbox {
                 let entries: [Entry] = messages.compactMap { message in
                     guard let date = Self.serverDate(message.sent_at) else { return nil }
                     let identity = ProactiveMessageIdentity(id: message.canonicalID, content: message.content, date: date)
-                    let isVivienneStory = companionID == VivienneStory.companionID && message.story_id == VivienneStory.id
-                    if isVivienneStory && !VivienneStoryPilot.shared.treatment(for: account) { return nil }
-                    let storyEvent = isVivienneStory ? message.story_event : nil
+                    let role = FlagshipRole(catalogID: companionID)
+                    let storyEvent = role != nil && role?.storyID == message.story_id ? message.story_event : nil
                     return Entry(identity: identity, storyEvent: storyEvent)
                 }
                 store(entries, account: account, companionID: companionID, since: newest)

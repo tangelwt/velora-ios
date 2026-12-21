@@ -1,8 +1,7 @@
 import Foundation
 
-public struct VivienneStory: Codable, Equatable, Sendable {
-    public static let id = "vivienne_217"
-    public static let companionID = "vivienne"
+public struct SharedStory: Codable, Equatable, Sendable {
+    // Keep the original raw values so existing Vivienne saves resume unchanged.
 
     public enum Branch: String, Codable, CaseIterable, Sendable {
         case duringService = "during_service"
@@ -26,6 +25,15 @@ public struct VivienneStory: Codable, Equatable, Sendable {
         case stay
         case tomorrow
         case custom
+
+        public var preset: String {
+            switch self {
+            case .miss: "first"
+            case .stay: "second"
+            case .tomorrow: "third"
+            case .custom: "custom"
+            }
+        }
     }
 
     public enum Echo: String, Sendable {
@@ -72,16 +80,17 @@ public struct VivienneStory: Codable, Equatable, Sendable {
         return true
     }
 
-    public static func signal(_ value: String) -> CompanionMemory? {
+    public static func signal(_ value: String, role: FlagshipRole = .vivienne) -> CompanionMemory? {
         guard value.count <= 80, !value.contains(where: \.isNewline) else { return nil }
-        return CompanionMemory(kind: .signal, subject: "Three knocks", value: value)
+        return CompanionMemory(kind: .signal, subject: role.signalName, value: value)
     }
 
     public func echo(
         for text: String,
         memories: [UUID: CompanionMemory],
         now: Date,
-        localHour: Int
+        localHour: Int,
+        role: FlagshipRole = .vivienne
     ) -> Echo? {
         guard let completedAt, completedAt <= now,
               let signal = memories[signalID], signal.kind == .signal,
@@ -90,15 +99,15 @@ public struct VivienneStory: Codable, Equatable, Sendable {
         let message = Self.normalized(text)
         guard !message.isEmpty else { return nil }
         let editedSignal = Self.normalized(signal.subject)
-        let standardSignal = Self.normalized("Three knocks")
+        let standardSignal = Self.normalized(role.signalName)
         let isKnock = message == editedSignal || (editedSignal == standardSignal &&
-            ["knock knock knock", "knock. knock. knock", "敲三下", "咚咚咚", "叩叩叩"].contains(message))
+            role.signalAliases.contains(message))
         if isKnock { return .knock }
 
         guard callbackAt == nil, now.timeIntervalSince(completedAt) >= 48 * 3_600,
               lastEchoAt.map({ now.timeIntervalSince($0) >= 24 * 3_600 }) ?? true,
-              choice.value == Boundary.shared.memoryValue ||
-                  (localHour < 7 && choice.value == Boundary.afterClosing.memoryValue) else { return nil }
+              choice.value == role.boundaryValue(.shared) ||
+                  (localHour < 7 && choice.value == role.boundaryValue(.afterClosing)) else { return nil }
         // Exact short phrases keep the automatic callback out of serious or
         // unrelated turns such as "I'm tired of everything" or photo requests.
         let cues: Set<String> = [
@@ -107,7 +116,13 @@ public struct VivienneStory: Codable, Equatable, Sendable {
             "it's late", "it's late here", "今天好累", "我好累", "今天很累", "今天累了",
             "今天真累", "累了", "想你了", "我想你了", "睡不着", "睡不著", "夜深了"
         ]
-        return cues.contains(message) ? .callback : nil
+        let extra: Set<String>
+        switch role {
+        case .vivienne: extra = []
+        case .sua: extra = ["stage fright", "i'm nervous", "我有点紧张", "我有點緊張"]
+        case .odette: extra = ["i need a minute", "i need a break", "今天有点撑不住", "今天有點撐不住", "我想歇一会儿", "我想歇一會兒"]
+        }
+        return cues.contains(message) || extra.contains(message) ? .callback : nil
     }
 
     public mutating func recordEcho(_ echo: Echo, at now: Date) {
@@ -132,7 +147,7 @@ public struct VivienneStory: Codable, Equatable, Sendable {
 
 /// An account enters the denominator when the profile or chat first opens.
 /// The return window starts the next day, regardless of story completion.
-public struct VivienneStoryVisit: Codable, Equatable, Sendable {
+public struct SharedStoryVisit: Codable, Equatable, Sendable {
     public let exposedAt: Date
     public private(set) var returnedAt: Date?
 

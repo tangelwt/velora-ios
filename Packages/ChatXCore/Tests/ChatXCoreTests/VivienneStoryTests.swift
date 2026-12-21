@@ -5,14 +5,14 @@ final class VivienneStoryTests: XCTestCase {
     private let night = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testBothBranchesSurviveResumeAndCannotChangeAfterEnding() throws {
-        for branch in VivienneStory.Branch.allCases {
-            var story = VivienneStory()
+        for branch in SharedStory.Branch.allCases {
+            var story = SharedStory()
             XCTAssertFalse(story.choose(branch))
             story.start(at: night)
             XCTAssertFalse(story.choose(branch))
             story.chooseSignal(at: night.addingTimeInterval(10))
             XCTAssertTrue(story.choose(branch))
-            let partial = try JSONDecoder().decode(VivienneStory.self, from: JSONEncoder().encode(story))
+            let partial = try JSONDecoder().decode(SharedStory.self, from: JSONEncoder().encode(story))
             XCTAssertEqual(partial, story)
             story = partial
             XCTAssertTrue(story.finish(at: night.addingTimeInterval(100)))
@@ -59,23 +59,23 @@ final class VivienneStoryTests: XCTestCase {
     }
 
     func testReturnWindowIsAnchoredOnFirstExposureAndRecordedOnce() {
-        var visit = VivienneStoryVisit(exposedAt: night)
+        var visit = SharedStoryVisit(exposedAt: night)
         XCTAssertFalse(visit.recordReturn(at: night.addingTimeInterval(86_399)))
         XCTAssertTrue(visit.recordReturn(at: night.addingTimeInterval(86_400)))
         XCTAssertFalse(visit.recordReturn(at: night.addingTimeInterval(2 * 86_400)))
-        var absent = VivienneStoryVisit(exposedAt: night)
+        var absent = SharedStoryVisit(exposedAt: night)
         XCTAssertFalse(absent.recordReturn(at: night.addingTimeInterval(7 * 86_400 + 1)))
     }
 
     func testCustomSignalCannotBeEmptyMultilineOrUnbounded() {
-        XCTAssertNil(VivienneStory.signal("  "))
-        XCTAssertNil(VivienneStory.signal("hello\nworld"))
-        XCTAssertNil(VivienneStory.signal(String(repeating: "暗", count: 81)))
-        XCTAssertEqual(VivienneStory.signal("  想你了  ")?.value, "想你了")
+        XCTAssertNil(SharedStory.signal("  "))
+        XCTAssertNil(SharedStory.signal("hello\nworld"))
+        XCTAssertNil(SharedStory.signal(String(repeating: "暗", count: 81)))
+        XCTAssertEqual(SharedStory.signal("  想你了  ")?.value, "想你了")
     }
 
-    private func completedStory() -> VivienneStory {
-        var story = VivienneStory()
+    private func completedStory() -> SharedStory {
+        var story = SharedStory()
         story.start(at: night)
         story.chooseSignal(at: night)
         story.choose(.duringService)
@@ -83,9 +83,9 @@ final class VivienneStoryTests: XCTestCase {
         return story
     }
 
-    private func memories(_ story: VivienneStory, boundary: VivienneStory.Boundary) throws -> [UUID: CompanionMemory] {
+    private func memories(_ story: SharedStory, boundary: SharedStory.Boundary) throws -> [UUID: CompanionMemory] {
         [
-            story.signalID: try XCTUnwrap(VivienneStory.signal("I miss you")),
+            story.signalID: try XCTUnwrap(SharedStory.signal("I miss you")),
             story.choiceID: try XCTUnwrap(CompanionMemory(kind: .choice, subject: "Piano", value: boundary.memoryValue)),
             story.dateID: try XCTUnwrap(CompanionMemory(kind: .date, subject: "Second glass", value: "2026-12-21"))
         ]

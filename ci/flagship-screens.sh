@@ -19,7 +19,8 @@ trap cleanup EXIT
 git archive HEAD | tar -xf - -C "$temp"
 cd "$temp"
 # Use the actual views in an isolated build. No fixture is compiled into Velora.
-cp ci/VivienneStoryFixture.swift ChatXApp/iOSApp/ChatXApp.swift
+: > ChatXApp/iOSApp/ChatXApp.swift
+cat ci/FlagshipFixture.swift >> ChatXApp/iOSApp/Features/GlobalCompanion/GlobalCompanionPrototypeView.swift
 xcodebuild build -project Velora.xcodeproj -scheme Velora -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$temp/derived" \
   CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" -quiet
@@ -33,13 +34,13 @@ rt, device = max(choices, key=lambda pair: (pair[0], "Pro" in pair[1]["name"], p
 print(device["deviceTypeIdentifier"], rt)
 PY
 )
-device=$(xcrun simctl create VeloraVivienneCheck "$kind" "$runtime")
+device=$(xcrun simctl create VeloraFlagshipCheck "$kind" "$runtime")
 xcrun simctl bootstatus "$device" -b
 app="$temp/derived/Build/Products/Debug-iphonesimulator/Velora.app"
 xcrun simctl install "$device" "$app"
-for screen in Opening Public Private; do
+for screen in VivienneOpening SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
   xcrun simctl launch --terminate-running-process "$device" black.velora.app \
     -AppleLanguages '(en)' -AppleLocale en_US "-$screen"
   sleep 5
-  xcrun simctl io "$device" screenshot "$out/vivienne-$screen.png"
+  xcrun simctl io "$device" screenshot "$out/flagship-$screen.png"
 done

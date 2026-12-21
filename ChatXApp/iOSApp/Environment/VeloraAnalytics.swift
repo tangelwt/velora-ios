@@ -1,3 +1,4 @@
+import ChatXCore
 import Foundation
 import FirebaseAnalytics
 import FirebaseCore
@@ -90,38 +91,20 @@ enum VeloraAnalytics {
         log("proactive_push_opened")
     }
 
-    // MARK: - Vivienne shared experience
-
-    static func viviennePilotExposure(treatment: Bool) {
-        log("vivienne_217_exposed", ["cohort": treatment ? "story" : "ordinary_chat"])
+    // Preserve the pilot event names. Only enum values and flags, never memory/chat text.
+    enum StoryEvent: String {
+        case exposed, started, echo
+        case signal = "act1_signal"
+        case branch = "act1_branch"
+        case completed = "act2_completed"
+        case followUp = "echo_followup"
+        case returned = "return_7d"
     }
 
-    static func vivienneStoryStarted(entry: String) {
-        log("vivienne_217_started", ["entry": entry])
-    }
-
-    static func vivienneStorySignal(option: String) {
-        log("vivienne_217_act1_signal", ["option": option])
-    }
-
-    static func vivienneStoryBranch(_ branch: String) {
-        log("vivienne_217_act1_branch", ["branch": branch])
-    }
-
-    static func vivienneStoryCompleted(branch: String, boundary: String) {
-        log("vivienne_217_act2_completed", ["branch": branch, "boundary": boundary])
-    }
-
-    static func vivienneStoryEcho(kind: String, branch: String?) {
-        log("vivienne_217_echo", ["kind": kind, "branch": branch ?? "unknown"])
-    }
-
-    static func vivienneStoryFollowUp() {
-        log("vivienne_217_echo_followup")
-    }
-
-    static func viviennePilotReturn(treatment: Bool, played: Bool) {
-        log("vivienne_217_return_7d", ["cohort": treatment ? "story" : "ordinary_chat", "completed": played ? 1 : 0])
+    static func story(_ role: FlagshipRole, _ event: StoryEvent, _ fields: [String: Any] = [:]) {
+        var parameters = fields
+        parameters["character"] = role.rawValue
+        log(role.storyID + "_" + event.rawValue, parameters)
     }
 
     // MARK: - Media Generation
