@@ -4045,7 +4045,7 @@ private struct RetainedTabScreen<Content: View>: View, Equatable {
     let isVisible: Bool
     @ViewBuilder let content: () -> Content
 
-    static func == (lhs: RetainedTabScreen, rhs: RetainedTabScreen) -> Bool {
+    nonisolated static func == (lhs: RetainedTabScreen, rhs: RetainedTabScreen) -> Bool {
         !lhs.isVisible && !rhs.isVisible
     }
 
