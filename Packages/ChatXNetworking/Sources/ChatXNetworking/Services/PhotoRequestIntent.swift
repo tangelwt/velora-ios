@@ -17,6 +17,7 @@ public enum PhotoRequestIntent {
     private static let negativePatterns = [
         #"(?:不要|[别別]|不用|无需|不想|[别別]再)[^。！？\n]{0,16}(?:[发發]|[发發]送|[给給]我看|照片|相片|[图圖]片|自拍|看你|看妳)"#,
         #"\b(?:don'?t|do not|never|stop|no need to)\b[^\n.!?]{0,24}\b(?:send|show|share|take|give|photo|picture|pic|selfie|image)\b"#,
+        #"\b(?:no|not)\s+(?:more\s+)?(?:photos?|pictures?|pics?|selfies?|images?)\b"#,
         #"(?:사진|셀카|이미지|모습)[^\n.!?]{0,16}(?:보내지|보여주지|필요\s*없|싫)"#,
         #"(?:写真|画像|自撮り|姿)[^\n。！？]{0,16}(?:送らない|見せない|いらない|不要)"#,
         #"\b(?:no|nunca)\b[^\n.!?]{0,20}\b(?:envíes|mandes|muestres|foto|imagen|selfie)\b"#,
@@ -61,6 +62,15 @@ public enum PhotoRequestIntent {
 
         // English.
         #"\b(?:send|show|share|take|give)\s+(?:me\s+)?(?:a\s+|another\s+|some\s+)?(?:photo|picture|pic|selfie|snapshot|image)\b"#,
+        // Non-native phrasing (owner 2026-12-20): users worldwide write
+        // "give me your photos babe" — possessive, plurals, missing
+        // articles, please/pls, and loose word order must all hit.
+        // Over-triggering is safe: backend sanitisation is the backstop.
+        #"\b(?:send|show|share|take|give|drop|post)\b[^\n.!?]{0,24}\b(?:photos?|pictures?|pics?|selfies?|snapshots?|images?)\b"#,
+        #"\b(?:photos?|pictures?|pics?|selfies?|images?)\b[^\n.!?]{0,20}\b(?:please|pls|plz|babe|baby|now)\b"#,
+        #"\b(?:your|ur)\s+(?:photos?|pictures?|pics?|selfies?|images?)\b"#,
+        #"\b(?:want|wanna|need|would\s+like)\b[^\n.!?]{0,16}\b(?:photos?|pictures?|pics?|selfies?|images?)\b"#,
+        #"\b(?:photo|picture|pic|selfie|image)\s+of\s+(?:you|yourself|u)\b"#,
         #"\b(?:show|let)\s+me\s+(?:see\s+)?(?:you|what\s+you\s+(?:look|looked)\s+like|your\s+(?:face|look|outfit|room|surroundings))\b"#,
         #"\b(?:i\s+)?(?:want|wanna|would\s+like|need)\s+to\s+see\s+(?:you|what\s+you\s+(?:look|looked)\s+like|your\s+(?:face|look|outfit|room|surroundings))\b"#,
         #"\b(?:can|could|may)\s+i\s+see\s+(?:you|what\s+you\s+(?:look|looked)\s+like|your\s+(?:face|look|outfit|room|surroundings))\b"#,

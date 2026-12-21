@@ -11,6 +11,9 @@ final class PhotoRequestLanguageTests: XCTestCase {
             ("繁中", ["發張照片給我", "再來一張", "換個姿勢", "我想看看妳", "拍張全身的", "妳長什麼樣"]),
             ("简中", ["发张照片给我", "再来一张", "换个姿势", "我想看看你"]),
             ("English", ["send me a photo", "another one", "change your pose", "full body", "I want to see you"]),
+            // Non-native phrasing (owner 2026-12-20): possessive, plurals,
+            // missing articles, please/pls, loose word order.
+            ("English-non-native", ["give me your photos babe", "send your photo please", "your pics pls", "photo of you", "i want your photo", "can you send me some pics", "show me ur selfie"]),
             ("日本語", ["写真を送って", "自撮り見せて", "姿を見たい"]),
             ("한국어", ["사진 보내줘", "셀카 보여줘", "모습 보고 싶어"]),
             ("Español", ["mándame una foto", "quiero verte", "muéstrame una selfie"]),
