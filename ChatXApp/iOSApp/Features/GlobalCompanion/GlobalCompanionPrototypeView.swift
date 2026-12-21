@@ -574,7 +574,8 @@ struct GlobalCompanionPrototypeRootView: View {
         case .outfits:
             OutfitsScreen(runtime: runtime, companion: selectedCompanion, onBack: goBack)
         case .memory:
-            MemoryCenterScreen(companion: selectedCompanion, onBack: goBack)
+            MemoryCenterScreen(companion: selectedCompanion,
+                               namespace: AccountLocalCache.memoryNamespace(for: selectedCompanion), onBack: goBack)
         case .accountSettings:
             AccountSettingsScreen(runtime: runtime, companions: chatProfileCompanions, onBack: goBack)
         case .profile:
@@ -9557,7 +9558,8 @@ private struct ChatConvoScreen: View {
             ShareSheet(items: item.items)
         }
         .sheet(isPresented: $showingMemories) {
-            MemoryCenterScreen(companion: companion, onBack: { showingMemories = false })
+            MemoryCenterScreen(companion: companion, namespace: AccountLocalCache.memoryNamespace(for: companion),
+                               onBack: { showingMemories = false })
         }
         .fullScreenCover(item: $fullscreenChatImage) { item in
             chatImageFullscreenViewer(for: item)
@@ -13601,6 +13603,7 @@ private struct EditCompanionSheet: View {
 /// gray theme).
 private struct MemoryCenterScreen: View {
     let companion: CompanionProfile
+    let namespace: String?
     let onBack: () -> Void
 
     var body: some View {
@@ -13611,7 +13614,7 @@ private struct MemoryCenterScreen: View {
                 systemImage: "book.fill",
                 onBack: onBack
             )
-            if let namespace = AccountLocalCache.memoryNamespace(for: companion) {
+            if let namespace {
                 VeloraMemoryList(companionId: companion.id, namespace: namespace)
                     .id(namespace)
             } else {
