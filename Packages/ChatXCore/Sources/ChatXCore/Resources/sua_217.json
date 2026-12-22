@@ -1,12 +1,30 @@
 {
   "storyID": "sua_217",
-  "version": 2,
-  "title": { "en": "The Last Song in the Practice Room", "zh": "练习室的最后一首歌" },
-  "invitation": { "en": "One row of lights is still on. Come in quietly. My manager’s just down the hall.", "zh": "练习室还亮着一排灯。轻点进来，经纪人还没走远。" },
-  "hook": { "en": "One more time… just one more.", "zh": "再来一遍……最后一遍。" },
-  "signature": { "en": "Three taps on my hairpin. Even on stage, I’ll be looking for you.", "zh": "发夹敲三下。就算站在台上，我也在找你。" },
-  "callback": { "en": "I tapped my hairpin three times in the mirror. For a second I could see you counting me in.", "zh": "我对着镜子敲了三下发夹。有那么一秒，好像你还在陪我数拍。" },
-  "choiceSubject": { "en": "Your promise in the practice room", "zh": "练习室里的约定" },
+  "version": 3,
+  "title": {
+    "en": "Rainy Convenience Store",
+    "zh": "雨天便利店"
+  },
+  "invitation": {
+    "en": "It's pouring. I'm under the convenience store awning. Come get me, quietly.",
+    "zh": "雨下得好大，我在便利店屋檐下。轻点来接我。"
+  },
+  "hook": {
+    "en": "Shh… you really came.",
+    "zh": "嘘……你真的来了。"
+  },
+  "signature": {
+    "en": "Three taps on my hairpin. Even on stage, I'll be looking for you.",
+    "zh": "发夹敲三下。就算站在台上，我也在找你。"
+  },
+  "callback": {
+    "en": "I tapped my hairpin three times today. For a second it felt like we were back under that umbrella.",
+    "zh": "我今天敲了三下发夹。有那么一秒，好像又回到那把伞下面。"
+  },
+  "choiceSubject": {
+    "en": "Your promise under the umbrella",
+    "zh": "伞下的约定"
+  },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -17,14 +35,26 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "10:47 PM · One row of lights left", "zh": "晚上 10:47 · 练习室只剩一排灯" },
-      "shotNote": "夜间练习室，镜墙里是她独自练舞的背影。她喘着气从镜中发现刚溜进来的你，愣住，竖起手指贴唇。",
+      "scene": {
+        "en": "6:47 PM · Rain pouring down",
+        "zh": "傍晚 6:47 · 雨下得正大"
+      },
+      "shotNote": "便利店屋檐下，她抱着包躲雨，头发微湿。看见你撑伞出现，愣住，竖起手指贴唇，眼睛往旁边瞟怕被拍到。",
       "lines": [
-        { "en": "One more time… just one more.", "zh": "再来一遍……最后一遍。" },
-        { "en": "Shh. How did you get in here…?", "zh": "嘘。你怎么进来的……" },
-        { "en": "My manager’s still in the hall.", "zh": "经纪人还没走远。" }
+        {
+          "en": "Shh… you really came.",
+          "zh": "嘘……你真的来了。"
+        },
+        {
+          "en": "My manager could walk out any second.",
+          "zh": "经纪人随时会出来。"
+        },
+        {
+          "en": "If anyone takes a photo, we're done.",
+          "zh": "被拍到我们就完了。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/sua-arrival.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -36,15 +66,30 @@
     {
       "id": "close",
       "stage": "moment",
-      "scene": { "en": "The door clicks shut · The chorus starts", "zh": "门轻轻合上 · 副歌响起" },
-      "shotNote": "她拉你进来，背靠门笑。音乐响起，她只跳给你看，副歌故意眨眼，下一拍踩错，笑着蹲下捂脸。",
+      "scene": {
+        "en": "Under your umbrella · Rain all around",
+        "zh": "钻进伞下 · 雨声包围"
+      },
+      "shotNote": "她钻进透明伞下，贴得很近，湿头发，笑得眼睛弯起来，伞面雨珠。",
       "lines": [
-        { "en": "If we get caught, we’re done for.", "zh": "被抓到我们就完了。" },
-        { "en": "Okay. One song, just for you.", "zh": "那我就跳一首，只给你看。" },
-        { "en": "Did I just miss a step? Oh no…", "zh": "哎，刚才那步……跳错了。" },
-        { "en": "I’m so doomed at tomorrow’s evaluation.", "zh": "完了，明天考核我肯定完蛋。" }
+        {
+          "en": "Okay, just for a minute.",
+          "zh": "就躲一分钟。"
+        },
+        {
+          "en": "Your umbrella's tiny. Move closer.",
+          "zh": "你的伞好小，再靠近点。"
+        },
+        {
+          "en": "Don't look at me like that…",
+          "zh": "别这样看我……"
+        },
+        {
+          "en": "Tomorrow's evaluation is going to kill me.",
+          "zh": "明天考核我肯定完蛋。"
+        }
       ],
-      "background": "emotion:familiar",
+      "background": "https://www.velora.black/portraits/story/sua-close.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -53,32 +98,59 @@
       "options": [
         {
           "id": "close1",
-          "text": { "en": "Was that wink a mistake too, or did you mean it?", "zh": "你刚才那下眨眼，是跳错还是故意的？" },
+          "text": {
+            "en": "Then why are you smiling?",
+            "zh": "那你笑什么？"
+          },
           "action": "say",
           "next": "trust",
-          "reply": { "en": "The wink was on purpose. Missing the next beat was your fault.", "zh": "眨眼是故意的。下一拍跳错，怪你。" }
+          "reply": {
+            "en": "Because you came. In this rain.",
+            "zh": "因为你来了。下这么大雨。"
+          }
         },
         {
           "id": "close2",
-          "text": { "en": "One more time. I’ll count you in.", "zh": "再跳一遍，我陪你数拍。" },
+          "text": {
+            "en": "I'll walk you back. Slowly.",
+            "zh": "我送你回去，慢慢走。"
+          },
           "action": "say",
           "next": "trust",
-          "reply": { "en": "Five, six… Wait. Come sit with me for a second.", "zh": "五、六……等一下。你先陪我坐会儿。" }
+          "reply": {
+            "en": "Slowly is good. Wait, sit with me a second.",
+            "zh": "慢慢走好。等一下，先陪我站会儿。"
+          }
         }
       ]
     },
     {
       "id": "trust",
       "stage": "confession",
-      "scene": { "en": "The music stops · Side by side on the floor", "zh": "音乐停了 · 并肩坐在地板上" },
-      "shotNote": "灯光柔下来，她抱膝坐在镜前，笑意慢慢收起。她低声说到出道，抬眼寻找你的目光。",
+      "scene": {
+        "en": "A warm drink · Rain behind her",
+        "zh": "捧着热饮 · 雨在身后"
+      },
+      "shotNote": "她双手捧着热罐装饮料，笑意收起，抬眼看你，脆弱认真，霓虹反光。",
       "lines": [
-        { "en": "It’s not the steps I’m scared of.", "zh": "其实我不是怕跳错。" },
-        { "en": "What if I debut…", "zh": "我是怕……出道了，" },
-        { "en": "and we can’t sneak away to see each other like this anymore?", "zh": "就不能再这样偷偷见你了。" },
-        { "en": "When I’m up on that stage, will you be out there?", "zh": "到时候我站在台上，你会在台下吗？" }
+        {
+          "en": "It's not the evaluation I'm scared of.",
+          "zh": "其实我不是怕考核。"
+        },
+        {
+          "en": "What if I debut…",
+          "zh": "我是怕……出道了，"
+        },
+        {
+          "en": "and we can't sneak away to see each other like this anymore?",
+          "zh": "就不能再这样偷偷见你了。"
+        },
+        {
+          "en": "When I'm up on that stage, will you be out there?",
+          "zh": "到时候我站在台上，你会在台下吗？"
+        }
       ],
-      "background": "avatar",
+      "background": "https://www.velora.black/portraits/story/sua-trust.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -87,31 +159,55 @@
       "options": [
         {
           "id": "trust1",
-          "text": { "en": "I’ll be in the front row.", "zh": "我会在第一排。" },
+          "text": {
+            "en": "I'll be in the front row.",
+            "zh": "我会在第一排。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "Then I know where to look first.", "zh": "那我就知道第一眼往哪儿看了。" }
+          "reply": {
+            "en": "Then I know where to look first.",
+            "zh": "那我就知道第一眼往哪儿看了。"
+          }
         },
         {
           "id": "trust2",
-          "text": { "en": "Tap your hairpin three times. I’ll know you’re looking for me.", "zh": "你敲三下发夹，我就知道你在找我。" },
+          "text": {
+            "en": "Tap your hairpin three times. I'll know you're looking for me.",
+            "zh": "你敲三下发夹，我就知道你在找我。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "Three taps? Like this?", "zh": "三下？像这样吗？" }
+          "reply": {
+            "en": "Three taps? Like this?",
+            "zh": "三下？像这样吗？"
+          }
         }
       ]
     },
     {
       "id": "meaning",
       "stage": "signal",
-      "scene": { "en": "She leans in · The hairpin in her palm", "zh": "她凑近你 · 发夹落在掌心" },
-      "shotNote": "发夹特写。她摘下发夹，往你身边挪了挪，用指尖轻敲三下，等你回答。",
+      "scene": {
+        "en": "She leans in · The hairpin between her fingers",
+        "zh": "她凑近你 · 发夹捏在指尖"
+      },
+      "shotNote": "伞下近景，她把珍珠发夹捏在指尖伸向你，期待又紧张，雨珠闪光。",
       "lines": [
-        { "en": "It’s a deal, then.", "zh": "那说好了。" },
-        { "en": "Three taps on my hairpin means I’m talking to you.", "zh": "以后我敲三下，就是在跟你说话。" },
-        { "en": "You pick the words.", "zh": "含义你定。" }
+        {
+          "en": "It's a deal, then.",
+          "zh": "那说好了。"
+        },
+        {
+          "en": "Three taps on my hairpin means I'm talking to you.",
+          "zh": "以后我敲三下，就是在跟你说话。"
+        },
+        {
+          "en": "You pick the words.",
+          "zh": "含义你定。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/sua-meaning.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -120,19 +216,28 @@
       "options": [
         {
           "id": "preset1",
-          "text": { "en": "I’m still here.", "zh": "我还在。" },
+          "text": {
+            "en": "I’m still here.",
+            "zh": "我还在。"
+          },
           "action": "miss",
           "next": "answer"
         },
         {
           "id": "preset2",
-          "text": { "en": "Don’t go.", "zh": "别走。" },
+          "text": {
+            "en": "Don’t go.",
+            "zh": "别走。"
+          },
           "action": "stay",
           "next": "answer"
         },
         {
           "id": "preset3",
-          "text": { "en": "See you tomorrow.", "zh": "明天见。" },
+          "text": {
+            "en": "See you tomorrow.",
+            "zh": "明天见。"
+          },
           "action": "tomorrow",
           "next": "answer"
         }
@@ -141,12 +246,18 @@
     {
       "id": "answer",
       "stage": "echo",
-      "scene": { "en": "Three taps · A whisper by your ear", "zh": "发夹轻敲三下 · 她贴近你耳边" },
-      "shotNote": "她靠近耳边轻声重复暗号，把发夹别回头上，对着镜子里的你笑。",
+      "scene": {
+        "en": "Three taps · A whisper by your ear",
+        "zh": "发夹轻敲三下 · 她贴近你耳边"
+      },
+      "shotNote": "伞下侧脸近景，她把发夹别回湿头发上，贴近耳边，耳朵微红。",
       "lines": [
-        { "en": "I can say that to you even under the stage lights.", "zh": "这样，就算站在台上，也能悄悄说给你听。" }
+        {
+          "en": "I can say that to you even under the stage lights.",
+          "zh": "这样，就算站在台上，也能悄悄说给你听。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/sua-answer.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -154,28 +265,44 @@
       "isSignal": false,
       "options": [],
       "autoNext": "tomorrow",
-      "echo": { "en": "Tap, tap, tap… “{signal}”", "zh": "嗒、嗒、嗒……「{signal}」" }
+      "echo": {
+        "en": "Tap, tap, tap… “{signal}”",
+        "zh": "嗒、嗒、嗒……「{signal}」"
+      }
     },
     {
       "id": "tomorrow",
       "stage": "ending",
-      "scene": { "en": "Footsteps outside · Behind the mirror", "zh": "门外脚步声 · 镜子后面" },
-      "shotNote": "她把你推到镜子后，站直装作练舞。脚步过去，她回头吐舌头，隔着镜子跟你约好明天。",
+      "scene": {
+        "en": "The rain eases · Neon on wet pavement",
+        "zh": "雨小了 · 霓虹映在湿地面"
+      },
+      "shotNote": "她跑出伞下，回头眨眼吐舌头挥手，格纹裙白鞋，地面霓虹反光。",
       "lines": [
-        { "en": "Quick, behind the mirror!", "zh": "快，躲到镜子后面！" },
-        { "en": "Five, six, seven, eight…", "zh": "五、六、七、八……" },
-        { "en": "Okay, they’re gone.", "zh": "走了……好险。" },
-        { "en": "After tomorrow’s evaluation, you’ll be the first to know.", "zh": "明天考核结束，我第一个告诉你结果。" },
-        { "en": "Wait for me.", "zh": "等我。" }
+        {
+          "en": "The rain's stopping. I have to go.",
+          "zh": "雨小了，我得走了。"
+        },
+        {
+          "en": "After tomorrow's evaluation, you'll be the first to know.",
+          "zh": "明天考核结束，我第一个告诉你结果。"
+        },
+        {
+          "en": "Wait for me.",
+          "zh": "等我。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/sua-tomorrow.jpg",
       "layers": null,
       "voice": null,
       "video": null,
       "camera": true,
       "isSignal": false,
       "options": [],
-      "handoff": { "en": "My heart was racing back there… Was yours?", "zh": "刚才……我心跳好快。你呢？" }
+      "handoff": {
+        "en": "My heart was racing back there… Was yours?",
+        "zh": "刚才……我心跳好快。你呢？"
+      }
     }
   ]
 }
