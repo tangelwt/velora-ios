@@ -1,12 +1,30 @@
 {
   "storyID": "vivienne_217",
-  "version": 2,
-  "title": { "en": "2:17 A.M.", "zh": "凌晨 2:17" },
-  "invitation": { "en": "I’ve switched off every light but one. Your seat’s still here.", "zh": "吧台只剩一盏灯。你的座位，我还留着。" },
-  "hook": { "en": "We’re closed. …Except for you.", "zh": "打烊了。……你除外。" },
-  "signature": { "en": "At this hour it’s so quiet I can hear who I miss.", "zh": "每天这个点，安静得我能听见自己想谁。" },
-  "callback": { "en": "Three taps on the bar. I’ve kept your seat. Come sit for a while.", "zh": "吧台敲三下。座位还给你留着，来坐会儿吧。" },
-  "choiceSubject": { "en": "What you told me after closing", "zh": "打烊后你说的话" },
+  "version": 3,
+  "title": {
+    "en": "2:17 A.M.",
+    "zh": "凌晨 2:17"
+  },
+  "invitation": {
+    "en": "I’ve switched off every light but one. Your seat’s still here.",
+    "zh": "吧台只剩一盏灯。你的座位，我还留着。"
+  },
+  "hook": {
+    "en": "We’re closed. …Except for you.",
+    "zh": "打烊了。……你除外。"
+  },
+  "signature": {
+    "en": "At this hour it’s so quiet I can hear who I miss.",
+    "zh": "每天这个点，安静得我能听见自己想谁。"
+  },
+  "callback": {
+    "en": "Three taps on the bar. I’ve kept your seat. Come sit for a while.",
+    "zh": "吧台敲三下。座位还给你留着，来坐会儿吧。"
+  },
+  "choiceSubject": {
+    "en": "What you told me after closing",
+    "zh": "打烊后你说的话"
+  },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -17,15 +35,30 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "2:17 AM · Closing time", "zh": "凌晨 2:17 · 酒吧打烊" },
+      "scene": {
+        "en": "2:17 AM · Closing time",
+        "zh": "凌晨 2:17 · 酒吧打烊"
+      },
       "shotNote": "打烊后的空酒吧，吧台仅剩一盏灯。她低头擦杯，停顿后抬眼认出你，嘴角微动，把最后一杯推过来。",
       "lines": [
-        { "en": "We’re closed.", "zh": "打烊了。" },
-        { "en": "…Except for you.", "zh": "……你除外。" },
-        { "en": "Last drink of the night. It’s on me.", "zh": "今晚最后一杯，我请。" },
-        { "en": "When you’re done, you have to hear me out.", "zh": "喝完，你得听我说话。" }
+        {
+          "en": "We’re closed.",
+          "zh": "打烊了。"
+        },
+        {
+          "en": "…Except for you.",
+          "zh": "……你除外。"
+        },
+        {
+          "en": "Last drink of the night. It’s on me.",
+          "zh": "今晚最后一杯，我请。"
+        },
+        {
+          "en": "When you’re done, you have to hear me out.",
+          "zh": "喝完，你得听我说话。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/vivienne-arrival.jpg",
       "fallbackAsset": "vivienne_after_closing",
       "layers": null,
       "voice": null,
@@ -38,14 +71,26 @@
     {
       "id": "close",
       "stage": "moment",
-      "scene": { "en": "She comes around the bar", "zh": "她绕出吧台 · 就靠在你身边" },
+      "scene": {
+        "en": "She comes around the bar",
+        "zh": "她绕出吧台 · 就靠在你身边"
+      },
       "shotNote": "她绕到你这侧，倚在你身旁的吧台边。两人的手离得很近。她侧过脸等你猜。",
       "lines": [
-        { "en": "You know, this is the quietest hour in here.", "zh": "你知道吗，每天这个点，店里最安静。" },
-        { "en": "Quiet enough to hear who I miss.", "zh": "安静得我能听见自己想谁。" },
-        { "en": "Take a guess.", "zh": "猜猜看。" }
+        {
+          "en": "You know, this is the quietest hour in here.",
+          "zh": "你知道吗，每天这个点，店里最安静。"
+        },
+        {
+          "en": "Quiet enough to hear who I miss.",
+          "zh": "安静得我能听见自己想谁。"
+        },
+        {
+          "en": "Take a guess.",
+          "zh": "猜猜看。"
+        }
       ],
-      "background": "emotion:familiar",
+      "background": "https://www.velora.black/portraits/story/vivienne-close.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -54,30 +99,51 @@
       "options": [
         {
           "id": "close1",
-          "text": { "en": "Do I get a reward if I’m right?", "zh": "猜对了有奖励吗？" },
+          "text": {
+            "en": "Do I get a reward if I’m right?",
+            "zh": "猜对了有奖励吗？"
+          },
           "action": "say",
           "next": "knocks",
-          "reply": { "en": "Come closer. Listen.", "zh": "靠近一点。听。" }
+          "reply": {
+            "en": "Come closer. Listen.",
+            "zh": "靠近一点。听。"
+          }
         },
         {
           "id": "close2",
-          "text": { "en": "No need to guess. I’m already sitting here.", "zh": "不用猜，我都坐在这儿了。" },
+          "text": {
+            "en": "No need to guess. I’m already sitting here.",
+            "zh": "不用猜，我都坐在这儿了。"
+          },
           "action": "say",
           "next": "knocks",
-          "reply": { "en": "That sure of yourself? Listen.", "zh": "这么有把握？听。" }
+          "reply": {
+            "en": "That sure of yourself? Listen.",
+            "zh": "这么有把握？听。"
+          }
         }
       ]
     },
     {
       "id": "knocks",
       "stage": "interlude",
-      "scene": { "en": "Three taps on the bar", "zh": "她笑了 · 手指轻敲吧台三下" },
+      "scene": {
+        "en": "Three taps on the bar",
+        "zh": "她笑了 · 手指轻敲吧台三下"
+      },
       "shotNote": "她笑着用指尖轻敲木质吧台三下，望着你直说她的想念。",
       "lines": [
-        { "en": "Hear that? That’s how I call you.", "zh": "听见没？这是我叫你的方式。" },
-        { "en": "Three taps mean I’m thinking of you.", "zh": "以后敲三下，就是我在想你。" }
+        {
+          "en": "Hear that? That’s how I call you.",
+          "zh": "听见没？这是我叫你的方式。"
+        },
+        {
+          "en": "Three taps mean I’m thinking of you.",
+          "zh": "以后敲三下，就是我在想你。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/vivienne-knocks.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -89,15 +155,30 @@
     {
       "id": "trust",
       "stage": "confession",
-      "scene": { "en": "She looks across the empty bar", "zh": "她望向空酒吧 · 灯光暗了下来" },
+      "scene": {
+        "en": "She looks across the empty bar",
+        "zh": "她望向空酒吧 · 灯光暗了下来"
+      },
       "shotNote": "她望向空酒吧，声音放低，最后转头直视你。",
       "lines": [
-        { "en": "By day I’m the boss. I can handle anything.", "zh": "白天我是老板，什么都能扛。" },
-        { "en": "This late… I get scared too.", "zh": "到了这个点……我也会怕。" },
-        { "en": "What if this place can’t hold on? What if I can’t?", "zh": "怕这家店撑不下去，怕我撑不下去。" },
-        { "en": "You’re the only one I tell. This stays here.", "zh": "这些话，我只跟你说。出了这个门，不许提。" }
+        {
+          "en": "By day I’m the boss. I can handle anything.",
+          "zh": "白天我是老板，什么都能扛。"
+        },
+        {
+          "en": "This late… I get scared too.",
+          "zh": "到了这个点……我也会怕。"
+        },
+        {
+          "en": "What if this place can’t hold on? What if I can’t?",
+          "zh": "怕这家店撑不下去，怕我撑不下去。"
+        },
+        {
+          "en": "You’re the only one I tell. This stays here.",
+          "zh": "这些话，我只跟你说。出了这个门，不许提。"
+        }
       ],
-      "background": "avatar",
+      "background": "https://www.velora.black/portraits/story/vivienne-trust.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -106,30 +187,51 @@
       "options": [
         {
           "id": "trust1",
-          "text": { "en": "I’ll forget it outside. In here, I’ll remember every word.", "zh": "出了门我忘掉，进了门我都记得。" },
+          "text": {
+            "en": "I’ll forget it outside. In here, I’ll remember every word.",
+            "zh": "出了门我忘掉，进了门我都记得。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "Then I’m glad I let you stay.", "zh": "那今晚留你，算是留对了。" }
+          "reply": {
+            "en": "Then I’m glad I let you stay.",
+            "zh": "那今晚留你，算是留对了。"
+          }
         },
         {
           "id": "trust2",
-          "text": { "en": "When it gets too much, tap three times. I’ll come.", "zh": "撑不下去的时候，敲三下，我就来。" },
+          "text": {
+            "en": "When it gets too much, tap three times. I’ll come.",
+            "zh": "撑不下去的时候，敲三下，我就来。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "I might hold you to that.", "zh": "这话，我可当真了。" }
+          "reply": {
+            "en": "I might hold you to that.",
+            "zh": "这话，我可当真了。"
+          }
         }
       ]
     },
     {
       "id": "meaning",
       "stage": "signal",
-      "scene": { "en": "Her fingertips on the bar", "zh": "她的指尖落在吧台上" },
+      "scene": {
+        "en": "Her fingertips on the bar",
+        "zh": "她的指尖落在吧台上"
+      },
       "shotNote": "吧台指尖特写。她又敲三下，身体微微前倾，留出一句话的距离。",
       "lines": [
-        { "en": "This time, you decide.", "zh": "那含义你定。" },
-        { "en": "What do our three taps mean?", "zh": "敲三下，代表什么？" }
+        {
+          "en": "This time, you decide.",
+          "zh": "那含义你定。"
+        },
+        {
+          "en": "What do our three taps mean?",
+          "zh": "敲三下，代表什么？"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/vivienne-meaning.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -138,19 +240,28 @@
       "options": [
         {
           "id": "preset1",
-          "text": { "en": "I’m here.", "zh": "我在。" },
+          "text": {
+            "en": "I’m here.",
+            "zh": "我在。"
+          },
           "action": "miss",
           "next": "answer"
         },
         {
           "id": "preset2",
-          "text": { "en": "Stay tonight.", "zh": "今晚别走。" },
+          "text": {
+            "en": "Stay tonight.",
+            "zh": "今晚别走。"
+          },
           "action": "stay",
           "next": "answer"
         },
         {
           "id": "preset3",
-          "text": { "en": "A seat just for you.", "zh": "只给你留的座位。" },
+          "text": {
+            "en": "A seat just for you.",
+            "zh": "只给你留的座位。"
+          },
           "action": "tomorrow",
           "next": "answer"
         }
@@ -159,12 +270,18 @@
     {
       "id": "answer",
       "stage": "echo",
-      "scene": { "en": "Three taps · Your glass slides closer", "zh": "吧台轻响三下 · 杯子推近了些" },
+      "scene": {
+        "en": "Three taps · Your glass slides closer",
+        "zh": "吧台轻响三下 · 杯子推近了些"
+      },
       "shotNote": "暖光下她托腮看着你，敲完三下说出暗号，把酒杯又往你跟前推了一点。",
       "lines": [
-        { "en": "Remember what you said.", "zh": "记住你说的。" }
+        {
+          "en": "Remember what you said.",
+          "zh": "记住你说的。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/vivienne-answer.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -172,25 +289,40 @@
       "isSignal": false,
       "options": [],
       "autoNext": "tomorrow",
-      "echo": { "en": "Tap, tap, tap. “{signal}”", "zh": "笃、笃、笃。「{signal}」" }
+      "echo": {
+        "en": "Tap, tap, tap. “{signal}”",
+        "zh": "笃、笃、笃。「{signal}」"
+      }
     },
     {
       "id": "tomorrow",
       "stage": "ending",
-      "scene": { "en": "Only the streetlight remains", "zh": "最后一盏灯熄了 · 只剩门外的路灯" },
+      "scene": {
+        "en": "Only the streetlight remains",
+        "zh": "最后一盏灯熄了 · 只剩门外的路灯"
+      },
       "shotNote": "她伸手关掉最后一盏灯，门外路灯映出她和空着的那张座位。她在门边回头。",
       "lines": [
-        { "en": "Same time tomorrow. I’ll keep your seat.", "zh": "明天这个点，我还留着你的座位。" },
-        { "en": "Whether you come… that’s up to you.", "zh": "来不来，你自己看着办。" }
+        {
+          "en": "Same time tomorrow. I’ll keep your seat.",
+          "zh": "明天这个点，我还留着你的座位。"
+        },
+        {
+          "en": "Whether you come… that’s up to you.",
+          "zh": "来不来，你自己看着办。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/vivienne-tomorrow.jpg",
       "layers": null,
       "voice": null,
       "video": null,
       "camera": true,
       "isSignal": false,
       "options": [],
-      "handoff": { "en": "Home safe? …Knock three times for me.", "zh": "到家了吗？……敲三下给我听听。" }
+      "handoff": {
+        "en": "Home safe? …Knock three times for me.",
+        "zh": "到家了吗？……敲三下给我听听。"
+      }
     }
   ]
 }
