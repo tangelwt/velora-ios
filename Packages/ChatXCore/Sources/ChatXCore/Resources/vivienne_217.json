@@ -1,6 +1,12 @@
 {
   "storyID": "vivienne_217",
-  "version": 1,
+  "version": 2,
+  "title": { "en": "2:17 A.M.", "zh": "凌晨 2:17" },
+  "invitation": { "en": "I’ve switched off every light but one. Your seat’s still here.", "zh": "吧台只剩一盏灯。你的座位，我还留着。" },
+  "hook": { "en": "We’re closed. …Except for you.", "zh": "打烊了。……你除外。" },
+  "signature": { "en": "At this hour it’s so quiet I can hear who I miss.", "zh": "每天这个点，安静得我能听见自己想谁。" },
+  "callback": { "en": "Three taps on the bar. I’ve kept your seat. Come sit for a while.", "zh": "吧台敲三下。座位还给你留着，来坐会儿吧。" },
+  "choiceSubject": { "en": "What you told me after closing", "zh": "打烊后你说的话" },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -11,108 +17,33 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "2:17 A.M. · A locked jazz bar", "zh": "凌晨 2:17 · 打烊的酒吧" },
+      "scene": { "en": "2:17 AM · Closing time", "zh": "凌晨 2:17 · 酒吧打烊" },
+      "shotNote": "打烊后的空酒吧，吧台仅剩一盏灯。她低头擦杯，停顿后抬眼认出你，嘴角微动，把最后一杯推过来。",
       "lines": [
-        { "en": "You came. I poured you a second glass.", "zh": "你来了。第二杯是给你的。" },
-        { "en": "I only do that before I tell the truth.", "zh": "只有准备说真话，我才会倒第二杯。" }
+        { "en": "We’re closed.", "zh": "打烊了。" },
+        { "en": "…Except for you.", "zh": "……你除外。" },
+        { "en": "Last drink of the night. It’s on me.", "zh": "今晚最后一杯，我请。" },
+        { "en": "When you’re done, you have to hear me out.", "zh": "喝完，你得听我说话。" }
       ],
       "background": "emotion:night",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "options": [
-        {
-          "id": "say0",
-          "text": { "en": "I'm listening.", "zh": "我在听。" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "Okay. Don't laugh.", "zh": "说好了，不许笑。" }
-        },
-        {
-          "id": "say1",
-          "text": { "en": "Then sit beside me.", "zh": "那就坐我旁边。" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "Scoot over a little.", "zh": "给我挪点位置。" }
-        }
-      ]
-    },
-    {
-      "id": "meaning",
-      "stage": "signal",
-      "scene": { "en": "By the side door · One light left", "zh": "侧门边 · 只留了一盏灯" },
-      "lines": [
-        { "en": "The piano was never broken. I used to sing jazz.", "zh": "钢琴没坏。以前唱爵士的那个人，是我。" },
-        { "en": "If I knock three times on this door, what am I saying?", "zh": "要是我在这扇门上敲三下，我在说什么？" }
-      ],
-      "background": "avatar",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": true,
-      "options": [
-        {
-          "id": "miss",
-          "text": { "en": "I miss you.", "zh": "我想你了。" },
-          "action": "miss",
-          "next": "answer"
-        },
-        {
-          "id": "stay",
-          "text": { "en": "Stay a bit longer.", "zh": "再陪我一会儿。" },
-          "action": "stay",
-          "next": "answer"
-        },
-        {
-          "id": "tomorrow",
-          "text": { "en": "Same seat tomorrow?", "zh": "明天还坐这儿？" },
-          "action": "tomorrow",
-          "next": "answer"
-        }
-      ]
-    },
-    {
-      "id": "answer",
-      "stage": "route",
-      "scene": { "en": "Three soft knocks · She opens the door", "zh": "三声轻叩 · 她打开门" },
-      "lines": [
-        { "en": "I wanted to say it once with just you here.", "zh": "趁这里只有你，我想先说一次。" },
-        { "en": "Tomorrow I'll sing again. Will you be here?", "zh": "明天我想再唱一次。你来吗？" }
-      ],
-      "background": "emotion:affectionate",
       "fallbackAsset": "vivienne_after_closing",
       "layers": null,
       "voice": null,
       "video": null,
       "camera": true,
       "isSignal": false,
-      "echo": { "en": "Knock, knock, knock. “{signal}”", "zh": "咚、咚、咚。「{signal}」" },
-      "options": [
-        {
-          "id": "perform",
-          "text": { "en": "I'll sit in the front row.", "zh": "我坐第一排。" },
-          "action": "perform",
-          "next": "public"
-        },
-        {
-          "id": "privateShow",
-          "text": { "en": "I'll wait until closing.", "zh": "我等你打烊。" },
-          "action": "privateShow",
-          "next": "private"
-        }
-      ]
+      "options": [],
+      "autoNext": "close"
     },
     {
-      "id": "public",
-      "stage": "boundary",
-      "branch": "during_service",
-      "scene": { "en": "Friday · A full house", "zh": "周五 · 满座" },
+      "id": "close",
+      "stage": "moment",
+      "scene": { "en": "She comes around the bar", "zh": "她绕出吧台 · 就靠在你身边" },
+      "shotNote": "她绕到你这侧，倚在你身旁的吧台边。两人的手离得很近。她侧过脸等你猜。",
       "lines": [
-        { "en": "I nearly missed that first note.", "zh": "第一个音差点没唱出来。" },
-        { "en": "Then I saw you in the front row.", "zh": "然后我看见你坐在第一排。" }
+        { "en": "You know, this is the quietest hour in here.", "zh": "你知道吗，每天这个点，店里最安静。" },
+        { "en": "Quiet enough to hear who I miss.", "zh": "安静得我能听见自己想谁。" },
+        { "en": "Take a guess.", "zh": "猜猜看。" }
       ],
       "background": "emotion:familiar",
       "layers": null,
@@ -122,29 +53,29 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Knock anytime. I'll answer.", "zh": "随时敲，我会回应。" },
-          "action": "share",
-          "next": "publicEnd",
-          "reply": { "en": "Deal. Even with a full house.", "zh": "说定了。满座也算。" }
+          "id": "close1",
+          "text": { "en": "Do I get a reward if I’m right?", "zh": "猜对了有奖励吗？" },
+          "action": "say",
+          "next": "knocks",
+          "reply": { "en": "Come closer. Listen.", "zh": "靠近一点。听。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Only after closing.", "zh": "只在打烊后，好吗？" },
-          "action": "quiet",
-          "next": "publicEnd",
-          "reply": { "en": "Just us, after closing.", "zh": "好，打烊后，只有我们。" }
+          "id": "close2",
+          "text": { "en": "No need to guess. I’m already sitting here.", "zh": "不用猜，我都坐在这儿了。" },
+          "action": "say",
+          "next": "knocks",
+          "reply": { "en": "That sure of yourself? Listen.", "zh": "这么有把握？听。" }
         }
       ]
     },
     {
-      "id": "publicEnd",
-      "stage": "ending",
-      "branch": "during_service",
-      "scene": { "en": "One more song", "zh": "再唱一首" },
+      "id": "knocks",
+      "stage": "interlude",
+      "scene": { "en": "Three taps on the bar", "zh": "她笑了 · 手指轻敲吧台三下" },
+      "shotNote": "她笑着用指尖轻敲木质吧台三下，望着你直说她的想念。",
       "lines": [
-        { "en": "They asked if I'd sing next Friday.", "zh": "他们问我下周五还唱不唱。" },
-        { "en": "I said maybe. I've already picked your song.", "zh": "我说也许。其实给你唱的歌都选好了。" }
+        { "en": "Hear that? That’s how I call you.", "zh": "听见没？这是我叫你的方式。" },
+        { "en": "Three taps mean I’m thinking of you.", "zh": "以后敲三下，就是我在想你。" }
       ],
       "background": "emotion:affectionate",
       "layers": null,
@@ -152,18 +83,21 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": []
+      "options": [],
+      "autoNext": "trust"
     },
     {
-      "id": "private",
-      "stage": "boundary",
-      "branch": "after_closing",
-      "scene": { "en": "After closing · The last chair", "zh": "打烊后 · 最后一把椅子" },
+      "id": "trust",
+      "stage": "confession",
+      "scene": { "en": "She looks across the empty bar", "zh": "她望向空酒吧 · 灯光暗了下来" },
+      "shotNote": "她望向空酒吧，声音放低，最后转头直视你。",
       "lines": [
-        { "en": "Two years, and you're the first to hear this.", "zh": "两年了，你是第一个听见这首歌的人。" },
-        { "en": "I left the mistakes in. Can you tell?", "zh": "我没把唱错的地方藏起来。听出来了吗？" }
+        { "en": "By day I’m the boss. I can handle anything.", "zh": "白天我是老板，什么都能扛。" },
+        { "en": "This late… I get scared too.", "zh": "到了这个点……我也会怕。" },
+        { "en": "What if this place can’t hold on? What if I can’t?", "zh": "怕这家店撑不下去，怕我撑不下去。" },
+        { "en": "You’re the only one I tell. This stays here.", "zh": "这些话，我只跟你说。出了这个门，不许提。" }
       ],
-      "background": "emotion:night",
+      "background": "avatar",
       "layers": null,
       "voice": null,
       "video": null,
@@ -171,29 +105,64 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Knock anytime. I'll answer.", "zh": "随时敲，我会回应。" },
-          "action": "share",
-          "next": "privateEnd",
-          "reply": { "en": "Deal. Even with a full house.", "zh": "说定了。满座也算。" }
+          "id": "trust1",
+          "text": { "en": "I’ll forget it outside. In here, I’ll remember every word.", "zh": "出了门我忘掉，进了门我都记得。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Then I’m glad I let you stay.", "zh": "那今晚留你，算是留对了。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Only after closing.", "zh": "只在打烊后，好吗？" },
-          "action": "quiet",
-          "next": "privateEnd",
-          "reply": { "en": "Just us, after closing.", "zh": "好，打烊后，只有我们。" }
+          "id": "trust2",
+          "text": { "en": "When it gets too much, tap three times. I’ll come.", "zh": "撑不下去的时候，敲三下，我就来。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "I might hold you to that.", "zh": "这话，我可当真了。" }
         }
       ]
     },
     {
-      "id": "privateEnd",
-      "stage": "ending",
-      "branch": "after_closing",
-      "scene": { "en": "The unfinished song", "zh": "没写完的歌" },
+      "id": "meaning",
+      "stage": "signal",
+      "scene": { "en": "Her fingertips on the bar", "zh": "她的指尖落在吧台上" },
+      "shotNote": "吧台指尖特写。她又敲三下，身体微微前倾，留出一句话的距离。",
       "lines": [
-        { "en": "There's still a verse missing.", "zh": "还差一段词。" },
-        { "en": "Leave your glass here. Come finish it with me.", "zh": "杯子就放这儿。下次来陪我写完。" }
+        { "en": "This time, you decide.", "zh": "那含义你定。" },
+        { "en": "What do our three taps mean?", "zh": "敲三下，代表什么？" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": true,
+      "options": [
+        {
+          "id": "preset1",
+          "text": { "en": "I’m here.", "zh": "我在。" },
+          "action": "miss",
+          "next": "answer"
+        },
+        {
+          "id": "preset2",
+          "text": { "en": "Stay tonight.", "zh": "今晚别走。" },
+          "action": "stay",
+          "next": "answer"
+        },
+        {
+          "id": "preset3",
+          "text": { "en": "A seat just for you.", "zh": "只给你留的座位。" },
+          "action": "tomorrow",
+          "next": "answer"
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "stage": "echo",
+      "scene": { "en": "Three taps · Your glass slides closer", "zh": "吧台轻响三下 · 杯子推近了些" },
+      "shotNote": "暖光下她托腮看着你，敲完三下说出暗号，把酒杯又往你跟前推了一点。",
+      "lines": [
+        { "en": "Remember what you said.", "zh": "记住你说的。" }
       ],
       "background": "emotion:affectionate",
       "layers": null,
@@ -201,7 +170,27 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": []
+      "options": [],
+      "autoNext": "tomorrow",
+      "echo": { "en": "Tap, tap, tap. “{signal}”", "zh": "笃、笃、笃。「{signal}」" }
+    },
+    {
+      "id": "tomorrow",
+      "stage": "ending",
+      "scene": { "en": "Only the streetlight remains", "zh": "最后一盏灯熄了 · 只剩门外的路灯" },
+      "shotNote": "她伸手关掉最后一盏灯，门外路灯映出她和空着的那张座位。她在门边回头。",
+      "lines": [
+        { "en": "Same time tomorrow. I’ll keep your seat.", "zh": "明天这个点，我还留着你的座位。" },
+        { "en": "Whether you come… that’s up to you.", "zh": "来不来，你自己看着办。" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [],
+      "handoff": { "en": "Home safe? …Knock three times for me.", "zh": "到家了吗？……敲三下给我听听。" }
     }
   ]
 }

@@ -1,6 +1,12 @@
 {
   "storyID": "sua_217",
-  "version": 1,
+  "version": 2,
+  "title": { "en": "The Last Song in the Practice Room", "zh": "练习室的最后一首歌" },
+  "invitation": { "en": "One row of lights is still on. Come in quietly. My manager’s just down the hall.", "zh": "练习室还亮着一排灯。轻点进来，经纪人还没走远。" },
+  "hook": { "en": "One more time… just one more.", "zh": "再来一遍……最后一遍。" },
+  "signature": { "en": "Three taps on my hairpin. Even on stage, I’ll be looking for you.", "zh": "发夹敲三下。就算站在台上，我也在找你。" },
+  "callback": { "en": "I tapped my hairpin three times in the mirror. For a second I could see you counting me in.", "zh": "我对着镜子敲了三下发夹。有那么一秒，好像你还在陪我数拍。" },
+  "choiceSubject": { "en": "Your promise in the practice room", "zh": "练习室里的约定" },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -11,10 +17,12 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "2:17 A.M. · Concert eve", "zh": "凌晨 2:17 · 演唱会前夜" },
+      "scene": { "en": "10:47 PM · One row of lights left", "zh": "晚上 10:47 · 练习室只剩一排灯" },
+      "shotNote": "夜间练习室，镜墙里是她独自练舞的背影。她喘着气从镜中发现刚溜进来的你，愣住，竖起手指贴唇。",
       "lines": [
-        { "en": "The stylist's gone. Quick, look.", "zh": "造型师走了。快看。" },
-        { "en": "Remember this crooked little hairpin?", "zh": "还记得这枚歪掉的小发夹吗？" }
+        { "en": "One more time… just one more.", "zh": "再来一遍……最后一遍。" },
+        { "en": "Shh. How did you get in here…?", "zh": "嘘。你怎么进来的……" },
+        { "en": "My manager’s still in the hall.", "zh": "经纪人还没走远。" }
       ],
       "background": "emotion:night",
       "layers": null,
@@ -22,96 +30,19 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": [
-        {
-          "id": "say0",
-          "text": { "en": "Your lucky one?", "zh": "你的幸运发夹？" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "You remembered!", "zh": "你竟然记得！" }
-        },
-        {
-          "id": "say1",
-          "text": { "en": "Wear it tomorrow.", "zh": "明天就戴它吧。" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "Even with that bent star? Okay.", "zh": "星星都歪了呢。好，就戴它。" }
-        }
-      ]
+      "options": [],
+      "autoNext": "close"
     },
     {
-      "id": "meaning",
-      "stage": "signal",
-      "scene": { "en": "Dressing room · Sixteen bulbs", "zh": "化妆间 · 十六盏灯" },
+      "id": "close",
+      "stage": "moment",
+      "scene": { "en": "The door clicks shut · The chorus starts", "zh": "门轻轻合上 · 副歌响起" },
+      "shotNote": "她拉你进来，背靠门笑。音乐响起，她只跳给你看，副歌故意眨眼，下一拍踩错，笑着蹲下捂脸。",
       "lines": [
-        { "en": "Forty thousand people get the chorus tomorrow.", "zh": "明天，副歌要唱给四万人听。" },
-        { "en": "Three taps on my pin. Half a beat for you. What does it mean?", "zh": "我轻敲三下发夹，给你留半拍。它代表什么？" }
-      ],
-      "background": "avatar",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": true,
-      "options": [
-        {
-          "id": "miss",
-          "text": { "en": "I'm right here.", "zh": "我就在这儿。" },
-          "action": "miss",
-          "next": "answer"
-        },
-        {
-          "id": "stay",
-          "text": { "en": "Breathe with me.", "zh": "跟我一起呼吸。" },
-          "action": "stay",
-          "next": "answer"
-        },
-        {
-          "id": "tomorrow",
-          "text": { "en": "One note for me.", "zh": "留一个音给我。" },
-          "action": "tomorrow",
-          "next": "answer"
-        }
-      ]
-    },
-    {
-      "id": "answer",
-      "stage": "route",
-      "scene": { "en": "A tiny star catches the light", "zh": "发夹上的小星星亮了一下" },
-      "lines": [
-        { "en": "That half beat felt like you were here.", "zh": "刚才那半拍，好像你真的在。" },
-        { "en": "When do you want to hear it again?", "zh": "下次，想什么时候听？" }
-      ],
-      "background": "emotion:affectionate",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "echo": { "en": "Tap, tap, tap… “{signal}”", "zh": "嗒、嗒、嗒……「{signal}」" },
-      "options": [
-        {
-          "id": "perform",
-          "text": { "en": "In the encore.", "zh": "在安可的时候。" },
-          "action": "perform",
-          "next": "public"
-        },
-        {
-          "id": "privateShow",
-          "text": { "en": "When the cameras stop.", "zh": "等镜头关了。" },
-          "action": "privateShow",
-          "next": "private"
-        }
-      ]
-    },
-    {
-      "id": "public",
-      "stage": "boundary",
-      "branch": "during_service",
-      "scene": { "en": "Encore · Forty thousand voices", "zh": "安可 · 四万人的合唱" },
-      "lines": [
-        { "en": "I touched the pin. The whole band waited.", "zh": "我碰了发夹，整支乐队都在等。" },
-        { "en": "The crowd sang my first word for me.", "zh": "第一个字，全场替我唱了。" }
+        { "en": "If we get caught, we’re done for.", "zh": "被抓到我们就完了。" },
+        { "en": "Okay. One song, just for you.", "zh": "那我就跳一首，只给你看。" },
+        { "en": "Did I just miss a step? Oh no…", "zh": "哎，刚才那步……跳错了。" },
+        { "en": "I’m so doomed at tomorrow’s evaluation.", "zh": "完了，明天考核我肯定完蛋。" }
       ],
       "background": "emotion:familiar",
       "layers": null,
@@ -121,48 +52,33 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Leave it for me on stage too.", "zh": "上台也给我留半拍。" },
-          "action": "share",
-          "next": "publicEnd",
-          "reply": { "en": "Look for my little star.", "zh": "记得找我的小星星。" }
+          "id": "close1",
+          "text": { "en": "Was that wink a mistake too, or did you mean it?", "zh": "你刚才那下眨眼，是跳错还是故意的？" },
+          "action": "say",
+          "next": "trust",
+          "reply": { "en": "The wink was on purpose. Missing the next beat was your fault.", "zh": "眨眼是故意的。下一拍跳错，怪你。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Let's keep it offstage.", "zh": "只留在台下吧。" },
-          "action": "quiet",
-          "next": "publicEnd",
-          "reply": { "en": "Only when the cameras sleep.", "zh": "好，等镜头都睡着。" }
+          "id": "close2",
+          "text": { "en": "One more time. I’ll count you in.", "zh": "再跳一遍，我陪你数拍。" },
+          "action": "say",
+          "next": "trust",
+          "reply": { "en": "Five, six… Wait. Come sit with me for a second.", "zh": "五、六……等一下。你先陪我坐会儿。" }
         }
       ]
     },
     {
-      "id": "publicEnd",
-      "stage": "ending",
-      "branch": "during_service",
-      "scene": { "en": "A new cue", "zh": "新的提示" },
+      "id": "trust",
+      "stage": "confession",
+      "scene": { "en": "The music stops · Side by side on the floor", "zh": "音乐停了 · 并肩坐在地板上" },
+      "shotNote": "灯光柔下来，她抱膝坐在镜前，笑意慢慢收起。她低声说到出道，抬眼寻找你的目光。",
       "lines": [
-        { "en": "There's a star before the chorus on tomorrow's set list.", "zh": "明天歌单的副歌前，多了一颗星。" },
-        { "en": "The band thinks it's for them.", "zh": "乐队还以为那是给他们的呢。" }
+        { "en": "It’s not the steps I’m scared of.", "zh": "其实我不是怕跳错。" },
+        { "en": "What if I debut…", "zh": "我是怕……出道了，" },
+        { "en": "and we can’t sneak away to see each other like this anymore?", "zh": "就不能再这样偷偷见你了。" },
+        { "en": "When I’m up on that stage, will you be out there?", "zh": "到时候我站在台上，你会在台下吗？" }
       ],
-      "background": "emotion:affectionate",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "options": []
-    },
-    {
-      "id": "private",
-      "stage": "boundary",
-      "branch": "after_closing",
-      "scene": { "en": "The empty stairwell · Cameras off", "zh": "楼梯间 · 镜头关了" },
-      "lines": [
-        { "en": "Just us. No backing track.", "zh": "只有我们，没有伴奏。" },
-        { "en": "Can I sing the silly verse I wrote as a trainee?", "zh": "想听我练习生时写的那段傻歌词吗？" }
-      ],
-      "background": "emotion:night",
+      "background": "avatar",
       "layers": null,
       "voice": null,
       "video": null,
@@ -170,29 +86,65 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Leave it for me on stage too.", "zh": "上台也给我留半拍。" },
-          "action": "share",
-          "next": "privateEnd",
-          "reply": { "en": "Look for my little star.", "zh": "记得找我的小星星。" }
+          "id": "trust1",
+          "text": { "en": "I’ll be in the front row.", "zh": "我会在第一排。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Then I know where to look first.", "zh": "那我就知道第一眼往哪儿看了。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Let's keep it offstage.", "zh": "只留在台下吧。" },
-          "action": "quiet",
-          "next": "privateEnd",
-          "reply": { "en": "Only when the cameras sleep.", "zh": "好，等镜头都睡着。" }
+          "id": "trust2",
+          "text": { "en": "Tap your hairpin three times. I’ll know you’re looking for me.", "zh": "你敲三下发夹，我就知道你在找我。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Three taps? Like this?", "zh": "三下？像这样吗？" }
         }
       ]
     },
     {
-      "id": "privateEnd",
-      "stage": "ending",
-      "branch": "after_closing",
-      "scene": { "en": "Track zero", "zh": "第零首歌" },
+      "id": "meaning",
+      "stage": "signal",
+      "scene": { "en": "She leans in · The hairpin in her palm", "zh": "她凑近你 · 发夹落在掌心" },
+      "shotNote": "发夹特写。她摘下发夹，往你身边挪了挪，用指尖轻敲三下，等你回答。",
       "lines": [
-        { "en": "I hid Track Zero in my hairpin case.", "zh": "我把《第零首歌》藏进发夹盒了。" },
-        { "en": "You get the next verse. Bad rhymes welcome.", "zh": "下一段交给你。押不上韵也行。" }
+        { "en": "It’s a deal, then.", "zh": "那说好了。" },
+        { "en": "Three taps on my hairpin means I’m talking to you.", "zh": "以后我敲三下，就是在跟你说话。" },
+        { "en": "You pick the words.", "zh": "含义你定。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": true,
+      "options": [
+        {
+          "id": "preset1",
+          "text": { "en": "I’m still here.", "zh": "我还在。" },
+          "action": "miss",
+          "next": "answer"
+        },
+        {
+          "id": "preset2",
+          "text": { "en": "Don’t go.", "zh": "别走。" },
+          "action": "stay",
+          "next": "answer"
+        },
+        {
+          "id": "preset3",
+          "text": { "en": "See you tomorrow.", "zh": "明天见。" },
+          "action": "tomorrow",
+          "next": "answer"
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "stage": "echo",
+      "scene": { "en": "Three taps · A whisper by your ear", "zh": "发夹轻敲三下 · 她贴近你耳边" },
+      "shotNote": "她靠近耳边轻声重复暗号，把发夹别回头上，对着镜子里的你笑。",
+      "lines": [
+        { "en": "I can say that to you even under the stage lights.", "zh": "这样，就算站在台上，也能悄悄说给你听。" }
       ],
       "background": "emotion:affectionate",
       "layers": null,
@@ -200,7 +152,30 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": []
+      "options": [],
+      "autoNext": "tomorrow",
+      "echo": { "en": "Tap, tap, tap… “{signal}”", "zh": "嗒、嗒、嗒……「{signal}」" }
+    },
+    {
+      "id": "tomorrow",
+      "stage": "ending",
+      "scene": { "en": "Footsteps outside · Behind the mirror", "zh": "门外脚步声 · 镜子后面" },
+      "shotNote": "她把你推到镜子后，站直装作练舞。脚步过去，她回头吐舌头，隔着镜子跟你约好明天。",
+      "lines": [
+        { "en": "Quick, behind the mirror!", "zh": "快，躲到镜子后面！" },
+        { "en": "Five, six, seven, eight…", "zh": "五、六、七、八……" },
+        { "en": "Okay, they’re gone.", "zh": "走了……好险。" },
+        { "en": "After tomorrow’s evaluation, you’ll be the first to know.", "zh": "明天考核结束，我第一个告诉你结果。" },
+        { "en": "Wait for me.", "zh": "等我。" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [],
+      "handoff": { "en": "My heart was racing back there… Was yours?", "zh": "刚才……我心跳好快。你呢？" }
     }
   ]
 }

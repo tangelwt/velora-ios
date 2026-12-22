@@ -34,7 +34,7 @@ public enum FlagshipRole: String, CaseIterable, Sendable {
     public var signalName: String {
         switch self {
         case .vivienne: "Three knocks"
-        case .sua: "Half a beat"
+        case .sua: "Three taps on the hairpin"
         case .odette: "Two taps on the watch"
         }
     }
@@ -42,7 +42,7 @@ public enum FlagshipRole: String, CaseIterable, Sendable {
     var signalAliases: Set<String> {
         switch self {
         case .vivienne: ["knock knock knock", "knock. knock. knock", "敲三下", "咚咚咚", "叩叩叩"]
-        case .sua: ["half beat", "leave half a beat", "three taps on the hairpin", "留半拍", "半拍", "摸三下发夹", "摸三下髮夾", "摸三下幸运发夹", "摸三下幸運髮夾"]
+        case .sua: ["敲三下发夹", "轻敲三下发夹", "敲三下髮夾", "发夹敲三下", "half a beat", "half beat", "leave half a beat", "three taps on the hairpin", "留半拍", "半拍", "摸三下发夹", "摸三下髮夾", "摸三下幸运发夹", "摸三下幸運髮夾"]
         case .odette: ["tap the watch twice", "two taps", "轻碰两下表盘", "輕碰兩下錶盤", "碰两下表盘", "碰兩下錶盤", "敲两下表盘", "敲兩下錶盤"]
         }
     }
@@ -70,8 +70,8 @@ public enum FlagshipRole: String, CaseIterable, Sendable {
 
     public var dateName: String {
         switch self {
-        case .vivienne: "The second glass"
-        case .sua: "The night before the concert"
+        case .vivienne: "The last drink at 2:17 A.M."
+        case .sua: "The last song in the practice room"
         case .odette: "The night she handed me the stopwatch"
         }
     }

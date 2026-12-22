@@ -80,6 +80,15 @@ public struct SharedStory: Codable, Equatable, Sendable {
         return true
     }
 
+    /// The practice-room, bar and gym scenes end with a promise. They do not
+    /// imply consent to a public performance or a future contact preference.
+    @discardableResult
+    public mutating func finishSpace(at now: Date) -> Bool {
+        guard signalChosenAt != nil, completedAt == nil else { return false }
+        completedAt = now
+        return true
+    }
+
     public static func signal(_ value: String, role: FlagshipRole = .vivienne) -> CompanionMemory? {
         guard value.count <= 80, !value.contains(where: \.isNewline) else { return nil }
         return CompanionMemory(kind: .signal, subject: role.signalName, value: value)

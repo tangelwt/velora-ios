@@ -2383,6 +2383,20 @@ private final class VeloraRuntimeState {
         return ProactiveInbox.shared.merge(cached.isEmpty && includesGreeting ? FigmaChatMessage.seed(for: companion) : cached, for: companion.id)
     }
 
+    func deliverStoryClosing(_ text: String, event: String, companion: CompanionProfile, account: String) throws {
+        guard AccountLocalCache.isStillCurrent(account) else { throw CocoaError(.userCancelled) }
+        var thread = loadChatMessages(for: companion, includesGreeting: false)
+        guard !thread.contains(where: { $0.spaceClosingID == event }) else { return }
+        let id = max(FigmaChatMessage.nextId(), (thread.last?.id ?? 0) + 1)
+        thread.append(FigmaChatMessage(id: id, fromUser: false, kind: .text(text),
+                                       time: FigmaChatMessage.currentTimeString(), spaceClosingID: event))
+        saveChatMessages(thread, for: companion, expectedAccount: .some(account))
+        guard AccountLocalCache.isStillCurrent(account),
+              cachedChatMessages(for: companion).last?.spaceClosingID == event else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     /// `expectedAccount` binds an async write-back to the account that
     /// started it (outer nil = synchronous caller, current namespace is
     /// correct by construction). A stale account's thread must never be
@@ -5486,19 +5500,25 @@ private struct StorySpaceHost: View {
     let account: String
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
+    let onContinue: () -> Void
     @Environment(\.catalogAvatarFiles) private var files
     @Environment(\.dismiss) private var dismiss
     @State private var pilot = SharedStoryPilot.shared
 
-    private static let acts = FlagshipRole.allCases.compactMap { try? StorySpaceAct.load(for: $0) }
-
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
-           let act = Self.acts.first(where: { $0.storyID == role.storyID }),
+           let act = role.spaceAct,
            let initial = pilot.currentNode(in: act, account: account, role: role) {
             SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role)) { option, text, custom in
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
+            } advanceScene: { node, chinese in
+                try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
+                    guard let line = node.handoff else { throw CocoaError(.fileReadCorruptFile) }
+                    try runtime.deliverStoryClosing(line.text(chinese: chinese), event: act.closingEvent,
+                                                    companion: companion, account: account)
+                }
+                if node.stage == .ending { onContinue() }
             } reply: { text, history, scene in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene)
@@ -5567,6 +5587,7 @@ private struct FlagshipStoryCarousel: View {
     @GestureState private var dragging = false
     @State private var selectedID: String?
     @State private var story: Destination?
+    @State private var nextChat: Destination?
 
     private struct Destination: Identifiable {
         let account: String
@@ -5610,8 +5631,16 @@ private struct FlagshipStoryCarousel: View {
                 selectedID = state.ids[(index + 1) % state.ids.count]
             }
         }
-        .fullScreenCover(item: $story) { destination in
-            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime)
+        .fullScreenCover(item: $story, onDismiss: {
+            defer { nextChat = nil }
+            if let nextChat, AccountLocalCache.isStillCurrent(nextChat.account),
+               let card = cards.first(where: { $0.id == nextChat.id }) {
+                onChat(card)
+            }
+        }) { destination in
+            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime) {
+                nextChat = destination
+            }
         }
         .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in story = nil }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in story = nil }
@@ -5623,16 +5652,12 @@ private struct FlagshipStoryCarousel: View {
             onChat(card)
             return
         }
+        if let role = card.profile.flagship, pilot.hasFinished(role, account: account) {
+            onChat(card)
+            return
+        }
         pilot.open(card.profile, account: account, entry: .profile)
         story = Destination(account: account, companion: card.profile)
-    }
-
-    private func title(for role: FlagshipRole) -> String {
-        switch role {
-        case .vivienne: String(localized: "2:17 A.M.")
-        case .sua: String(localized: "home.sua.title", defaultValue: "2:17 A.M. · Half a Beat")
-        case .odette: role.script.title
-        }
     }
 
     private func page(_ card: DiscoverCardEntry, role: FlagshipRole) -> some View {
@@ -5663,7 +5688,7 @@ private struct FlagshipStoryCarousel: View {
                             Text(companion.callName)
                                 .font(VeloraRedesign.display(39, .semibold))
                                 .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(title(for: role))
+                            Text(role.script.title)
                                 .font(VeloraRedesign.sans(17, .semibold))
                                 .lineLimit(2).minimumScaleFactor(0.84)
                         }
@@ -6218,6 +6243,7 @@ private struct CharacterDetailScreen: View {
     var onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var liked = false
     @State private var storyAccount: String?
+    @State private var nextChatAccount: String?
     @State private var storyPilot = SharedStoryPilot.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var proactive = ProactivePreferencesStore.shared
@@ -6287,9 +6313,15 @@ private struct CharacterDetailScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { storyPilot.observe(companion, account: proactive.account) }
         }
-        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } }),
+                         onDismiss: {
+            defer { nextChatAccount = nil }
+            if let nextChatAccount, AccountLocalCache.isStillCurrent(nextChatAccount) { onNavigate(.chatconvo) }
+        }) {
             if let storyAccount {
-                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime)
+                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime) {
+                    nextChatAccount = storyAccount
+                }
             }
         }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
@@ -6520,6 +6552,10 @@ private struct CharacterDetailScreen: View {
             actionButtons.padding(.bottom, 16)
             if let role = companion.flagship, let account = proactive.account, storyPilot.canPlay(companion, account: account) {
                 Button {
+                    if storyPilot.hasFinished(role, account: account) {
+                        onNavigate(.chatconvo)
+                        return
+                    }
                     storyPilot.open(companion, account: account, entry: .profile)
                     storyAccount = account
                 } label: {
@@ -10050,7 +10086,10 @@ private struct ChatConvoScreen: View {
         }
         .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
             if let storyAccount {
-                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime)
+                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime) {
+                    guard AccountLocalCache.isStillCurrent(storyAccount) else { return }
+                    messages = Self.entryHistory(for: companion, runtime: runtime, includesGreeting: false)
+                }
             }
         }
         .sheet(isPresented: $showingMemories) {
@@ -10232,7 +10271,7 @@ private struct ChatConvoScreen: View {
     private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
         if allowsChat, let role = companion.flagship, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
            entry == .proactive || runtime.hasCompletedTextChat(for: companion),
-           storyPilot.story(for: account, role: role).completedAt == nil {
+           !storyPilot.hasFinished(role, account: account) {
             Button {
                 isMessageFieldFocused = false
                 storyPilot.open(companion, account: account, entry: entry)
@@ -11218,6 +11257,8 @@ struct FigmaChatMessage: Identifiable, Codable, Sendable {
     // Retain the original Codable keys for all three story threads.
     var isVivienneStoryEcho: Bool? = nil
     var vivienneStoryEvent: String? = nil
+    // A spoken closing line remains ordinary assistant context for the user's reply.
+    var spaceClosingID: String? = nil
 
     var textContent: String {
         switch kind {

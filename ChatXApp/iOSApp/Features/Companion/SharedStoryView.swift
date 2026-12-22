@@ -16,11 +16,13 @@ struct SharedStoryView: View {
     let initial: Node
     let artwork: StoryArtwork
     let commit: (Option, String, Bool) throws -> Void
+    let advanceScene: (Node, Bool) throws -> Void
     let reply: @MainActor (String, [StoryLine], String) async -> String?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduced
     @AppStorage("velora.storySpace.cameraMotion") private var cameraMotion = true
     @StateObject private var media = StorySpaceMedia()
@@ -37,6 +39,12 @@ struct SharedStoryView: View {
     private var node: Node { selected ?? initial }
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
+
+    private var timedSceneID: String? {
+        guard ready, !voiceOver, !focused, draft.isEmpty, pending == nil, notice == nil,
+              phase == .active, node.options.isEmpty else { return nil }
+        return node.id
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -61,6 +69,13 @@ struct SharedStoryView: View {
         .preferredColorScheme(.dark)
         .accessibilityIdentifier(role.screenID + ".story")
         .task(id: node.id) { await present(node) }
+        .task(id: timedSceneID) {
+            guard let id = timedSceneID else { return }
+            do { try await Task.sleep(for: .milliseconds(node.stage == .ending ? 2700 : 2050)) }
+            catch { return }
+            guard !Task.isCancelled, timedSceneID == id else { return }
+            followScene()
+        }
         .task(id: pending?.id) { if let pending { await respond(to: pending) } }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
@@ -77,7 +92,7 @@ struct SharedStoryView: View {
             }
             .accessibilityLabel("Back")
             VStack(alignment: .leading, spacing: 3) {
-                Text(role.script.title).font(.headline).lineLimit(1)
+                Text(act.title.text(chinese: zh)).font(.headline).lineLimit(1)
                 Text(node.scene.text(chinese: zh)).font(.caption).lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -139,9 +154,11 @@ struct SharedStoryView: View {
                 }
                 .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
             }
-            if node.stage == .ending {
-                Button(zh ? "离开空间" : "Leave this moment") { dismiss() }
-                    .font(.subheadline.bold()).frame(minHeight: 44)
+            if node.options.isEmpty && (voiceOver || notice != nil || !draft.isEmpty) {
+                Button(node.stage == .ending ? (zh ? "继续聊天" : "Continue chatting") : (zh ? "继续" : "Continue")) {
+                    followScene()
+                }
+                .font(.subheadline.bold()).frame(minHeight: 44)
             }
         }
         .buttonStyle(.plain)
@@ -189,6 +206,28 @@ struct SharedStoryView: View {
         .buttonStyle(.plain)
     }
 
+    private func followScene() {
+        guard ready, pending == nil, node.options.isEmpty else { return }
+        let current = node
+        ready = false
+        do { try advanceScene(current, zh) }
+        catch {
+            ready = true
+            notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
+            return
+        }
+        notice = nil
+        guard let next = current.autoNext, let target = act.node(next) else {
+            dismiss()
+            return
+        }
+        withAnimation(animation) {
+            bubbles = []
+            selected = target
+        }
+        if phase == .active { media.enter(target, playVoice: true) }
+    }
+
     private func advance(_ option: Option, custom: String? = nil) {
         guard ready, node.options.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
@@ -206,7 +245,9 @@ struct SharedStoryView: View {
         ready = false
         let signal = node.isSignal ? text : nil
         let reply = custom == nil ? option.reply?.text(chinese: zh) : nil
-        upcoming = [reply].compactMap { $0 } + target.spokenLines(chinese: zh, immediateSignal: signal)
+        var lines = target.spokenLines(chinese: zh, immediateSignal: signal)
+        if let reply { lines.insert(reply, at: signal == nil ? 0 : min(1, lines.count)) }
+        upcoming = lines
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
             selected = target
@@ -219,7 +260,9 @@ struct SharedStoryView: View {
         upcoming = nil
         for (index, line) in lines.enumerated() {
             if !reduced {
-                do { try await Task.sleep(for: .milliseconds(index == 0 ? 180 : 690)) }
+                let previousLength = index == 0 ? 0 : lines[index - 1].count
+                let delay = index == 0 ? 180 : min(2400, 580 + previousLength * (zh ? 60 : 26))
+                do { try await Task.sleep(for: .milliseconds(delay)) }
                 catch { return }
             }
             guard !Task.isCancelled, scene.id == node.id else { return }

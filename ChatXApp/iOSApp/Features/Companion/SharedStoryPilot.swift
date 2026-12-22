@@ -13,6 +13,9 @@ final class SharedStoryPilot {
         var story: SharedStory
         var visit: SharedStoryVisit?
         var spaceNode: String?
+        var spaceVersion: Int?
+        var replyID: String?
+        var replyChinese: Bool?
     }
 
     enum Entry: String {
@@ -47,10 +50,21 @@ final class SharedStoryPilot {
         }
     }
 
+    func hasFinished(_ role: FlagshipRole, account: String) -> Bool {
+        let state = state(for: account, role: role)
+        return state.spaceVersion == StorySpaceAct.currentVersion && state.story.completedAt != nil
+    }
+
     func open(_ companion: CompanionProfile, account: String, entry: Entry) {
         guard let role = companion.flagship, canPlay(companion, account: account) else { return }
         observe(companion, account: account)
         var state = state(for: account, role: role)
+        // Old concert/bar/finals outcomes are not answers to the new questions.
+        // Keep that save and its memories intact, and start the new act on explicit entry.
+        if state.spaceVersion != StorySpaceAct.currentVersion {
+            state = State(story: newStory(account: account, role: role, revision: "space2"),
+                          visit: state.visit, spaceVersion: StorySpaceAct.currentVersion)
+        }
         guard state.story.startedAt == nil else { return }
         state.story.start(at: .now)
         save(state, role: role)
@@ -60,6 +74,7 @@ final class SharedStoryPilot {
     func currentNode(in act: StorySpaceAct, account: String, role: FlagshipRole) -> StorySpaceAct.Node? {
         guard AccountLocalCache.isStillCurrent(account), act.storyID == role.storyID else { return nil }
         let current = state(for: account, role: role)
+        guard current.spaceVersion == act.version else { return nil }
         return act.resume(current.story, position: current.spaceNode)
     }
 
@@ -67,69 +82,55 @@ final class SharedStoryPilot {
                  companion: CompanionProfile, account: String) throws {
         guard let role = companion.flagship,
               let node = currentNode(in: act, account: account, role: role),
-              node.options.contains(where: { $0.id == option.id && $0.next == option.next && $0.action == option.action }),
+              let actual = act.option(option.id, at: node.id), actual.next == option.next,
               !custom || node.isSignal else { throw SaveError.unavailable }
-        switch option.action {
-        case .say: break
-        case .miss, .stay, .tomorrow:
-            guard let value = StorySpaceAct.shortSignal(text), let preset = option.action.preset else {
-                throw SaveError.unavailable
-            }
-            try saveSignal(value, option: custom ? .custom : preset, companion: companion, account: account)
-        case .perform, .privateShow:
-            choose(option.action == .perform ? .duringService : .afterClosing, companion: companion, account: account)
-        case .share, .quiet:
-            try finish(option.action == .share ? .shared : .afterClosing, companion: companion, account: account)
+        var current = state(for: account, role: role)
+        if node.isSignal {
+            guard let value = StorySpaceAct.shortSignal(text), let preset = actual.action.preset,
+                  let signal = SharedStory.signal(value, role: role),
+                  let scope = AccountLocalCache.memoryNamespace(for: companion),
+                  !CompanionMemorySync.shared.wasDeleted(current.story.signalID, namespace: scope),
+                  let choiceID = current.replyID,
+                  let response = act.nodes.first(where: { $0.stage == .confession })?.options.first(where: { $0.id == choiceID })
+            else { throw SaveError.unavailable }
+            let zh = current.replyChinese ?? false
+            guard let choice = CompanionMemory(kind: .choice, subject: act.choiceSubject.text(chinese: zh),
+                                                value: response.text.text(chinese: zh)),
+                  let date = CompanionMemory(kind: .date, subject: act.title.text(chinese: zh),
+                                             value: Self.day(current.story.startedAt ?? .now)) else { throw SaveError.unavailable }
+            try storeMemories([(current.story.choiceID, choice), (current.story.dateID, date),
+                               (current.story.signalID, signal)], companion: companion)
+            current.story.chooseSignal(at: .now)
+            VeloraAnalytics.story(role, .signal, ["option": custom ? "custom" : preset.preset])
+        } else if node.stage == .confession {
+            current.replyID = actual.id
+            current.replyChinese = text == actual.text.zh
+            VeloraAnalytics.story(role, .branch, ["branch": actual.id])
         }
-        guard AccountLocalCache.isStillCurrent(account) else { throw SaveError.unavailable }
-        var updated = state(for: account, role: role)
-        updated.spaceNode = option.next
-        save(updated, role: role)
+        current.spaceNode = actual.next
+        save(current, role: role)
     }
 
-
-    func saveSignal(_ value: String, option: SharedStory.SignalOption, companion: CompanionProfile, account: String) throws {
-        guard let role = companion.flagship, canPlay(companion, account: account),
-              let signal = SharedStory.signal(value, role: role) else { throw SaveError.unavailable }
-        var state = state(for: account, role: role)
-        guard state.story.startedAt != nil, state.story.branch == nil,
-              let scope = AccountLocalCache.memoryNamespace(for: companion),
-              !CompanionMemorySync.shared.wasDeleted(state.story.signalID, namespace: scope)
-        else { throw SaveError.unavailable }
-        let firstChoice = state.story.signalChosenAt == nil
-        try storeMemories([(state.story.signalID, signal)], companion: companion)
-        state.story.chooseSignal(at: .now)
-        save(state, role: role)
-        if firstChoice {
-            let label = role == .vivienne ? option.rawValue : option.preset
-            VeloraAnalytics.story(role, .signal, ["option": label])
+    /// Timed cuts only follow configured edges. An interrupted closing line
+    /// stays pending until the chat history accepts it.
+    func advanceScene(in act: StorySpaceAct, from id: String, companion: CompanionProfile,
+                      account: String, deliver: () throws -> Void) throws {
+        guard let role = companion.flagship,
+              let node = currentNode(in: act, account: account, role: role), node.id == id else {
+            throw SaveError.unavailable
         }
+        var current = state(for: account, role: role)
+        if let next = node.autoNext {
+            current.spaceNode = next
+        } else if node.stage == .ending {
+            guard current.story.completedAt == nil else { return }
+            guard current.story.finishSpace(at: .now) else { throw SaveError.unavailable }
+            try deliver()
+            VeloraAnalytics.story(role, .completed, ["branch": current.replyID ?? "unknown"])
+        } else { throw SaveError.unavailable }
+        save(current, role: role)
     }
 
-    func choose(_ branch: SharedStory.Branch, companion: CompanionProfile, account: String) {
-        guard let role = companion.flagship, canPlay(companion, account: account) else { return }
-        var state = state(for: account, role: role)
-        guard state.story.choose(branch) else { return }
-        save(state, role: role)
-        VeloraAnalytics.story(role, .branch, ["branch": branch.rawValue])
-    }
-
-    func finish(_ boundary: SharedStory.Boundary, companion: CompanionProfile, account: String) throws {
-        guard let role = companion.flagship, canPlay(companion, account: account) else { throw SaveError.unavailable }
-        var state = state(for: account, role: role)
-        let now = Date.now
-        guard let branch = state.story.branch, state.story.finish(at: now),
-              let choice = CompanionMemory(kind: .choice,
-                  subject: role.choiceName(branch),
-                  value: role.boundaryValue(boundary)),
-              let date = CompanionMemory(kind: .date, subject: role.dateName, value: Self.day(state.story.startedAt ?? now))
-        else { throw SaveError.unavailable }
-
-        // Do not recreate a secret or choice erased in the memory center.
-        try storeMemories([(state.story.choiceID, choice), (state.story.dateID, date)], companion: companion)
-        save(state, role: role)
-        VeloraAnalytics.story(role, .completed, ["branch": branch.rawValue, "boundary": boundary.rawValue])
-    }
 
     func signal(for account: String, companion: CompanionProfile) -> CompanionMemory? {
         guard let role = companion.flagship, canPlay(companion, account: account) else { return nil }
@@ -166,18 +167,20 @@ final class SharedStoryPilot {
     func storyMemoryIDs(companion: CompanionProfile) -> Set<UUID> {
         guard let role = companion.flagship, let account = AccountLocalCache.accountID else { return [] }
         return state(for: account, role: role).story.memoryIDs
+            .union(newStory(account: account, role: role).memoryIDs)
     }
 
     private func state(for account: String, role: FlagshipRole) -> State {
         _ = revision
-        if let data = AccountLocalCache.data(forLegacyKey: role.cacheKey),
+        if let data = AccountLocalCache.data(forLegacyKey: role.cacheKey + ".space2")
+            ?? AccountLocalCache.data(forLegacyKey: role.cacheKey),
            let stored = try? JSONDecoder().decode(State.self, from: data) { return stored }
         return State(story: newStory(account: account, role: role))
     }
 
     private func save(_ state: State, role: FlagshipRole) {
         guard let data = try? JSONEncoder().encode(state) else { return }
-        AccountLocalCache.set(data, forLegacyKey: role.cacheKey)
+        AccountLocalCache.set(data, forLegacyKey: state.spaceVersion == nil ? role.cacheKey : role.cacheKey + ".space2")
         revision += 1
     }
 
@@ -215,9 +218,9 @@ final class SharedStoryPilot {
         }
     }
 
-    private func newStory(account: String, role: FlagshipRole) -> SharedStory {
-        SharedStory(signalID: memoryID("signal", account: account, role: role), choiceID: memoryID("choice", account: account, role: role),
-                      dateID: memoryID("date", account: account, role: role))
+    private func newStory(account: String, role: FlagshipRole, revision: String = "") -> SharedStory {
+        SharedStory(signalID: memoryID(revision + "signal", account: account, role: role), choiceID: memoryID(revision + "choice", account: account, role: role),
+                      dateID: memoryID(revision + "date", account: account, role: role))
     }
 
     private func memoryID(_ kind: String, account: String, role: FlagshipRole) -> UUID {

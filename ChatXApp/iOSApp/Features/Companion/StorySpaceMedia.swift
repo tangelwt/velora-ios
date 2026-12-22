@@ -205,8 +205,10 @@ struct StorySpaceBackdrop: View {
             let zoom: CGFloat = switch node.stage {
             case .opening: 1
             case .signal: 1.08
-            case .route: 1.18
-            case .boundary: 1.02
+            case .echo: 1.18
+            case .moment: 1.07
+            case .interlude: 1.14
+            case .confession: 1.02
             case .ending: 1.12
             }
             // Reframe immediately even when no dedicated scene has arrived yet.

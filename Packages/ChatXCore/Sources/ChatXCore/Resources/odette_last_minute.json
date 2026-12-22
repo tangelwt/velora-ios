@@ -1,6 +1,12 @@
 {
   "storyID": "odette_last_minute",
-  "version": 1,
+  "version": 2,
+  "title": { "en": "The Last Minute", "zh": "最后一分钟" },
+  "invitation": { "en": "The gym’s locked. There’s one minute left on my watch. It’s yours.", "zh": "健身房锁门了。秒表上还剩一分钟，给你。" },
+  "hook": { "en": "Here. Take my stopwatch. Tonight, you call time.", "zh": "秒表给你。今晚换你喊停。" },
+  "signature": { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" },
+  "callback": { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" },
+  "choiceSubject": { "en": "What you told me in the gym", "zh": "健身房里你说的话" },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -11,10 +17,12 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "11:58 P.M. · The gym is empty", "zh": "深夜 11:58 · 健身房清场" },
+      "scene": { "en": "11:58 PM · The last light in the gym", "zh": "深夜 11:58 · 健身房最后一盏灯" },
+      "shotNote": "深夜，器械投下长长的影子。她锁门回来，摊开你的手，把秒表放进你掌心。",
       "lines": [
-        { "en": "One minute left. Tonight, you call time.", "zh": "还剩一分钟。今晚换你喊停。" },
-        { "en": "Here. Take my watch.", "zh": "来，表给你。" }
+        { "en": "Tonight, you call time.", "zh": "今晚换你喊停。" },
+        { "en": "Tomorrow I open the finals. Everyone will be watching live.", "zh": "明天直播决赛，全网看着我开场。" },
+        { "en": "Tonight, this last minute is just for you.", "zh": "今晚这最后一分钟，只给你。" }
       ],
       "background": "emotion:night",
       "layers": null,
@@ -22,97 +30,17 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": [
-        {
-          "id": "say0",
-          "text": { "en": "I'm holding it.", "zh": "我接着了。" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "Good. Don't start it yet.", "zh": "好。先别按开始。" }
-        },
-        {
-          "id": "say1",
-          "text": { "en": "Your hand's shaking.", "zh": "你的手在抖。" },
-          "action": "say",
-          "next": "meaning",
-          "reply": { "en": "You noticed.", "zh": "你看出来了。" }
-        }
-      ]
+      "options": [],
+      "autoNext": "close"
     },
     {
-      "id": "meaning",
-      "stage": "signal",
-      "scene": { "en": "Finals eve · A frozen second hand", "zh": "决赛前夜 · 秒针停住" },
+      "id": "close",
+      "stage": "moment",
+      "scene": { "en": "One last set · Her thumb trembles", "zh": "最后一组 · 她的拇指在抖" },
+      "shotNote": "她咬牙做完最后一组，满身汗，双手撑膝喘息。她想稳住发抖的拇指，勉强笑了一下。",
       "lines": [
-        { "en": "I'm not scared of losing.", "zh": "我不怕输。" },
-        { "en": "I'm scared they'll see that I get scared too.", "zh": "我怕他们看见，原来我也会怕。" },
-        { "en": "Two taps on the watch. What do they mean?", "zh": "轻碰两下表盘。你想对我说什么？" }
-      ],
-      "background": "avatar",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": true,
-      "options": [
-        {
-          "id": "miss",
-          "text": { "en": "You can let go.", "zh": "你可以放手了。" },
-          "action": "miss",
-          "next": "answer"
-        },
-        {
-          "id": "stay",
-          "text": { "en": "I've got the clock.", "zh": "时间交给我。" },
-          "action": "stay",
-          "next": "answer"
-        },
-        {
-          "id": "tomorrow",
-          "text": { "en": "Take a minute.", "zh": "歇一分钟吧。" },
-          "action": "tomorrow",
-          "next": "answer"
-        }
-      ]
-    },
-    {
-      "id": "answer",
-      "stage": "route",
-      "scene": { "en": "Two taps · Her shoulders drop", "zh": "轻碰两下表盘 · 她松开肩膀" },
-      "lines": [
-        { "en": "The clock's stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" },
-        { "en": "Tomorrow, if my hand shakes again?", "zh": "明天要是我的手又抖了呢？" }
-      ],
-      "background": "emotion:affectionate",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "echo": { "en": "Tap, tap. “{signal}”", "zh": "嗒、嗒。「{signal}」" },
-      "options": [
-        {
-          "id": "perform",
-          "text": { "en": "Pause. Breathe with them.", "zh": "停下来，带大家深呼吸。" },
-          "action": "perform",
-          "next": "public"
-        },
-        {
-          "id": "privateShow",
-          "text": { "en": "End the stream. Talk to me.", "zh": "关掉直播，跟我说。" },
-          "action": "privateShow",
-          "next": "private"
-        }
-      ]
-    },
-    {
-      "id": "public",
-      "stage": "boundary",
-      "branch": "during_service",
-      "scene": { "en": "Finals · Eight seconds on the board", "zh": "决赛现场 · 倒数第八秒" },
-      "lines": [
-        { "en": "I stopped the countdown at eight.", "zh": "我在第八秒按了暂停。" },
-        { "en": "I said I was nervous. We took one breath together.", "zh": "我说我紧张。全场跟我一起深呼吸。" }
+        { "en": "Losing? I’ve lost before.", "zh": "输？我又不是没输过。" },
+        { "en": "Can’t let them see my hand shake like this on camera.", "zh": "手抖成这样，镜头前可不能。" }
       ],
       "background": "emotion:familiar",
       "layers": null,
@@ -122,48 +50,33 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Either of us can call time.", "zh": "我们谁都可以喊停。" },
-          "action": "share",
-          "next": "publicEnd",
-          "reply": { "en": "Even in a full gym. Deal.", "zh": "好，健身房里人再多也算。" }
+          "id": "close1",
+          "text": { "en": "If your hand shakes, hold on to me.", "zh": "手抖就扶着我。" },
+          "action": "say",
+          "next": "trust",
+          "reply": { "en": "Just for a second, then.", "zh": "那就……扶一下。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Keep this minute between us.", "zh": "这一分钟只给我们。" },
-          "action": "quiet",
-          "next": "publicEnd",
-          "reply": { "en": "Just you and me. Deal.", "zh": "好，就我们两个。" }
+          "id": "close2",
+          "text": { "en": "You don’t have to hold steady with me.", "zh": "在我面前，不用稳。" },
+          "action": "say",
+          "next": "trust",
+          "reply": { "en": "Good. I’m tired of pretending.", "zh": "那就好。我也装累了。" }
         }
       ]
     },
     {
-      "id": "publicEnd",
-      "stage": "ending",
-      "branch": "during_service",
-      "scene": { "en": "The pause at eight", "zh": "第八秒的暂停" },
+      "id": "trust",
+      "stage": "confession",
+      "scene": { "en": "She sits beside the weights", "zh": "器械旁 · 灯光只落在她身上" },
+      "shotNote": "她在器械旁坐下，手垂在膝盖间，低头说完第一句后抬起眼睛，等你的回答。",
       "lines": [
-        { "en": "A student asked for that pause again.", "zh": "有个学员问，能不能再停那一下。" },
-        { "en": "I wrote it into the warm-up. My hand was steady.", "zh": "我把它写进了热身计划。这次手很稳。" }
+        { "en": "It’s not losing that scares me.", "zh": "我怕的不是输。" },
+        { "en": "It’s them seeing that I get scared too.", "zh": "是他们看见我也会怕。" },
+        { "en": "What about you?", "zh": "你呢？" },
+        { "en": "If you saw me scared, would you leave?", "zh": "你看见我怕，会走吗？" }
       ],
-      "background": "emotion:affectionate",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "options": []
-    },
-    {
-      "id": "private",
-      "stage": "boundary",
-      "branch": "after_closing",
-      "scene": { "en": "Backstage · The red light goes out", "zh": "后台 · 直播红灯熄灭" },
-      "lines": [
-        { "en": "The stream's off. Can I tell you the part I kept cutting?", "zh": "直播关了。我能说说每次都剪掉的那句吗？" },
-        { "en": "If they see me shake, will they still trust me to steady them?", "zh": "看见我发抖，他们还敢让我扶住他们吗？" }
-      ],
-      "background": "emotion:night",
+      "background": "avatar",
       "layers": null,
       "voice": null,
       "video": null,
@@ -171,29 +84,67 @@
       "isSignal": false,
       "options": [
         {
-          "id": "share",
-          "text": { "en": "Either of us can call time.", "zh": "我们谁都可以喊停。" },
-          "action": "share",
-          "next": "privateEnd",
-          "reply": { "en": "Even in a full gym. Deal.", "zh": "好，健身房里人再多也算。" }
+          "id": "trust1",
+          "text": { "en": "I’ll keep time. You can be scared.", "zh": "我计时，你怕你的。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Keep the watch, then. I’ll stay right here.", "zh": "那表就交给你了。我坐这儿。" }
         },
         {
-          "id": "quiet",
-          "text": { "en": "Keep this minute between us.", "zh": "这一分钟只给我们。" },
-          "action": "quiet",
-          "next": "privateEnd",
-          "reply": { "en": "Just you and me. Deal.", "zh": "好，就我们两个。" }
+          "id": "trust2",
+          "text": { "en": "Come closer if you’re scared. This minute is yours.", "zh": "怕就靠过来，这一分钟归你。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "All right. A little closer.", "zh": "好。那我再靠近一点。" }
         }
       ]
     },
     {
-      "id": "privateEnd",
-      "stage": "ending",
-      "branch": "after_closing",
-      "scene": { "en": "No retakes", "zh": "不再重录" },
+      "id": "meaning",
+      "stage": "signal",
+      "scene": { "en": "She turns the watch face up", "zh": "她把秒表翻过来" },
+      "shotNote": "两人手心里的秒表特写。她把表盘翻向你，指尖轻触两下。",
       "lines": [
-        { "en": "You heard the first take.", "zh": "你听到的是第一遍。" },
-        { "en": "I think I'll keep it.", "zh": "这一次，我想留下它。" }
+        { "en": "Tap the watch face twice.", "zh": "碰两下表盘。" },
+        { "en": "That’s our signal now. You choose what it means.", "zh": "以后这就是我们的暗号，含义你定。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": true,
+      "options": [
+        {
+          "id": "preset1",
+          "text": { "en": "You can let go now.", "zh": "现在可以放手了。" },
+          "action": "miss",
+          "next": "answer",
+          "reply": { "en": "I can finally unclench my hand.", "zh": "那我真的松手了。" }
+        },
+        {
+          "id": "preset2",
+          "text": { "en": "I’ll keep time.", "zh": "我来计时。" },
+          "action": "stay",
+          "next": "answer",
+          "reply": { "en": "You count. I’ll breathe.", "zh": "你来数，我就只管呼吸。" }
+        },
+        {
+          "id": "preset3",
+          "text": { "en": "Take a minute.", "zh": "给自己留一分钟。" },
+          "action": "tomorrow",
+          "next": "answer",
+          "reply": { "en": "I’ll take it. Stay close.", "zh": "好，我歇一会儿。你别走远。" }
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "stage": "echo",
+      "scene": { "en": "Two taps · The second hand stops", "zh": "轻碰两下表盘 · 秒针停了" },
+      "shotNote": "她碰两下表盘，肩膀放松，靠在器械上冲你笑，额前碎发被汗水打湿。",
+      "lines": [
+        { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" }
       ],
       "background": "emotion:affectionate",
       "layers": null,
@@ -201,7 +152,27 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": []
+      "options": [],
+      "autoNext": "tomorrow",
+      "echo": { "en": "Tap, tap. “{signal}”", "zh": "嗒、嗒。「{signal}」" }
+    },
+    {
+      "id": "tomorrow",
+      "stage": "ending",
+      "scene": { "en": "Lights out · Just her voice", "zh": "灯灭了 · 只剩她的声音" },
+      "shotNote": "她关掉最后一盏灯，黑暗里只有她的声音，表盘边缘反射一线微光。",
+      "lines": [
+        { "en": "Be there for the livestream tomorrow.", "zh": "明天直播，你要在。" },
+        { "en": "If you hear me tap my watch, I’m looking for you.", "zh": "听见我碰表盘，就是我在找你。" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [],
+      "handoff": { "en": "Can’t sleep. …Stay with me one more minute?", "zh": "睡不着。……再陪我一分钟？" }
     }
   ]
 }

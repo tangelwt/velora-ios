@@ -8,11 +8,12 @@ final class SpaceFlagshipStoryTests: XCTestCase {
             let act = try StorySpaceAct.load(for: role)
             XCTAssertEqual(act.storyID, role.storyID)
             XCTAssertNil(act.mix?.bgm)
-            XCTAssertEqual(act.nodes.count, 7)
+            XCTAssertEqual(act.nodes.count, role == .vivienne ? 7 : 6)
             var version = try JSONSerialization.jsonObject(with: JSONEncoder().encode(act)) as! [String: Any]
             var bare = version["nodes"] as! [[String: Any]]
             for i in bare.indices {
                 for key in ["background", "fallbackAsset", "layers", "voice", "video", "camera"] { bare[i][key] = nil }
+                XCTAssertFalse(act.nodes[i].shotNote.isEmpty)
             }
             version["mix"] = nil
             version["nodes"] = bare
@@ -22,47 +23,74 @@ final class SpaceFlagshipStoryTests: XCTestCase {
                     var start = SharedStory()
                     start.start(at: .now)
                     let first = try XCTUnwrap(source.resume(start, position: nil))
-                    for line in first.options {
-                        let signal = try XCTUnwrap(source.resume(start, position: line.next))
-                        XCTAssertTrue(signal.isSignal)
-                        XCTAssertEqual(signal.id, line.next)
-                        for meaning in signal.options {
-                            let value = meaning.text.text(chinese: chinese)
-                            XCTAssertEqual(StorySpaceAct.shortSignal(value), value)
-                            XCTAssertEqual(SharedStory.signal(value, role: role)?.value, value)
-                            var chosen = start
-                            chosen.chooseSignal(at: .now)
-                            let route = try restored(source, chosen, meaning.next)
-                            let lines = route.spokenLines(chinese: chinese, immediateSignal: value)
-                            XCTAssertTrue(lines.first?.contains(value) == true)
-                            XCTAssertEqual(lines.count, route.lines.count + 1)
-                            XCTAssertEqual(route.spokenLines(chinese: chinese).count, route.lines.count)
-                            XCTAssertEqual(source.resume(chosen, position: nil)?.id, route.id)
-                            var ends = Set<String>()
-                            for choice in route.options {
-                                var story = chosen
-                                let branch: SharedStory.Branch = choice.action == .perform ? .duringService : .afterClosing
-                                XCTAssertTrue(story.choose(branch))
-                                let moment = try restored(source, story, choice.next)
-                                XCTAssertEqual(moment.branch, branch)
-                                XCTAssertEqual(source.resume(story, position: first.id)?.id, moment.id)
-                                for boundary in moment.options {
-                                    var completed = story
-                                    XCTAssertTrue(completed.finish(at: .now))
-                                    let end = try restored(source, completed, boundary.next)
-                                    XCTAssertEqual(end.stage, .ending)
-                                    XCTAssertTrue(end.options.isEmpty)
-                                    XCTAssertEqual(source.resume(completed, position: nil)?.id, end.id)
-                                    ends.insert(end.id)
-                                }
+                    XCTAssertEqual(first.stage, .opening)
+                    let moment = try restored(source, start, XCTUnwrap(first.autoNext))
+                    XCTAssertEqual(moment.stage, .moment)
+                    XCTAssertEqual(moment.options.count, 2)
+                    for answer in moment.options {
+                        var trust = try restored(source, start, answer.next)
+                        if let next = trust.autoNext {
+                            XCTAssertEqual(trust.stage, .interlude)
+                            trust = try restored(source, start, next)
+                        }
+                        XCTAssertEqual(trust.stage, .confession)
+                        XCTAssertEqual(trust.options.count, 2)
+                        for response in trust.options {
+                            let signal = try restored(source, start, response.next)
+                            XCTAssertTrue(signal.isSignal)
+                            XCTAssertEqual(signal.options.count, 3)
+                            for meaning in signal.options {
+                                let value = meaning.text.text(chinese: chinese)
+                                XCTAssertEqual(StorySpaceAct.shortSignal(value), value)
+                                XCTAssertEqual(SharedStory.signal(value, role: role)?.value, value)
+                                var chosen = start
+                                XCTAssertFalse(chosen.finishSpace(at: .now))
+                                chosen.chooseSignal(at: .now)
+                                let echo = try restored(source, chosen, meaning.next)
+                                XCTAssertEqual(echo.stage, .echo)
+                                let lines = echo.spokenLines(chinese: chinese, immediateSignal: value)
+                                XCTAssertTrue(lines.first?.contains(value) == true)
+                                XCTAssertEqual(lines.count, echo.lines.count + 1)
+                                XCTAssertEqual(echo.spokenLines(chinese: chinese).count, echo.lines.count)
+                                XCTAssertEqual(source.resume(chosen, position: nil)?.id, echo.id)
+                                let end = try restored(source, chosen, XCTUnwrap(echo.autoNext))
+                                XCTAssertEqual(end.stage, .ending)
+                                XCTAssertTrue(end.options.isEmpty)
+                                XCTAssertNotNil(end.handoff)
+                                XCTAssertTrue(chosen.finishSpace(at: .now))
+                                XCTAssertFalse(chosen.finishSpace(at: .now))
+                                XCTAssertNil(chosen.branch)
+                                XCTAssertEqual(source.resume(chosen, position: nil)?.id, end.id)
                             }
-                            XCTAssertEqual(ends.count, 2)
                         }
                     }
                 }
             }
         }
     }
+
+    func testFinalCopyAndChatClosings() throws {
+        let fixtures: [(FlagshipRole, String, String, [String], String)] = [
+            (.sua, "练习室的最后一首歌", "晚上 10:47 · 练习室只剩一排灯",
+             ["我还在。", "别走。", "明天见。"], "刚才……我心跳好快。你呢？"),
+            (.vivienne, "凌晨 2:17", "凌晨 2:17 · 酒吧打烊",
+             ["我在。", "今晚别走。", "只给你留的座位。"], "到家了吗？……敲三下给我听听。"),
+            (.odette, "最后一分钟", "深夜 11:58 · 健身房最后一盏灯",
+             ["现在可以放手了。", "我来计时。", "给自己留一分钟。"], "睡不着。……再陪我一分钟？")
+        ]
+        var events = Set<String>()
+        for (role, title, scene, presets, final) in fixtures {
+            let act = try StorySpaceAct.load(for: role)
+            XCTAssertEqual(act.title.zh, title)
+            XCTAssertEqual(act.node(act.start)?.scene.zh, scene)
+            XCTAssertEqual(act.nodes.first(where: \.isSignal)?.options.map(\.text.zh), presets)
+            XCTAssertEqual(act.nodes.compactMap(\.handoff).map(\.zh), [final])
+            XCTAssertFalse(act.nodes.flatMap(\.lines).map(\.zh).contains(final))
+            XCTAssertTrue(act.nodes.allSatisfy { $0.lines.allSatisfy { $0.zh.count <= 30 } })
+            XCTAssertTrue(events.insert(act.closingEvent).inserted)
+        }
+    }
+
 
     func testCustomSignalLengthAndEcho() throws {
         let value = String(repeating: "👨‍👩‍👧", count: 20)
@@ -72,7 +100,7 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         XCTAssertEqual(StorySpaceAct.shortSignal(" " + value + " "), value)
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
-            let echo = try XCTUnwrap(act.nodes.first { $0.stage == .route })
+            let echo = try XCTUnwrap(act.nodes.first { $0.stage == .echo })
             let turn = echo.spokenLines(chinese: true, immediateSignal: value)
             XCTAssertEqual(turn.joined().components(separatedBy: value).count, 2)
             XCTAssertFalse(echo.spokenLines(chinese: true).joined().contains(value))
