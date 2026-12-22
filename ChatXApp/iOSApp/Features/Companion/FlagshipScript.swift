@@ -19,7 +19,7 @@ extension FlagshipRole {
         let zh = Locale.current.language.languageCode?.identifier == "zh"
         let act = spaceAct
         let title = switch self {
-        case .sua: String(localized: "home.sua.title", defaultValue: "The Last Song in the Practice Room")
+        case .sua: String(localized: "home.sua.title", defaultValue: "Rainy Convenience Store")
         case .vivienne: String(localized: "2:17 A.M.")
         case .odette: String(localized: "The Last Minute")
         }
