@@ -1,12 +1,30 @@
 {
   "storyID": "odette_last_minute",
-  "version": 2,
-  "title": { "en": "The Last Minute", "zh": "最后一分钟" },
-  "invitation": { "en": "The gym’s locked. There’s one minute left on my watch. It’s yours.", "zh": "健身房锁门了。秒表上还剩一分钟，给你。" },
-  "hook": { "en": "Here. Take my stopwatch. Tonight, you call time.", "zh": "秒表给你。今晚换你喊停。" },
-  "signature": { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" },
-  "callback": { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" },
-  "choiceSubject": { "en": "What you told me in the gym", "zh": "健身房里你说的话" },
+  "version": 3,
+  "title": {
+    "en": "The Last Minute",
+    "zh": "最后一分钟"
+  },
+  "invitation": {
+    "en": "The gym’s locked. There’s one minute left on my watch. It’s yours.",
+    "zh": "健身房锁门了。秒表上还剩一分钟，给你。"
+  },
+  "hook": {
+    "en": "Here. Take my stopwatch. Tonight, you call time.",
+    "zh": "秒表给你。今晚换你喊停。"
+  },
+  "signature": {
+    "en": "The clock’s stopped. This minute is yours.",
+    "zh": "表停了。这一分钟归你。"
+  },
+  "callback": {
+    "en": "The clock’s stopped. This minute is yours.",
+    "zh": "表停了。这一分钟归你。"
+  },
+  "choiceSubject": {
+    "en": "What you told me in the gym",
+    "zh": "健身房里你说的话"
+  },
   "start": "arrival",
   "mix": {
     "bgm": null,
@@ -17,14 +35,26 @@
     {
       "id": "arrival",
       "stage": "opening",
-      "scene": { "en": "11:58 PM · The last light in the gym", "zh": "深夜 11:58 · 健身房最后一盏灯" },
+      "scene": {
+        "en": "11:58 PM · The last light in the gym",
+        "zh": "深夜 11:58 · 健身房最后一盏灯"
+      },
       "shotNote": "深夜，器械投下长长的影子。她锁门回来，摊开你的手，把秒表放进你掌心。",
       "lines": [
-        { "en": "Tonight, you call time.", "zh": "今晚换你喊停。" },
-        { "en": "Tomorrow I open the finals. Everyone will be watching live.", "zh": "明天直播决赛，全网看着我开场。" },
-        { "en": "Tonight, this last minute is just for you.", "zh": "今晚这最后一分钟，只给你。" }
+        {
+          "en": "Tonight, you call time.",
+          "zh": "今晚换你喊停。"
+        },
+        {
+          "en": "Tomorrow I open the finals. Everyone will be watching live.",
+          "zh": "明天直播决赛，全网看着我开场。"
+        },
+        {
+          "en": "Tonight, this last minute is just for you.",
+          "zh": "今晚这最后一分钟，只给你。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/odette-arrival.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -36,13 +66,22 @@
     {
       "id": "close",
       "stage": "moment",
-      "scene": { "en": "One last set · Her thumb trembles", "zh": "最后一组 · 她的拇指在抖" },
+      "scene": {
+        "en": "One last set · Her thumb trembles",
+        "zh": "最后一组 · 她的拇指在抖"
+      },
       "shotNote": "她咬牙做完最后一组，满身汗，双手撑膝喘息。她想稳住发抖的拇指，勉强笑了一下。",
       "lines": [
-        { "en": "Losing? I’ve lost before.", "zh": "输？我又不是没输过。" },
-        { "en": "Can’t let them see my hand shake like this on camera.", "zh": "手抖成这样，镜头前可不能。" }
+        {
+          "en": "Losing? I’ve lost before.",
+          "zh": "输？我又不是没输过。"
+        },
+        {
+          "en": "Can’t let them see my hand shake like this on camera.",
+          "zh": "手抖成这样，镜头前可不能。"
+        }
       ],
-      "background": "emotion:familiar",
+      "background": "https://www.velora.black/portraits/story/odette-close.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -51,32 +90,59 @@
       "options": [
         {
           "id": "close1",
-          "text": { "en": "If your hand shakes, hold on to me.", "zh": "手抖就扶着我。" },
+          "text": {
+            "en": "If your hand shakes, hold on to me.",
+            "zh": "手抖就扶着我。"
+          },
           "action": "say",
           "next": "trust",
-          "reply": { "en": "Just for a second, then.", "zh": "那就……扶一下。" }
+          "reply": {
+            "en": "Just for a second, then.",
+            "zh": "那就……扶一下。"
+          }
         },
         {
           "id": "close2",
-          "text": { "en": "You don’t have to hold steady with me.", "zh": "在我面前，不用稳。" },
+          "text": {
+            "en": "You don’t have to hold steady with me.",
+            "zh": "在我面前，不用稳。"
+          },
           "action": "say",
           "next": "trust",
-          "reply": { "en": "Good. I’m tired of pretending.", "zh": "那就好。我也装累了。" }
+          "reply": {
+            "en": "Good. I’m tired of pretending.",
+            "zh": "那就好。我也装累了。"
+          }
         }
       ]
     },
     {
       "id": "trust",
       "stage": "confession",
-      "scene": { "en": "She sits beside the weights", "zh": "器械旁 · 灯光只落在她身上" },
+      "scene": {
+        "en": "She sits beside the weights",
+        "zh": "器械旁 · 灯光只落在她身上"
+      },
       "shotNote": "她在器械旁坐下，手垂在膝盖间，低头说完第一句后抬起眼睛，等你的回答。",
       "lines": [
-        { "en": "It’s not losing that scares me.", "zh": "我怕的不是输。" },
-        { "en": "It’s them seeing that I get scared too.", "zh": "是他们看见我也会怕。" },
-        { "en": "What about you?", "zh": "你呢？" },
-        { "en": "If you saw me scared, would you leave?", "zh": "你看见我怕，会走吗？" }
+        {
+          "en": "It’s not losing that scares me.",
+          "zh": "我怕的不是输。"
+        },
+        {
+          "en": "It’s them seeing that I get scared too.",
+          "zh": "是他们看见我也会怕。"
+        },
+        {
+          "en": "What about you?",
+          "zh": "你呢？"
+        },
+        {
+          "en": "If you saw me scared, would you leave?",
+          "zh": "你看见我怕，会走吗？"
+        }
       ],
-      "background": "avatar",
+      "background": "https://www.velora.black/portraits/story/odette-trust.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -85,30 +151,51 @@
       "options": [
         {
           "id": "trust1",
-          "text": { "en": "I’ll keep time. You can be scared.", "zh": "我计时，你怕你的。" },
+          "text": {
+            "en": "I’ll keep time. You can be scared.",
+            "zh": "我计时，你怕你的。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "Keep the watch, then. I’ll stay right here.", "zh": "那表就交给你了。我坐这儿。" }
+          "reply": {
+            "en": "Keep the watch, then. I’ll stay right here.",
+            "zh": "那表就交给你了。我坐这儿。"
+          }
         },
         {
           "id": "trust2",
-          "text": { "en": "Come closer if you’re scared. This minute is yours.", "zh": "怕就靠过来，这一分钟归你。" },
+          "text": {
+            "en": "Come closer if you’re scared. This minute is yours.",
+            "zh": "怕就靠过来，这一分钟归你。"
+          },
           "action": "say",
           "next": "meaning",
-          "reply": { "en": "All right. A little closer.", "zh": "好。那我再靠近一点。" }
+          "reply": {
+            "en": "All right. A little closer.",
+            "zh": "好。那我再靠近一点。"
+          }
         }
       ]
     },
     {
       "id": "meaning",
       "stage": "signal",
-      "scene": { "en": "She turns the watch face up", "zh": "她把秒表翻过来" },
+      "scene": {
+        "en": "She turns the watch face up",
+        "zh": "她把秒表翻过来"
+      },
       "shotNote": "两人手心里的秒表特写。她把表盘翻向你，指尖轻触两下。",
       "lines": [
-        { "en": "Tap the watch face twice.", "zh": "碰两下表盘。" },
-        { "en": "That’s our signal now. You choose what it means.", "zh": "以后这就是我们的暗号，含义你定。" }
+        {
+          "en": "Tap the watch face twice.",
+          "zh": "碰两下表盘。"
+        },
+        {
+          "en": "That’s our signal now. You choose what it means.",
+          "zh": "以后这就是我们的暗号，含义你定。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/odette-meaning.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -117,36 +204,60 @@
       "options": [
         {
           "id": "preset1",
-          "text": { "en": "You can let go now.", "zh": "现在可以放手了。" },
+          "text": {
+            "en": "You can let go now.",
+            "zh": "现在可以放手了。"
+          },
           "action": "miss",
           "next": "answer",
-          "reply": { "en": "I can finally unclench my hand.", "zh": "那我真的松手了。" }
+          "reply": {
+            "en": "I can finally unclench my hand.",
+            "zh": "那我真的松手了。"
+          }
         },
         {
           "id": "preset2",
-          "text": { "en": "I’ll keep time.", "zh": "我来计时。" },
+          "text": {
+            "en": "I’ll keep time.",
+            "zh": "我来计时。"
+          },
           "action": "stay",
           "next": "answer",
-          "reply": { "en": "You count. I’ll breathe.", "zh": "你来数，我就只管呼吸。" }
+          "reply": {
+            "en": "You count. I’ll breathe.",
+            "zh": "你来数，我就只管呼吸。"
+          }
         },
         {
           "id": "preset3",
-          "text": { "en": "Take a minute.", "zh": "给自己留一分钟。" },
+          "text": {
+            "en": "Take a minute.",
+            "zh": "给自己留一分钟。"
+          },
           "action": "tomorrow",
           "next": "answer",
-          "reply": { "en": "I’ll take it. Stay close.", "zh": "好，我歇一会儿。你别走远。" }
+          "reply": {
+            "en": "I’ll take it. Stay close.",
+            "zh": "好，我歇一会儿。你别走远。"
+          }
         }
       ]
     },
     {
       "id": "answer",
       "stage": "echo",
-      "scene": { "en": "Two taps · The second hand stops", "zh": "轻碰两下表盘 · 秒针停了" },
+      "scene": {
+        "en": "Two taps · The second hand stops",
+        "zh": "轻碰两下表盘 · 秒针停了"
+      },
       "shotNote": "她碰两下表盘，肩膀放松，靠在器械上冲你笑，额前碎发被汗水打湿。",
       "lines": [
-        { "en": "The clock’s stopped. This minute is yours.", "zh": "表停了。这一分钟归你。" }
+        {
+          "en": "The clock’s stopped. This minute is yours.",
+          "zh": "表停了。这一分钟归你。"
+        }
       ],
-      "background": "emotion:affectionate",
+      "background": "https://www.velora.black/portraits/story/odette-answer.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -154,25 +265,40 @@
       "isSignal": false,
       "options": [],
       "autoNext": "tomorrow",
-      "echo": { "en": "Tap, tap. “{signal}”", "zh": "嗒、嗒。「{signal}」" }
+      "echo": {
+        "en": "Tap, tap. “{signal}”",
+        "zh": "嗒、嗒。「{signal}」"
+      }
     },
     {
       "id": "tomorrow",
       "stage": "ending",
-      "scene": { "en": "Lights out · Just her voice", "zh": "灯灭了 · 只剩她的声音" },
+      "scene": {
+        "en": "Lights out · Just her voice",
+        "zh": "灯灭了 · 只剩她的声音"
+      },
       "shotNote": "她关掉最后一盏灯，黑暗里只有她的声音，表盘边缘反射一线微光。",
       "lines": [
-        { "en": "Be there for the livestream tomorrow.", "zh": "明天直播，你要在。" },
-        { "en": "If you hear me tap my watch, I’m looking for you.", "zh": "听见我碰表盘，就是我在找你。" }
+        {
+          "en": "Be there for the livestream tomorrow.",
+          "zh": "明天直播，你要在。"
+        },
+        {
+          "en": "If you hear me tap my watch, I’m looking for you.",
+          "zh": "听见我碰表盘，就是我在找你。"
+        }
       ],
-      "background": "emotion:night",
+      "background": "https://www.velora.black/portraits/story/odette-tomorrow.jpg",
       "layers": null,
       "voice": null,
       "video": null,
       "camera": true,
       "isSignal": false,
       "options": [],
-      "handoff": { "en": "Can’t sleep. …Stay with me one more minute?", "zh": "睡不着。……再陪我一分钟？" }
+      "handoff": {
+        "en": "Can’t sleep. …Stay with me one more minute?",
+        "zh": "睡不着。……再陪我一分钟？"
+      }
     }
   ]
 }
