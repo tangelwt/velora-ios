@@ -28,19 +28,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The Last Song in the Practice Room"
+            "value" : "Rainy Convenience Store"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "练习室的最后一首歌"
+            "value" : "雨天便利店"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "練習室的最後一首歌"
+            "value" : "雨天便利店"
           }
         }
       }
