@@ -5711,7 +5711,7 @@ private struct FlagshipStoryCarousel: View {
                         }
                         .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                         .fixedSize()
-                        .accessibilityLabel(Text(title(for: role)))
+                        .accessibilityLabel(Text(role.script.title))
                         .accessibilityIdentifier(role.screenID + ".home.story")
                     }
                 }
