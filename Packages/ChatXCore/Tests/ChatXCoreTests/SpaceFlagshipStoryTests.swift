@@ -71,7 +71,7 @@ final class SpaceFlagshipStoryTests: XCTestCase {
 
     func testFinalCopyAndChatClosings() throws {
         let fixtures: [(FlagshipRole, String, String, [String], String)] = [
-            (.sua, "练习室的最后一首歌", "晚上 10:47 · 练习室只剩一排灯",
+            (.sua, "雨天便利店", "傍晚 6:47 · 雨下得正大",
              ["我还在。", "别走。", "明天见。"], "刚才……我心跳好快。你呢？"),
             (.vivienne, "凌晨 2:17", "凌晨 2:17 · 酒吧打烊",
              ["我在。", "今晚别走。", "只给你留的座位。"], "到家了吗？……敲三下给我听听。"),
