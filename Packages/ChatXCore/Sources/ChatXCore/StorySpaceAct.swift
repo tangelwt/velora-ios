@@ -20,8 +20,8 @@ public struct StorySpaceAct: Codable, Sendable {
     }
 
     public struct Layers: Codable, Sendable {
-        public let background: String
-        public let person: String
+        public let background: String?
+        public let person: String?
     }
 
     public enum Stage: String, Codable, Sendable {
@@ -57,6 +57,7 @@ public struct StorySpaceAct: Codable, Sendable {
         public let lines: [Copy]
         public let options: [Option]
         public let background: String?
+        public let fallbackAsset: String?
         public let layers: Layers?
         public let voice: String?
         public let video: String?

@@ -37,6 +37,8 @@ final class StorySpaceMedia: ObservableObject {
     private var music: AVQueuePlayer?
     private var musicLoop: AVPlayerLooper?
     private var voice: AVPlayer?
+    private var musicLoad: Task<Void, Never>?
+    private var videoLoad: Task<Void, Never>?
     private var speaking: AnyCancellable?
     private var mix: StorySpaceAct.Mix?
 
@@ -44,21 +46,36 @@ final class StorySpaceMedia: ObservableObject {
         stop()
         self.mix = mix
         guard let url = StoryArtwork.url(mix?.bgm) else { return }
-        let player = AVQueuePlayer()
-        player.volume = mix?.gain(speaking: false) ?? 0
-        musicLoop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-        music = player
-        player.play()
+        musicLoad = Task { [weak self] in
+            guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
+            let player = AVQueuePlayer()
+            player.volume = mix?.gain(speaking: self.voice?.timeControlStatus == .playing) ?? 0
+            self.musicLoop = AVPlayerLooper(player: player, templateItem: item)
+            self.music = player
+            player.play()
+        }
+    }
+
+    // AVPlayerLooper needs a finite, playable duration. Never wait for remote
+    // metadata in the button handler or start a loop for an empty file.
+    private static func loopItem(_ url: URL) async -> AVPlayerItem? {
+        let asset = AVURLAsset(url: url)
+        guard let (playable, duration) = try? await asset.load(.isPlayable, .duration),
+              playable, duration.isNumeric, duration.seconds > 0, !Task.isCancelled else { return nil }
+        return AVPlayerItem(asset: asset)
     }
 
     func enter(_ node: StorySpaceAct.Node, playVoice: Bool) {
         stopNode()
         if let url = StoryArtwork.url(node.video) {
-            let player = AVQueuePlayer()
-            player.isMuted = true
-            videoLoop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-            video = player
-            player.play()
+            videoLoad = Task { [weak self] in
+                guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
+                let player = AVQueuePlayer()
+                player.isMuted = true
+                self.videoLoop = AVPlayerLooper(player: player, templateItem: item)
+                self.video = player
+                player.play()
+            }
         }
         guard playVoice, let url = StoryArtwork.url(node.voice) else { return }
         let player = AVPlayer(url: url)
@@ -74,6 +91,8 @@ final class StorySpaceMedia: ObservableObject {
     }
 
     private func stopNode() {
+        videoLoad?.cancel()
+        videoLoad = nil
         speaking?.cancel()
         speaking = nil
         voice?.pause()
@@ -86,6 +105,8 @@ final class StorySpaceMedia: ObservableObject {
     }
 
     func stop() {
+        musicLoad?.cancel()
+        musicLoad = nil
         stopNode()
         music?.pause()
         musicLoop?.disableLooping()
@@ -190,7 +211,8 @@ struct StorySpaceBackdrop: View {
             }
             // Reframe immediately even when no dedicated scene has arrived yet.
             let url = art.imageURL(node.background)
-            show(Shot(id: node.id, background: nil, person: nil, zoom: zoom))
+            let fallback = node.fallbackAsset.flatMap { UIImage(named: $0) }
+            show(Shot(id: node.id, background: fallback, person: nil, zoom: zoom))
             if let url, url != art.avatar, let image = await portrait(url), !Task.isCancelled {
                 show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
             }

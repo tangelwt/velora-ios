@@ -12,7 +12,7 @@ final class SpaceFlagshipStoryTests: XCTestCase {
             var version = try JSONSerialization.jsonObject(with: JSONEncoder().encode(act)) as! [String: Any]
             var bare = version["nodes"] as! [[String: Any]]
             for i in bare.indices {
-                for key in ["background", "layers", "voice", "video", "camera"] { bare[i][key] = nil }
+                for key in ["background", "fallbackAsset", "layers", "voice", "video", "camera"] { bare[i][key] = nil }
             }
             version["mix"] = nil
             version["nodes"] = bare
@@ -98,6 +98,10 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         XCTAssertNil(StorySpaceAct.secureURL("file:///private/irrelevant"))
         XCTAssertNil(StorySpaceAct.secureURL("http://example.invalid/line"))
         XCTAssertNil(StorySpaceAct.secureURL(nil))
+        nodes[1]["layers"] = ["background": "emotion:night"]
+        raw["nodes"] = nodes
+        let partial = try StorySpaceAct.decode(JSONSerialization.data(withJSONObject: raw), for: .odette)
+        XCTAssertNil(partial.nodes[1].layers?.person)
         nodes[1]["id"] = "duplicate-or-missing"
         raw["nodes"] = nodes
         let broken = try JSONSerialization.data(withJSONObject: raw)

@@ -83,6 +83,7 @@
         { "en": "Tomorrow I'll sing again. Will you be here?", "zh": "明天我想再唱一次。你来吗？" }
       ],
       "background": "emotion:affectionate",
+      "fallbackAsset": "vivienne_after_closing",
       "layers": null,
       "voice": null,
       "video": null,
