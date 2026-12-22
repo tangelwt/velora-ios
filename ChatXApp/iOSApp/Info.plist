@@ -45,6 +45,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
 	</dict>
+	<key>NSMotionUsageDescription</key>
+	<string>Velora uses device tilt for depth in story scenes when motion is enabled.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Velora uses the microphone only when you start voice chat or voice input.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

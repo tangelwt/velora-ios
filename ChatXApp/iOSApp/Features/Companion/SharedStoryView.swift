@@ -1,201 +1,262 @@
 import SwiftUI
 import ChatXCore
 
-struct SharedStoryView: View {
-    let role: FlagshipRole
-    let story: SharedStory
-    private var script: FlagshipScript { role.script }
-    let savedSignal: String?
-    let saveSignal: (String, SharedStory.SignalOption) -> Void
-    let choose: (SharedStory.Branch) -> Void
-    let finish: (SharedStory.Boundary) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var pendingEnding: SharedStory.Boundary?
-    @State private var writingSignal = false
-    @State private var customSignal = ""
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if story.completedAt != nil {
-                        ending
-                    } else if let branch = story.branch {
-                        secondAct(branch)
-                    } else {
-                        firstAct
-                    }
-                }
-                .frame(maxWidth: 540, alignment: .leading)
-                .padding(20)
-                .frame(maxWidth: .infinity)
-            }
-            .id(story.completedAt != nil ? "ending" : story.branch?.rawValue ?? "opening")
-            .navigationTitle(script.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .preferredColorScheme(.dark)
-        .accessibilityIdentifier(role.screenID + ".story")
-    }
-
-    private var firstAct: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(script.opening).font(.title2.bold())
-            if role == .vivienne {
-                Image("vivienne_after_closing")
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(.rect(cornerRadius: 16))
-                    .accessibilityLabel(Text("Two glasses on the counter of a closed wine bar."))
-            }
-            Text(script.setup)
-            Text(script.secret)
-            if let savedSignal {
-                Text(role.payoff(savedSignal)).fontWeight(.medium)
-            }
-            if savedSignal != nil || story.signalChosenAt == nil { signalChoices }
-            if story.signalChosenAt != nil {
-                Divider()
-                Text(script.question).font(.headline)
-                option(script.publicChoice, id: role.screenID + ".branch.public") {
-                    choose(.duringService)
-                }
-                option(script.privateChoice, id: role.screenID + ".branch.private") {
-                    choose(.afterClosing)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var signalChoices: some View {
-        if savedSignal == nil {
-            Text(script.prompt).font(.headline)
-            signalInputs
-        } else {
-            DisclosureGroup("Change the meaning", isExpanded: $writingSignal) {
-                signalInputs.padding(.top, 12)
-            }
-        }
-    }
-
-    private var signalInputs: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            signalOption(script.first, option: .miss)
-            signalOption(script.second, option: .stay)
-            signalOption(script.third, option: .tomorrow)
-            TextField("Write your own meaning", text: $customSignal, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...3)
-                .accessibilityIdentifier(role.screenID + ".signal.custom")
-            Button("Set our signal") {
-                saveSignal(customSignal, .custom)
-                writingSignal = false
-            }
-            .disabled(SharedStory.signal(customSignal, role: role) == nil)
-            Text("80 characters or fewer.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func signalOption(_ label: String, option choice: SharedStory.SignalOption) -> some View {
-        option(label, id: role.screenID + ".signal.\(choice.rawValue)") {
-            saveSignal(label, choice)
-            writingSignal = false
-        }
-    }
-
-    private func secondAct(_ branch: SharedStory.Branch) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            let inPublic = branch == .duringService
-            Text(inPublic ? script.publicTitle : script.privateTitle).font(.title2.bold())
-            Text(inPublic ? script.publicScene : script.privateScene)
-            Text(inPublic ? script.publicChange : script.privateChange)
-            Divider()
-            Text("Where should the signal belong?").font(.headline)
-            option(script.shared, id: role.screenID + ".boundary.shared", busy: pendingEnding == .shared) {
-                selectEnding(.shared)
-            }
-            option(script.quiet, id: role.screenID + ".boundary.private", busy: pendingEnding == .afterClosing) {
-                selectEnding(.afterClosing)
-            }
-        }
-    }
-
-    private func selectEnding(_ boundary: SharedStory.Boundary) {
-        guard pendingEnding == nil else { return }
-        pendingEnding = boundary
-        // End the tap handler before entering the existing main-context save.
-        Task { @MainActor in
-            defer { pendingEnding = nil }
-            finish(boundary)
-        }
-    }
-
-    private var ending: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            let inPublic = story.branch == .duringService
-            Text(inPublic ? script.publicEnd : script.privateEnd).font(.title2.bold())
-            Text(inPublic ? script.publicResult : script.privateResult)
-            if savedSignal != nil {
-                Text("A few days later").font(.headline)
-                Text(script.hint).foregroundStyle(.secondary)
-            }
-            Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
-        }
-    }
-
-    private func option(_ title: String, id: String, busy: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).frame(maxWidth: .infinity, alignment: .leading)
-                if busy {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "chevron.right").font(.caption)
-                }
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 8)
-        }
-        .buttonStyle(.bordered)
-        .disabled(pendingEnding != nil)
-        .accessibilityIdentifier(id)
-    }
+struct StoryLine: Identifiable, Sendable {
+    let id = UUID()
+    let user: Bool
+    let text: String
 }
 
-struct SharedStorySheet: View {
-    let account: String
-    let companion: CompanionProfile
-    @State private var pilot = SharedStoryPilot.shared
-    @State private var saveFailed = false
+/// The host owns persistence and chat calls. A typed conversation never selects a branch.
+struct SharedStoryView: View {
+    typealias Node = StorySpaceAct.Node
+    typealias Option = StorySpaceAct.Option
+    let role: FlagshipRole
+    let act: StorySpaceAct
+    let initial: Node
+    let artwork: StoryArtwork
+    let commit: (Option, String, Bool) throws -> Void
+    let reply: @MainActor (String, [StoryLine], String) async -> String?
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @AppStorage("velora.storySpace.cameraMotion") private var cameraMotion = true
+    @StateObject private var media = StorySpaceMedia()
+    @State private var selected: Node?
+    @State private var bubbles: [StoryLine] = []
+    @State private var upcoming: [String]?
+    @State private var ready = false
+    @State private var draft = ""
+    @State private var writingSignal = false
+    @State private var pending: StoryLine?
+    @State private var notice: String?
+    @FocusState private var focused: Bool
+
+    private var node: Node { selected ?? initial }
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
+    private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
 
     var body: some View {
-        if let role = companion.flagship, pilot.canPlay(companion, account: account) {
-            let story = pilot.story(for: account, role: role)
-            let signal = pilot.signal(for: account, companion: companion)
-            SharedStoryView(role: role, story: story, savedSignal: signal?.value) { text, option in
-                do { try pilot.saveSignal(text, option: option, companion: companion, account: account) }
-                catch { saveFailed = true }
-            } choose: { branch in
-                pilot.choose(branch, companion: companion, account: account)
-            } finish: { boundary in
-                do { try pilot.finish(boundary, companion: companion, account: account) }
-                catch { saveFailed = true }
+        VStack(spacing: 10) {
+            header
+            transcript
+            if ready && !focused && !writingSignal { choices }
+            if let notice {
+                Text(notice).font(.footnote).multilineTextAlignment(.center)
+                    .padding(6).background(.black.opacity(0.5), in: Capsule())
             }
-            .alert("Couldn't save changes on this device.", isPresented: $saveFailed) {
-                Button("OK", role: .cancel) {}
-            }
-        } else {
-            Color.clear.onAppear { dismiss() }
+            composer
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            StorySpaceBackdrop(node: node, art: artwork, video: media.video,
+                               moving: cameraMotion && phase == .active)
+                .ignoresSafeArea(.keyboard)
+        }
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
+        .accessibilityIdentifier(role.screenID + ".story")
+        .task(id: node.id) { await present(node) }
+        .task(id: pending?.id) { if let pending { await respond(to: pending) } }
+        .onChange(of: phase, initial: true) { _, state in
+            guard state == .active else { media.stop(); return }
+            media.start(act.mix)
+            media.enter(node, playVoice: false)
+        }
+        .onDisappear { media.stop() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.backward").glassCircleButton()
+            }
+            .accessibilityLabel("Back")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(role.script.title).font(.headline).lineLimit(1)
+                Text(node.scene.text(chinese: zh)).font(.caption).lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .shadow(radius: 4)
+            Spacer(minLength: 0)
+            Button { cameraMotion.toggle() } label: {
+                Image(systemName: cameraMotion && !reduced ? "video" : "video.slash").glassCircleButton()
+            }
+            .accessibilityLabel(zh ? "运镜和视差" : "Camera movement and parallax")
+            .accessibilityValue(cameraMotion && !reduced ? (zh ? "开" : "On") : (zh ? "关" : "Off"))
+            .disabled(reduced)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 9) {
+                    ForEach(bubbles) { line in
+                        Text(verbatim: line.text)
+                            .font(.body)
+                            .padding(.horizontal, 15).padding(.vertical, 10)
+                            .background(line.user ? Color.pink.opacity(0.60) : Color.black.opacity(0.52),
+                                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .frame(maxWidth: 340, alignment: line.user ? .trailing : .leading)
+                            .padding(line.user ? .leading : .trailing, 36)
+                            .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
+                            .transition(.opacity.combined(with: .offset(y: reduced ? 0 : 6)))
+                    }
+                    if pending != nil {
+                        ProgressView().tint(.white).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Color.clear.frame(height: 1).id("tail")
+                }
+                .padding(.vertical, 5)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .contentShape(Rectangle())
+            .onTapGesture { focused = false }
+            .onChange(of: bubbles.last?.id) { _, _ in
+                withAnimation(animation) { proxy.scrollTo("tail", anchor: .bottom) }
+            }
+        }
+    }
+
+    private var choices: some View {
+        VStack(spacing: 7) {
+            ForEach(node.options) { option in
+                Button { advance(option) } label: {
+                    Text(option.text.text(chinese: zh))
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(.black.opacity(0.46), in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.38), lineWidth: 1))
+                }
+                .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
+            }
+            if node.stage == .ending {
+                Button(zh ? "离开空间" : "Leave this moment") { dismiss() }
+                    .font(.subheadline.bold()).frame(minHeight: 44)
+            }
+        }
+        .buttonStyle(.plain)
+        .transition(.opacity)
+    }
+
+    private var composer: some View {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enabled = ready && pending == nil && (writingSignal
+            ? StorySpaceAct.shortSignal(draft) != nil : !trimmed.isEmpty)
+        return VStack(alignment: .trailing, spacing: 5) {
+            if node.isSignal && ready {
+                Button {
+                    writingSignal.toggle()
+                    focused = writingSignal
+                    notice = nil
+                } label: {
+                    Label(writingSignal ? (zh ? "取消暗号" : "Cancel signal") : (zh ? "自定暗号" : "Set a signal"),
+                          systemImage: writingSignal ? "xmark" : "pencil")
+                        .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 40)
+                        .background(.black.opacity(0.38), in: Capsule())
+                }
+                .disabled(pending != nil)
+            }
+            HStack(spacing: 8) {
+                TextField(writingSignal ? (zh ? "暗号的含义" : "Signal meaning") : (zh ? "说点什么…" : "Say something…"),
+                          text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
+                    .disabled(pending != nil)
+                if writingSignal {
+                    Text("\(trimmed.count)/20").font(.caption)
+                        .foregroundStyle(trimmed.count > 20 ? Color.red : Color.white)
+                }
+                Button { send() } label: {
+                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(.black)
+                        .frame(width: 36, height: 36).background(.white, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
+                }
+                .accessibilityLabel("Send")
+                .disabled(!enabled).opacity(enabled ? 1 : 0.42)
+            }
+            .padding(.leading, 16).padding(.trailing, 3)
+            .modifier(VeloraControlGlass(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func advance(_ option: Option, custom: String? = nil) {
+        guard ready, node.options.contains(where: { $0.id == option.id }),
+              let target = act.node(option.next) else { return }
+        let text = custom ?? option.text.text(chinese: zh)
+        do { try commit(option, text, custom != nil) }
+        catch {
+            notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
+            return
+        }
+        focused = false
+        notice = nil
+        pending = nil
+        writingSignal = false
+        draft = ""
+        ready = false
+        let signal = node.isSignal ? text : nil
+        let reply = custom == nil ? option.reply?.text(chinese: zh) : nil
+        upcoming = [reply].compactMap { $0 } + target.spokenLines(chinese: zh, immediateSignal: signal)
+        withAnimation(animation) {
+            bubbles = [StoryLine(user: true, text: text)]
+            selected = target
+        }
+        if phase == .active { media.enter(target, playVoice: true) }
+    }
+
+    private func present(_ scene: Node) async {
+        let lines = upcoming ?? scene.spokenLines(chinese: zh)
+        upcoming = nil
+        for (index, line) in lines.enumerated() {
+            if !reduced {
+                do { try await Task.sleep(for: .milliseconds(index == 0 ? 180 : 690)) }
+                catch { return }
+            }
+            guard !Task.isCancelled, scene.id == node.id else { return }
+            withAnimation(animation) { bubbles.append(StoryLine(user: false, text: line)) }
+        }
+        withAnimation(animation) { ready = true }
+    }
+
+    private func send() {
+        guard ready, pending == nil else { return }
+        if writingSignal {
+            if let text = StorySpaceAct.shortSignal(draft), let option = node.options.first {
+                advance(option, custom: text)
+            }
+            return
+        }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        notice = nil
+        focused = false
+        draft = ""
+        let line = StoryLine(user: true, text: text)
+        bubbles.append(line)
+        pending = line
+    }
+
+    private func respond(to sent: StoryLine) async {
+        let history = Array(bubbles.dropLast().suffix(12))
+        let result = await reply(sent.text, history, node.scene.text(chinese: zh))
+        guard !Task.isCancelled, pending?.id == sent.id else { return }
+        pending = nil
+        guard let result, !result.isEmpty else {
+            bubbles.removeAll { $0.id == sent.id }
+            draft = sent.text
+            notice = zh ? "暂时没收到回复，可以重试或继续选台词。" : "No reply yet. Retry or pick a line to continue."
+            return
+        }
+        withAnimation(animation) { bubbles.append(StoryLine(user: false, text: result)) }
     }
 }

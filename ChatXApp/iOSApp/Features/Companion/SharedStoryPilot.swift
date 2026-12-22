@@ -12,6 +12,7 @@ final class SharedStoryPilot {
     private struct State: Codable {
         var story: SharedStory
         var visit: SharedStoryVisit?
+        var spaceNode: String?
     }
 
     enum Entry: String {
@@ -55,6 +56,37 @@ final class SharedStoryPilot {
         save(state, role: role)
         VeloraAnalytics.story(role, .started, ["entry": entry.rawValue])
     }
+
+    func currentNode(in act: StorySpaceAct, account: String, role: FlagshipRole) -> StorySpaceAct.Node? {
+        guard AccountLocalCache.isStillCurrent(account), act.storyID == role.storyID else { return nil }
+        let current = state(for: account, role: role)
+        return act.resume(current.story, position: current.spaceNode)
+    }
+
+    func advance(in act: StorySpaceAct, option: StorySpaceAct.Option, text: String, custom: Bool,
+                 companion: CompanionProfile, account: String) throws {
+        guard let role = companion.flagship,
+              let node = currentNode(in: act, account: account, role: role),
+              node.options.contains(where: { $0.id == option.id && $0.next == option.next && $0.action == option.action }),
+              !custom || node.isSignal else { throw SaveError.unavailable }
+        switch option.action {
+        case .say: break
+        case .miss, .stay, .tomorrow:
+            guard let value = StorySpaceAct.shortSignal(text), let preset = option.action.preset else {
+                throw SaveError.unavailable
+            }
+            try saveSignal(value, option: custom ? .custom : preset, companion: companion, account: account)
+        case .perform, .privateShow:
+            choose(option.action == .perform ? .duringService : .afterClosing, companion: companion, account: account)
+        case .share, .quiet:
+            try finish(option.action == .share ? .shared : .afterClosing, companion: companion, account: account)
+        }
+        guard AccountLocalCache.isStillCurrent(account) else { throw SaveError.unavailable }
+        var updated = state(for: account, role: role)
+        updated.spaceNode = option.next
+        save(updated, role: role)
+    }
+
 
     func saveSignal(_ value: String, option: SharedStory.SignalOption, companion: CompanionProfile, account: String) throws {
         guard let role = companion.flagship, canPlay(companion, account: account),

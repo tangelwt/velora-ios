@@ -1,0 +1,206 @@
+{
+  "storyID": "vivienne_217",
+  "version": 1,
+  "start": "arrival",
+  "mix": {
+    "bgm": null,
+    "volume": 0.16,
+    "duckRatio": 0.22
+  },
+  "nodes": [
+    {
+      "id": "arrival",
+      "stage": "opening",
+      "scene": { "en": "2:17 A.M. · A locked jazz bar", "zh": "凌晨 2:17 · 打烊的酒吧" },
+      "lines": [
+        { "en": "You came. I poured you a second glass.", "zh": "你来了。第二杯是给你的。" },
+        { "en": "I only do that before I tell the truth.", "zh": "只有准备说真话，我才会倒第二杯。" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "say0",
+          "text": { "en": "I'm listening.", "zh": "我在听。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Okay. Don't laugh.", "zh": "说好了，不许笑。" }
+        },
+        {
+          "id": "say1",
+          "text": { "en": "Then sit beside me.", "zh": "那就坐我旁边。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Scoot over a little.", "zh": "给我挪点位置。" }
+        }
+      ]
+    },
+    {
+      "id": "meaning",
+      "stage": "signal",
+      "scene": { "en": "By the side door · One light left", "zh": "侧门边 · 只留了一盏灯" },
+      "lines": [
+        { "en": "The piano was never broken. I used to sing jazz.", "zh": "钢琴没坏。以前唱爵士的那个人，是我。" },
+        { "en": "If I knock three times on this door, what am I saying?", "zh": "要是我在这扇门上敲三下，我在说什么？" }
+      ],
+      "background": "avatar",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": true,
+      "options": [
+        {
+          "id": "miss",
+          "text": { "en": "I miss you.", "zh": "我想你了。" },
+          "action": "miss",
+          "next": "answer"
+        },
+        {
+          "id": "stay",
+          "text": { "en": "Stay a bit longer.", "zh": "再陪我一会儿。" },
+          "action": "stay",
+          "next": "answer"
+        },
+        {
+          "id": "tomorrow",
+          "text": { "en": "Same seat tomorrow?", "zh": "明天还坐这儿？" },
+          "action": "tomorrow",
+          "next": "answer"
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "stage": "route",
+      "scene": { "en": "Three soft knocks · She opens the door", "zh": "三声轻叩 · 她打开门" },
+      "lines": [
+        { "en": "I wanted to say it once with just you here.", "zh": "趁这里只有你，我想先说一次。" },
+        { "en": "Tomorrow I'll sing again. Will you be here?", "zh": "明天我想再唱一次。你来吗？" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "echo": { "en": "Knock, knock, knock. “{signal}”", "zh": "咚、咚、咚。「{signal}」" },
+      "options": [
+        {
+          "id": "perform",
+          "text": { "en": "I'll sit in the front row.", "zh": "我坐第一排。" },
+          "action": "perform",
+          "next": "public"
+        },
+        {
+          "id": "privateShow",
+          "text": { "en": "I'll wait until closing.", "zh": "我等你打烊。" },
+          "action": "privateShow",
+          "next": "private"
+        }
+      ]
+    },
+    {
+      "id": "public",
+      "stage": "boundary",
+      "branch": "during_service",
+      "scene": { "en": "Friday · A full house", "zh": "周五 · 满座" },
+      "lines": [
+        { "en": "I nearly missed that first note.", "zh": "第一个音差点没唱出来。" },
+        { "en": "Then I saw you in the front row.", "zh": "然后我看见你坐在第一排。" }
+      ],
+      "background": "emotion:familiar",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "share",
+          "text": { "en": "Knock anytime. I'll answer.", "zh": "随时敲，我会回应。" },
+          "action": "share",
+          "next": "publicEnd",
+          "reply": { "en": "Deal. Even with a full house.", "zh": "说定了。满座也算。" }
+        },
+        {
+          "id": "quiet",
+          "text": { "en": "Only after closing.", "zh": "只在打烊后，好吗？" },
+          "action": "quiet",
+          "next": "publicEnd",
+          "reply": { "en": "Just us, after closing.", "zh": "好，打烊后，只有我们。" }
+        }
+      ]
+    },
+    {
+      "id": "publicEnd",
+      "stage": "ending",
+      "branch": "during_service",
+      "scene": { "en": "One more song", "zh": "再唱一首" },
+      "lines": [
+        { "en": "They asked if I'd sing next Friday.", "zh": "他们问我下周五还唱不唱。" },
+        { "en": "I said maybe. I've already picked your song.", "zh": "我说也许。其实给你唱的歌都选好了。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": []
+    },
+    {
+      "id": "private",
+      "stage": "boundary",
+      "branch": "after_closing",
+      "scene": { "en": "After closing · The last chair", "zh": "打烊后 · 最后一把椅子" },
+      "lines": [
+        { "en": "Two years, and you're the first to hear this.", "zh": "两年了，你是第一个听见这首歌的人。" },
+        { "en": "I left the mistakes in. Can you tell?", "zh": "我没把唱错的地方藏起来。听出来了吗？" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "share",
+          "text": { "en": "Knock anytime. I'll answer.", "zh": "随时敲，我会回应。" },
+          "action": "share",
+          "next": "privateEnd",
+          "reply": { "en": "Deal. Even with a full house.", "zh": "说定了。满座也算。" }
+        },
+        {
+          "id": "quiet",
+          "text": { "en": "Only after closing.", "zh": "只在打烊后，好吗？" },
+          "action": "quiet",
+          "next": "privateEnd",
+          "reply": { "en": "Just us, after closing.", "zh": "好，打烊后，只有我们。" }
+        }
+      ]
+    },
+    {
+      "id": "privateEnd",
+      "stage": "ending",
+      "branch": "after_closing",
+      "scene": { "en": "The unfinished song", "zh": "没写完的歌" },
+      "lines": [
+        { "en": "There's still a verse missing.", "zh": "还差一段词。" },
+        { "en": "Leave your glass here. Come finish it with me.", "zh": "杯子就放这儿。下次来陪我写完。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": []
+    }
+  ]
+}

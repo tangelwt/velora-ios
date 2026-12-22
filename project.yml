@@ -156,6 +156,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
+        NSMotionUsageDescription: "Velora uses device tilt for depth in story scenes when motion is enabled."
         NSMicrophoneUsageDescription: "Velora uses the microphone only when you start voice chat or voice input."
         NSSpeechRecognitionUsageDescription: "Velora uses speech recognition to turn your voice into chat text."
         NSPhotoLibraryAddUsageDescription: "Velora needs permission to save generated images or videos to your photo library."

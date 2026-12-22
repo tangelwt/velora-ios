@@ -38,15 +38,18 @@ struct FlagshipFixture: App {
             } else if screen == "-Surfaces" {
                 VStack(spacing: 40) {
                     FlagshipStoryCarousel(
+                        runtime: VeloraRuntimeState(),
                         cards: CompanionProfile.officialDiscover.filter { $0.flagship != nil }.map { DiscoverCardEntry(profile: $0) },
                         active: false, onChat: { _ in }, isSaved: { _ in false }, onToggleSaved: { _ in }
                     )
                     SharedMemoryBanner(namespace: "fixture", open: {})
                 }
                 .preferredColorScheme(.dark)
-            } else {
-                SharedStoryView(role: role, story: story, savedSignal: story.signalChosenAt == nil ? nil : role.script.first,
-                                saveSignal: { _, _ in }, choose: { _ in }, finish: { _ in })
+            } else if let act = try? StorySpaceAct.load(for: role),
+                      let initial = act.resume(story, position: nil) {
+                SharedStoryView(role: role, act: act, initial: initial,
+                                artwork: StoryArtwork(seed: "velora_" + role.rawValue),
+                                commit: { _, _, _ in }, reply: { _, _, _ in nil })
             }
         }
         .modelContainer(store)

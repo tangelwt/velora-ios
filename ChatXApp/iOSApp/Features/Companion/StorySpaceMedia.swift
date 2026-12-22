@@ -1,0 +1,253 @@
+import AVFoundation
+import ChatXCore
+import Combine
+import CoreMotion
+import SwiftUI
+import UIKit
+
+struct StoryArtwork: Equatable {
+    var avatar: URL?
+    var seed: String?
+    var photos: [String: String] = [:]
+
+    func imageURL(_ reference: String?) -> URL? {
+        guard let reference else { return nil }
+        if reference == "avatar" { return avatar }
+        if reference.hasPrefix("emotion:") {
+            return StorySpaceAct.secureURL(photos[String(reference.dropFirst(8))])
+        }
+        return Self.url(reference)
+    }
+
+    static func url(_ reference: String?) -> URL? {
+        guard let reference else { return nil }
+        if reference.hasPrefix("bundle:") {
+            let name = String(reference.dropFirst(7))
+            guard !name.isEmpty, !name.contains("/"), !name.contains("..") else { return nil }
+            return Bundle.main.url(forResource: name, withExtension: nil)
+        }
+        return StorySpaceAct.secureURL(reference)
+    }
+}
+
+@MainActor
+final class StorySpaceMedia: ObservableObject {
+    @Published private(set) var video: AVQueuePlayer?
+    private var videoLoop: AVPlayerLooper?
+    private var music: AVQueuePlayer?
+    private var musicLoop: AVPlayerLooper?
+    private var voice: AVPlayer?
+    private var speaking: AnyCancellable?
+    private var mix: StorySpaceAct.Mix?
+
+    func start(_ mix: StorySpaceAct.Mix?) {
+        stop()
+        self.mix = mix
+        guard let url = StoryArtwork.url(mix?.bgm) else { return }
+        let player = AVQueuePlayer()
+        player.volume = mix?.gain(speaking: false) ?? 0
+        musicLoop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        music = player
+        player.play()
+    }
+
+    func enter(_ node: StorySpaceAct.Node, playVoice: Bool) {
+        stopNode()
+        if let url = StoryArtwork.url(node.video) {
+            let player = AVQueuePlayer()
+            player.isMuted = true
+            videoLoop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            video = player
+            player.play()
+        }
+        guard playVoice, let url = StoryArtwork.url(node.voice) else { return }
+        let player = AVPlayer(url: url)
+        voice = player
+        // Playback status covers end, stall, failure and interruption, even for streams.
+        speaking = player.publisher(for: \.timeControlStatus).sink { [weak self, weak player] _ in
+            Task { @MainActor [weak self, weak player] in
+                guard let self, let player, self.voice === player else { return }
+                self.music?.volume = self.mix?.gain(speaking: player.timeControlStatus == .playing) ?? 0
+            }
+        }
+        player.play()
+    }
+
+    private func stopNode() {
+        speaking?.cancel()
+        speaking = nil
+        voice?.pause()
+        voice = nil
+        music?.volume = mix?.gain(speaking: false) ?? 0
+        video?.pause()
+        videoLoop?.disableLooping()
+        videoLoop = nil
+        video = nil
+    }
+
+    func stop() {
+        stopNode()
+        music?.pause()
+        musicLoop?.disableLooping()
+        musicLoop = nil
+        music = nil
+    }
+}
+
+private struct StoryVideo: UIViewRepresentable {
+    final class Surface: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+        var readiness: AnyCancellable?
+    }
+    let player: AVPlayer
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.isUserInteractionEnabled = false
+        view.playerLayer.videoGravity = .resizeAspectFill
+        return view
+    }
+    func updateUIView(_ view: Surface, context: Context) {
+        guard view.playerLayer.player !== player else { return }
+        view.alpha = 0
+        view.playerLayer.player = player
+        view.readiness = view.playerLayer.publisher(for: \.isReadyForDisplay).sink { [weak view] _ in
+            Task { @MainActor [weak view] in
+                guard let view else { return }
+                view.alpha = view.playerLayer.isReadyForDisplay ? 1 : 0
+            }
+        }
+    }
+    static func dismantleUIView(_ view: Surface, coordinator: ()) {
+        view.readiness = nil
+        view.playerLayer.player = nil
+    }
+}
+
+/// Images reuse the app's catalog files, coalesced requests and downsampled portrait cache.
+/// Keep the real avatar behind optional layers until *both* halves have decoded.
+struct StorySpaceBackdrop: View {
+    let node: StorySpaceAct.Node
+    let art: StoryArtwork
+    let video: AVPlayer?
+    let moving: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var avatar: UIImage?
+    @State private var shot: Shot?
+    @State private var motion = CMMotionManager()
+
+    private struct Shot {
+        let id: String
+        let background: UIImage?
+        let person: UIImage?
+        let zoom: CGFloat
+    }
+
+    private struct Request: Equatable {
+        let nodeID: String
+        let art: StoryArtwork
+    }
+
+    private var parallax: Bool { moving && !reduced && shot?.person != nil }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.22, green: 0.13, blue: 0.29), .black],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let shot {
+                    frame(shot, size: proxy.size)
+                        .id(shot.id)
+                        .transition(.opacity)
+                }
+                if let video {
+                    StoryVideo(player: video).id(ObjectIdentifier(video))
+                }
+                LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0),
+                                       .init(color: .clear, location: 0.30),
+                                       .init(color: .black.opacity(0.64), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: art.avatar) {
+            if let seed = art.seed { avatar = UIImage(named: seed) }
+            if let image = await portrait(art.avatar), !Task.isCancelled {
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.35)) { avatar = image }
+            }
+        }
+        .task(id: Request(nodeID: node.id, art: art)) {
+            let zoom: CGFloat = switch node.stage {
+            case .opening: 1
+            case .signal: 1.08
+            case .route: 1.18
+            case .boundary: 1.02
+            case .ending: 1.12
+            }
+            // Reframe immediately even when no dedicated scene has arrived yet.
+            let url = art.imageURL(node.background)
+            show(Shot(id: node.id, background: nil, person: nil, zoom: zoom))
+            if let url, url != art.avatar, let image = await portrait(url), !Task.isCancelled {
+                show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+            }
+            if let layers = node.layers, let back = art.imageURL(layers.background),
+               let front = art.imageURL(layers.person), !Task.isCancelled,
+               let bg = await portrait(back), !Task.isCancelled,
+               let person = await portrait(front), !Task.isCancelled {
+                show(Shot(id: node.id + ".layers", background: bg, person: person, zoom: 1))
+            }
+        }
+        .onChange(of: parallax, initial: true) { _, enabled in
+            if enabled && motion.isDeviceMotionAvailable {
+                motion.deviceMotionUpdateInterval = 1.0 / 30
+                motion.startDeviceMotionUpdates()
+            } else { motion.stopDeviceMotionUpdates() }
+        }
+        .onDisappear { motion.stopDeviceMotionUpdates() }
+    }
+
+    private func show(_ newShot: Shot) {
+        withAnimation(reduced ? nil : .easeInOut(duration: 0.5)) { shot = newShot }
+    }
+
+    @MainActor
+    private func portrait(_ url: URL?) async -> UIImage? {
+        guard let url else { return nil }
+        let cache = PublicAvatarImageCache.shared
+        if let cached = cache.cachedPortrait(url) { return cached }
+        if url.isFileURL { return await cache.portrait(for: url) }
+        guard let fallback = await cache.image(for: url), !Task.isCancelled else { return nil }
+        return await cache.portrait(for: url) ?? fallback
+    }
+
+    private func frame(_ shot: Shot, size: CGSize) -> some View {
+        let animate = moving && !reduced && node.camera != false
+        return TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate && !parallax)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate / 7
+            let pan = animate ? CGFloat(sin(phase)) * 6 : 0
+            let push = animate ? CGFloat(1 - cos(phase)) * 0.02 : 0
+            let gravity = parallax ? motion.deviceMotion?.gravity : nil
+            let dx = CGFloat(gravity?.x ?? 0) * 11
+            let dy = CGFloat(gravity?.z ?? 0) * 9
+            ZStack {
+                if let image = shot.background ?? avatar {
+                    plane(image, size: size).offset(x: pan - dx, y: -dy)
+                }
+                if let person = shot.person {
+                    plane(person, size: size).offset(x: pan + dx, y: dy)
+                }
+            }
+            .scaleEffect(shot.zoom + push)
+        }
+    }
+
+    private func plane(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: size.width + 42, height: size.height + 42)
+            .clipped()
+    }
+}

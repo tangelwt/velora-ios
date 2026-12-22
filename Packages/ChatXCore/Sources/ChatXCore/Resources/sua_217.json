@@ -1,0 +1,206 @@
+{
+  "storyID": "sua_217",
+  "version": 1,
+  "start": "arrival",
+  "mix": {
+    "bgm": null,
+    "volume": 0.16,
+    "duckRatio": 0.22
+  },
+  "nodes": [
+    {
+      "id": "arrival",
+      "stage": "opening",
+      "scene": { "en": "2:17 A.M. · Concert eve", "zh": "凌晨 2:17 · 演唱会前夜" },
+      "lines": [
+        { "en": "The stylist's gone. Quick, look.", "zh": "造型师走了。快看。" },
+        { "en": "Remember this crooked little hairpin?", "zh": "还记得这枚歪掉的小发夹吗？" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "say0",
+          "text": { "en": "Your lucky one?", "zh": "你的幸运发夹？" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "You remembered!", "zh": "你竟然记得！" }
+        },
+        {
+          "id": "say1",
+          "text": { "en": "Wear it tomorrow.", "zh": "明天就戴它吧。" },
+          "action": "say",
+          "next": "meaning",
+          "reply": { "en": "Even with that bent star? Okay.", "zh": "星星都歪了呢。好，就戴它。" }
+        }
+      ]
+    },
+    {
+      "id": "meaning",
+      "stage": "signal",
+      "scene": { "en": "Dressing room · Sixteen bulbs", "zh": "化妆间 · 十六盏灯" },
+      "lines": [
+        { "en": "Forty thousand people get the chorus tomorrow.", "zh": "明天，副歌要唱给四万人听。" },
+        { "en": "Three taps on my pin. Half a beat for you. What does it mean?", "zh": "我轻敲三下发夹，给你留半拍。它代表什么？" }
+      ],
+      "background": "avatar",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": true,
+      "options": [
+        {
+          "id": "miss",
+          "text": { "en": "I'm right here.", "zh": "我就在这儿。" },
+          "action": "miss",
+          "next": "answer"
+        },
+        {
+          "id": "stay",
+          "text": { "en": "Breathe with me.", "zh": "跟我一起呼吸。" },
+          "action": "stay",
+          "next": "answer"
+        },
+        {
+          "id": "tomorrow",
+          "text": { "en": "One note for me.", "zh": "留一个音给我。" },
+          "action": "tomorrow",
+          "next": "answer"
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "stage": "route",
+      "scene": { "en": "A tiny star catches the light", "zh": "发夹上的小星星亮了一下" },
+      "lines": [
+        { "en": "That half beat felt like you were here.", "zh": "刚才那半拍，好像你真的在。" },
+        { "en": "When do you want to hear it again?", "zh": "下次，想什么时候听？" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "echo": { "en": "Tap, tap, tap… “{signal}”", "zh": "嗒、嗒、嗒……「{signal}」" },
+      "options": [
+        {
+          "id": "perform",
+          "text": { "en": "In the encore.", "zh": "在安可的时候。" },
+          "action": "perform",
+          "next": "public"
+        },
+        {
+          "id": "privateShow",
+          "text": { "en": "When the cameras stop.", "zh": "等镜头关了。" },
+          "action": "privateShow",
+          "next": "private"
+        }
+      ]
+    },
+    {
+      "id": "public",
+      "stage": "boundary",
+      "branch": "during_service",
+      "scene": { "en": "Encore · Forty thousand voices", "zh": "安可 · 四万人的合唱" },
+      "lines": [
+        { "en": "I touched the pin. The whole band waited.", "zh": "我碰了发夹，整支乐队都在等。" },
+        { "en": "The crowd sang my first word for me.", "zh": "第一个字，全场替我唱了。" }
+      ],
+      "background": "emotion:familiar",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "share",
+          "text": { "en": "Leave it for me on stage too.", "zh": "上台也给我留半拍。" },
+          "action": "share",
+          "next": "publicEnd",
+          "reply": { "en": "Look for my little star.", "zh": "记得找我的小星星。" }
+        },
+        {
+          "id": "quiet",
+          "text": { "en": "Let's keep it offstage.", "zh": "只留在台下吧。" },
+          "action": "quiet",
+          "next": "publicEnd",
+          "reply": { "en": "Only when the cameras sleep.", "zh": "好，等镜头都睡着。" }
+        }
+      ]
+    },
+    {
+      "id": "publicEnd",
+      "stage": "ending",
+      "branch": "during_service",
+      "scene": { "en": "A new cue", "zh": "新的提示" },
+      "lines": [
+        { "en": "There's a star before the chorus on tomorrow's set list.", "zh": "明天歌单的副歌前，多了一颗星。" },
+        { "en": "The band thinks it's for them.", "zh": "乐队还以为那是给他们的呢。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": []
+    },
+    {
+      "id": "private",
+      "stage": "boundary",
+      "branch": "after_closing",
+      "scene": { "en": "The empty stairwell · Cameras off", "zh": "楼梯间 · 镜头关了" },
+      "lines": [
+        { "en": "Just us. No backing track.", "zh": "只有我们，没有伴奏。" },
+        { "en": "Can I sing the silly verse I wrote as a trainee?", "zh": "想听我练习生时写的那段傻歌词吗？" }
+      ],
+      "background": "emotion:night",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": [
+        {
+          "id": "share",
+          "text": { "en": "Leave it for me on stage too.", "zh": "上台也给我留半拍。" },
+          "action": "share",
+          "next": "privateEnd",
+          "reply": { "en": "Look for my little star.", "zh": "记得找我的小星星。" }
+        },
+        {
+          "id": "quiet",
+          "text": { "en": "Let's keep it offstage.", "zh": "只留在台下吧。" },
+          "action": "quiet",
+          "next": "privateEnd",
+          "reply": { "en": "Only when the cameras sleep.", "zh": "好，等镜头都睡着。" }
+        }
+      ]
+    },
+    {
+      "id": "privateEnd",
+      "stage": "ending",
+      "branch": "after_closing",
+      "scene": { "en": "Track zero", "zh": "第零首歌" },
+      "lines": [
+        { "en": "I hid Track Zero in my hairpin case.", "zh": "我把《第零首歌》藏进发夹盒了。" },
+        { "en": "You get the next verse. Bad rhymes welcome.", "zh": "下一段交给你。押不上韵也行。" }
+      ],
+      "background": "emotion:affectionate",
+      "layers": null,
+      "voice": null,
+      "video": null,
+      "camera": true,
+      "isSignal": false,
+      "options": []
+    }
+  ]
+}

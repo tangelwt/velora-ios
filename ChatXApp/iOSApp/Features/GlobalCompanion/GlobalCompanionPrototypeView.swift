@@ -2079,6 +2079,7 @@ private final class VeloraRuntimeState {
         messages: [FigmaChatMessage],
         userText: String,
         imageData: Data? = nil,
+        sceneInstruction: String? = nil,
         onDelta: @MainActor @escaping (String) -> Void
     ) async -> Bool {
         guard let container else { return false }
@@ -2111,7 +2112,8 @@ private final class VeloraRuntimeState {
             messages: history + [currentMessage],
             modelTierLabel: tier == .pro ? .smart : .fast,
             companionContext: CompanionContext(companion: companion),
-            memories: recentMemories(for: companion)
+            memories: recentMemories(for: companion),
+            sceneInstruction: sceneInstruction
         )
 
         do {
@@ -4551,7 +4553,7 @@ private struct CachedPublicAvatar: View {
 
 /// Cards and detail portraits share each public avatar's downloaded bytes.
 @MainActor
-private final class PublicAvatarImageCache {
+final class PublicAvatarImageCache {
     static let shared = PublicAvatarImageCache()
     private let thumbnails = NSCache<NSURL, UIImage>()
     private let portraits = NSCache<NSURL, UIImage>()
@@ -5068,7 +5070,7 @@ private struct DiscoverScreen: View {
                     let showcase = showcaseCards
                     let grid = gridCards(showcase: showcase)
                     if !lineup.isEmpty {
-                        FlagshipStoryCarousel(cards: lineup, active: trackVisibility && !isSearchExpanded,
+                        FlagshipStoryCarousel(runtime: runtime, cards: lineup, active: trackVisibility && !isSearchExpanded,
                                               onChat: { onSelect($0, .chatconvo) },
                                               isSaved: isSaved, onToggleSaved: onToggleSaved)
                             .padding(.horizontal, 18)
@@ -5479,8 +5481,81 @@ private struct DiscoverScreen: View {
 
 }
 
+/// All three entry points share the same story, identity checks and image sources.
+private struct StorySpaceHost: View {
+    let account: String
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    @Environment(\.catalogAvatarFiles) private var files
+    @Environment(\.dismiss) private var dismiss
+    @State private var pilot = SharedStoryPilot.shared
+
+    private static let acts = FlagshipRole.allCases.compactMap { try? StorySpaceAct.load(for: $0) }
+
+    var body: some View {
+        if let role = companion.flagship, pilot.canPlay(companion, account: account),
+           let act = Self.acts.first(where: { $0.storyID == role.storyID }),
+           let initial = pilot.currentNode(in: act, account: account, role: role) {
+            SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role)) { option, text, custom in
+                try pilot.advance(in: act, option: option, text: text, custom: custom,
+                                  companion: companion, account: account)
+            } reply: { text, history, scene in
+                await runtime.spaceReply(companion: companion, account: account, text: text,
+                                         history: history, scene: scene)
+            }
+            .id([account, role.storyID])
+            .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
+            .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
+                if !AccountLocalCache.isStillCurrent(account) { dismiss() }
+            }
+        } else {
+            Color.black.ignoresSafeArea().onAppear { dismiss() }
+        }
+    }
+
+    private func artwork(_ role: FlagshipRole) -> StoryArtwork {
+        let catalog = runtime.visibleCatalogRoles?.map(\.companion) ?? runtime.publicCompanions
+        let item = catalog.first { FlagshipRole(catalogID: $0.id) == role }
+        var url = files[companion.id]?.url ?? StorySpaceAct.secureURL(item?.avatarURL)
+            ?? StorySpaceAct.secureURL(companion.remoteAvatarURL)
+        if url == nil {
+            switch companion.avatarSource {
+            case .localImage(let name): url = CompanionAvatarStore().fileURL(for: name)
+            case .generatedImage(let remote, _): url = StorySpaceAct.secureURL(remote)
+            case .bundledAsset: break
+            }
+        }
+        return StoryArtwork(avatar: url, seed: CompanionImage.seedAsset(for: companion),
+                            photos: item?.emotionPhotos ?? [:])
+    }
+}
+
+private extension VeloraRuntimeState {
+    func spaceReply(companion: CompanionProfile, account: String, text: String,
+                    history: [StoryLine], scene: String) async -> String? {
+        guard !isStreaming, AccountLocalCache.isStillCurrent(account), !Task.isCancelled else { return nil }
+        // A freeform aside uses normal chat entitlements. Scripted paths never need a chat turn.
+        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) { return nil }
+        let context = history.enumerated().map { i, line in
+            FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
+        }
+        let instruction = """
+        Current scene: \(scene). Stay in character. Answer the user in their language in one or two \
+        short spoken lines. Keep the scene here. Leave decisions to the user. Text only.
+        """
+        var result = ""
+        let sent = await streamReply(companion: companion, messages: context, userText: text,
+                                     sceneInstruction: instruction) { result += $0 }
+        guard sent, !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return nil }
+        return EmotionTags.strip(result).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+
 /// A fixed lineup, independent of server slots, feed rotation and ranking.
 private struct FlagshipStoryCarousel: View {
+    let runtime: VeloraRuntimeState
     let cards: [DiscoverCardEntry]
     let active: Bool
     let onChat: (DiscoverCardEntry) -> Void
@@ -5535,8 +5610,8 @@ private struct FlagshipStoryCarousel: View {
                 selectedID = state.ids[(index + 1) % state.ids.count]
             }
         }
-        .sheet(item: $story) { destination in
-            SharedStorySheet(account: destination.account, companion: destination.companion)
+        .fullScreenCover(item: $story) { destination in
+            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime)
         }
         .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in story = nil }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in story = nil }
@@ -6212,9 +6287,9 @@ private struct CharacterDetailScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { storyPilot.observe(companion, account: proactive.account) }
         }
-        .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
             if let storyAccount {
-                SharedStorySheet(account: storyAccount, companion: companion)
+                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime)
             }
         }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
@@ -9973,9 +10048,9 @@ private struct ChatConvoScreen: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
         }
-        .sheet(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
             if let storyAccount {
-                SharedStorySheet(account: storyAccount, companion: companion)
+                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime)
             }
         }
         .sheet(isPresented: $showingMemories) {
@@ -11110,7 +11185,7 @@ private struct LiveTextComposer: View {
 // checker fail to produce a diagnostic at the composer call site
 // (simulator build 2026-12-21). Corner radius covers both the capsule
 // field and the circular attach button.
-private struct VeloraControlGlass: ViewModifier {
+struct VeloraControlGlass: ViewModifier {
     let cornerRadius: CGFloat
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
