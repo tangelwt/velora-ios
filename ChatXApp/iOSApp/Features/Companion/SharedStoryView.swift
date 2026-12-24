@@ -116,11 +116,12 @@ struct SharedStoryView: View {
         .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
-            media.start(act.mix, bgmOverride: switch role {
-                case .sua: "bundle:space-rain.m4a"
-                case .vivienne: "bundle:space-jazz.m4a"
-                case .odette: "bundle:space-gym.m4a"
-                })
+            let bgmOverride = switch role {
+            case .sua: "bundle:space-rain.m4a"
+            case .vivienne: "bundle:space-jazz.m4a"
+            case .odette: "bundle:space-gym.m4a"
+            }
+            media.start(act.mix, bgmOverride: bgmOverride)
             media.enter(node, playVoice: false)
         }
         .onDisappear { media.stop() }
