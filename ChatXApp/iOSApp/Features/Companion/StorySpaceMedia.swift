@@ -41,15 +41,22 @@ final class StorySpaceMedia: ObservableObject {
     private var videoLoad: Task<Void, Never>?
     private var speaking: AnyCancellable?
     private var mix: StorySpaceAct.Mix?
+    private var tapPlayer: AVAudioPlayer?
+    private var choicePlayer: AVAudioPlayer?
+    private var knockPlayer: AVAudioPlayer?
+    private var voiceDuck = false
 
     func start(_ mix: StorySpaceAct.Mix?) {
         stop()
         self.mix = mix
+        tapPlayer = Self.player("space-tap")
+        choicePlayer = Self.player("space-choice")
+        knockPlayer = Self.player("space-knock")
         guard let url = StoryArtwork.url(mix?.bgm) else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
             let player = AVQueuePlayer()
-            player.volume = mix?.gain(speaking: self.voice?.timeControlStatus == .playing) ?? 0
+            player.volume = mix?.gain(speaking: self.voiceDuck || self.voice?.timeControlStatus == .playing) ?? 0
             self.musicLoop = AVPlayerLooper(player: player, templateItem: item)
             self.music = player
             player.play()
@@ -84,7 +91,7 @@ final class StorySpaceMedia: ObservableObject {
         speaking = player.publisher(for: \.timeControlStatus).sink { [weak self, weak player] _ in
             Task { @MainActor [weak self, weak player] in
                 guard let self, let player, self.voice === player else { return }
-                self.music?.volume = self.mix?.gain(speaking: player.timeControlStatus == .playing) ?? 0
+                self.music?.volume = self.mix?.gain(speaking: self.voiceDuck || player.timeControlStatus == .playing) ?? 0
             }
         }
         player.play()
@@ -97,7 +104,7 @@ final class StorySpaceMedia: ObservableObject {
         speaking = nil
         voice?.pause()
         voice = nil
-        music?.volume = mix?.gain(speaking: false) ?? 0
+        music?.volume = mix?.gain(speaking: voiceDuck) ?? 0
         video?.pause()
         videoLoop?.disableLooping()
         videoLoop = nil
@@ -112,6 +119,69 @@ final class StorySpaceMedia: ObservableObject {
         musicLoop?.disableLooping()
         musicLoop = nil
         music = nil
+        tapPlayer = nil
+        choicePlayer = nil
+        knockPlayer = nil
+        voiceDuck = false
+    }
+
+    func playTap() { replay(tapPlayer) }
+    func playChoice() { replay(choicePlayer) }
+    func playKnock() { replay(knockPlayer) }
+
+    /// Live TTS is not an AVPlayer, so the space ducks the bed for the spoken reply itself.
+    func duckForVoice(_ speaking: Bool) {
+        voiceDuck = speaking
+        let fileSpeaking = voice?.timeControlStatus == .playing
+        music?.volume = mix?.gain(speaking: speaking || fileSpeaking) ?? 0
+    }
+
+    private func replay(_ player: AVAudioPlayer?) {
+        guard let player else { return }
+        player.currentTime = 0
+        player.play()
+    }
+
+    private static func player(_ name: String) -> AVAudioPlayer? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "m4a") else { return nil }
+        let player = try? AVAudioPlayer(contentsOf: url)
+        player?.prepareToPlay()
+        player?.volume = 0.9
+        return player
+    }
+}
+
+/// Portrait inside the story card. Falls back to the role avatar, then a dark fill.
+struct StoryCardPortrait: View {
+    let reference: String?
+    let fallbackAsset: String?
+    let art: StoryArtwork
+    @State private var image: UIImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                }
+            }
+        }
+        .task(id: reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") {
+            if let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
+            let url = art.imageURL(reference) ?? art.avatar
+            if let url, let loaded = await load(url), !Task.isCancelled { image = loaded }
+        }
+    }
+
+    private func load(_ url: URL) async -> UIImage? {
+        let cache = PublicAvatarImageCache.shared
+        if let cached = cache.cachedPortrait(url) { return cached }
+        if url.isFileURL { return await cache.portrait(for: url) ?? UIImage(contentsOfFile: url.path) }
+        guard let fallback = await cache.image(for: url) else { return nil }
+        return await cache.portrait(for: url) ?? fallback
     }
 }
 

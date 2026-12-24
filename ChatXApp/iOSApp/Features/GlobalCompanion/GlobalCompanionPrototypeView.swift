@@ -5541,19 +5541,30 @@ private struct StorySpaceHost: View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
            let act = role.spaceAct,
            let initial = pilot.currentNode(in: act, account: account, role: role) {
-            SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role)) { option, text, custom in
+            SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role),
+                            stayedInitially: ["今晚别走", "Stay tonight."].contains(pilot.signal(for: account, companion: companion)?.value ?? "")) { option, text, custom in
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
             } advanceScene: { node, chinese in
                 try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
-                    guard let line = node.handoff else { throw CocoaError(.fileReadCorruptFile) }
-                    try runtime.deliverStoryClosing(line.text(chinese: chinese), event: act.closingEvent,
+                    let meaning = pilot.signal(for: account, companion: companion)?.value
+                    let stayedNow = meaning == "今晚别走" || meaning == "Stay tonight."
+                    let line: String
+                    if role == .vivienne, stayedNow {
+                        line = chinese ? "灯还亮着。……你还在吗？" : "The light’s still on. …Are you still here?"
+                    } else {
+                        guard let handoff = node.handoff else { throw CocoaError(.fileReadCorruptFile) }
+                        line = handoff.text(chinese: chinese)
+                    }
+                    try runtime.deliverStoryClosing(line, event: act.closingEvent,
                                                     companion: companion, account: account)
                 }
                 if node.stage == .ending { onContinue() }
-            } reply: { text, history, scene in
+            } reply: { text, history, scene, shots in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
-                                         history: history, scene: scene)
+                                         history: history, scene: scene, shots: shots)
+            } speak: { text in
+                await runtime.speak(text, companion: companion, userInitiated: false)
             }
             .id([account, role.storyID])
             .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
@@ -5584,23 +5595,30 @@ private struct StorySpaceHost: View {
 
 private extension VeloraRuntimeState {
     func spaceReply(companion: CompanionProfile, account: String, text: String,
-                    history: [StoryLine], scene: String) async -> String? {
+                    history: [StoryLine], scene: String, shots: [String]) async -> String? {
         guard !isStreaming, AccountLocalCache.isStillCurrent(account), !Task.isCancelled else { return nil }
-        // A freeform aside uses normal chat entitlements. Scripted paths never need a chat turn.
+        // Space replies use the same chat turn and relationship context as ordinary talk.
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) { return nil }
         let context = history.enumerated().map { i, line in
             FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
         }
+        let shotList = shots.isEmpty ? "none" : shots.joined(separator: ", ")
         let instruction = """
         Current scene: \(scene). Stay in character. Answer the user in their language in one or two \
-        short spoken lines. Keep the scene here. Leave decisions to the user. Text only.
+        short spoken lines. Keep the scene here. Leave decisions to the user. \
+        End with exactly one tag from this list: \(shotList). Use the form [shot:name]. \
+        Pick the picture that matches this reply. Do not mention the tag in the spoken line.
         """
         var result = ""
         let sent = await streamReply(companion: companion, messages: context, userText: text,
                                      sceneInstruction: instruction) { result += $0 }
         guard sent, !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return nil }
-        return EmotionTags.strip(result).trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = StoryShot.parse(result)
+        let spoken = EmotionTags.strip(parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return nil }
+        if let shot = parsed.shot { return spoken + " [shot:\(shot)]" }
+        return spoken
     }
 }
 

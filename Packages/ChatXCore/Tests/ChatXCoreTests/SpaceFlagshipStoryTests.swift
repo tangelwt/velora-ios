@@ -7,7 +7,7 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             XCTAssertEqual(act.storyID, role.storyID)
-            XCTAssertNil(act.mix?.bgm)
+            XCTAssertEqual(act.mix?.bgm, "bundle:space-bar.m4a")
             XCTAssertEqual(act.nodes.count, role == .vivienne ? 7 : 6)
             var version = try JSONSerialization.jsonObject(with: JSONEncoder().encode(act)) as! [String: Any]
             var bare = version["nodes"] as! [[String: Any]]

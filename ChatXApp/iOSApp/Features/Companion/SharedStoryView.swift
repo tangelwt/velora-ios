@@ -15,9 +15,11 @@ struct SharedStoryView: View {
     let act: StorySpaceAct
     let initial: Node
     let artwork: StoryArtwork
+    let stayedInitially: Bool
     let commit: (Option, String, Bool) throws -> Void
     let advanceScene: (Node, Bool) throws -> Void
-    let reply: @MainActor (String, [StoryLine], String) async -> String?
+    let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
+    let speak: @MainActor (String) async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -34,37 +36,54 @@ struct SharedStoryView: View {
     @State private var writingSignal = false
     @State private var pending: StoryLine?
     @State private var notice: String?
+    @State private var shot: String?
+    @State private var stayed = false
+    @State private var speaking = false
+    @State private var choiceToAnswer: String?
     @FocusState private var focused: Bool
 
     private var node: Node { selected ?? initial }
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
+    private var allowedShots: [String] { StoryShot.allowed(role: role, stage: node.stage, stayed: stayed) }
+    private var portraitReference: String? {
+        if let shot, let reference = StoryShot.reference(role: role, shot: shot) { return reference }
+        if stayed, node.stage == .ending, let reference = StoryShot.reference(role: role, shot: "boudoir") { return reference }
+        return node.background
+    }
+    private var quote: String {
+        bubbles.last(where: { !$0.user })?.text ?? node.lines.first?.text(chinese: zh) ?? ""
+    }
+    private var place: String {
+        if stayed, node.stage == .ending, role == .vivienne {
+            return zh ? "楼上 · 她把灯留给你" : "Upstairs · she left the lamp on"
+        }
+        return node.scene.text(chinese: zh)
+    }
 
     private var timedSceneID: String? {
         guard ready, !voiceOver, !focused, draft.isEmpty, pending == nil, notice == nil,
-              phase == .active, node.options.isEmpty else { return nil }
+              phase == .active, node.options.isEmpty, !speaking else { return nil }
         return node.id
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             header
-            transcript
+            card
+            observation
             if ready && !focused && !writingSignal { choices }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
-                    .padding(6).background(.black.opacity(0.5), in: Capsule())
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .modifier(VeloraControlGlass(cornerRadius: 16))
             }
             composer
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            StorySpaceBackdrop(node: node, art: artwork, video: media.video,
-                               moving: cameraMotion && phase == .active)
-                .ignoresSafeArea(.keyboard)
-        }
+        .background(Color(red: 0.11, green: 0.11, blue: 0.12).ignoresSafeArea())
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier(role.screenID + ".story")
@@ -77,6 +96,7 @@ struct SharedStoryView: View {
             followScene()
         }
         .task(id: pending?.id) { if let pending { await respond(to: pending) } }
+        .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
             media.start(act.mix)
@@ -87,91 +107,121 @@ struct SharedStoryView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
+            Button { media.playTap(); dismiss() } label: {
                 Image(systemName: "chevron.backward").glassCircleButton()
             }
             .accessibilityLabel("Back")
             VStack(alignment: .leading, spacing: 3) {
                 Text(act.title.text(chinese: zh)).font(.headline).lineLimit(1)
-                Text(node.scene.text(chinese: zh)).font(.caption).lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                Text(place).font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            .shadow(radius: 4)
             Spacer(minLength: 0)
-            Button { cameraMotion.toggle() } label: {
+            Button { media.playTap(); cameraMotion.toggle() } label: {
                 Image(systemName: cameraMotion && !reduced ? "video" : "video.slash").glassCircleButton()
             }
             .accessibilityLabel(zh ? "运镜和视差" : "Camera movement and parallax")
-            .accessibilityValue(cameraMotion && !reduced ? (zh ? "开" : "On") : (zh ? "关" : "Off"))
             .disabled(reduced)
         }
         .buttonStyle(.plain)
     }
 
-    private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 9) {
-                    ForEach(bubbles) { line in
-                        Text(verbatim: line.text)
-                            .font(.body)
-                            .padding(.horizontal, 15).padding(.vertical, 10)
-                            .background(line.user ? Color.pink.opacity(0.60) : Color.black.opacity(0.52),
-                                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .frame(maxWidth: 340, alignment: line.user ? .trailing : .leading)
-                            .padding(line.user ? .leading : .trailing, 36)
-                            .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
-                            .transition(.opacity.combined(with: .offset(y: reduced ? 0 : 6)))
-                    }
-                    if pending != nil {
-                        ProgressView().tint(.white).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Color.clear.frame(height: 1).id("tail")
+    private var card: some View {
+        ZStack(alignment: .bottom) {
+            StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork)
+            LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(role == .vivienne ? "Vivienne" : act.title.text(chinese: zh))
+                        .font(.title3.weight(.semibold))
+                    Spacer()
+                    Text(speaking ? (zh ? "她在说" : "Speaking") : (zh ? "在场" : "Here"))
+                        .font(.caption)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .modifier(VeloraControlGlass(cornerRadius: 14))
                 }
-                .padding(.vertical, 5)
+                Text(place).font(.caption).foregroundStyle(.white.opacity(0.72))
+                if !quote.isEmpty {
+                    Text("“\(quote)”")
+                        .font(.subheadline)
+                        .lineLimit(3)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Color.white.opacity(0.55)).frame(width: 2)
+                        }
+                }
             }
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
-            .contentShape(Rectangle())
-            .onTapGesture { focused = false }
-            .onChange(of: bubbles.last?.id) { _, _ in
-                withAnimation(animation) { proxy.scrollTo("tail", anchor: .bottom) }
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 280, idealHeight: 400, maxHeight: 420)
+        .layoutPriority(1)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(.white.opacity(0.16), lineWidth: 1)
+        }
+        .modifier(VeloraControlGlass(cornerRadius: 28))
+    }
+
+    private var observation: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(zh ? "观察" : "Look").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            Text(observationText).font(.subheadline).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true)
+            if pending != nil {
+                ProgressView().tint(.white)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .modifier(VeloraControlGlass(cornerRadius: 22))
+    }
+
+    private var observationText: String {
+        if stayed, node.stage == .ending, role == .vivienne {
+            return zh ? "她换了一身，坐在床沿看着你。这一晚停在这里。" : "She changed and is waiting on the edge of the bed. The night stops here."
+        }
+        if let user = bubbles.last(where: \.user)?.text, pending != nil {
+            return user
+        }
+        return node.lines.first?.text(chinese: zh) ?? node.scene.text(chinese: zh)
     }
 
     private var choices: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             ForEach(node.options) { option in
                 Button { advance(option) } label: {
                     Text(option.text.text(chinese: zh))
                         .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.center)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(.black.opacity(0.46), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(0.38), lineWidth: 1))
+                        .modifier(VeloraControlGlass(cornerRadius: 18))
                 }
+                .disabled(speaking || pending != nil)
                 .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
             }
             if node.options.isEmpty && (voiceOver || notice != nil || !draft.isEmpty) {
                 Button(node.stage == .ending ? (zh ? "继续聊天" : "Continue chatting") : (zh ? "继续" : "Continue")) {
+                    media.playTap()
                     followScene()
                 }
-                .font(.subheadline.bold()).frame(minHeight: 44)
+                .font(.subheadline.bold())
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .modifier(VeloraControlGlass(cornerRadius: 18))
             }
         }
         .buttonStyle(.plain)
-        .transition(.opacity)
     }
 
     private var composer: some View {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let enabled = ready && pending == nil && (writingSignal
+        let enabled = ready && pending == nil && !speaking && (writingSignal
             ? StorySpaceAct.shortSignal(draft) != nil : !trimmed.isEmpty)
         return VStack(alignment: .trailing, spacing: 5) {
             if node.isSignal && ready {
                 Button {
+                    media.playTap()
                     writingSignal.toggle()
                     focused = writingSignal
                     notice = nil
@@ -179,7 +229,7 @@ struct SharedStoryView: View {
                     Label(writingSignal ? (zh ? "取消暗号" : "Cancel signal") : (zh ? "自定暗号" : "Set a signal"),
                           systemImage: writingSignal ? "xmark" : "pencil")
                         .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 40)
-                        .background(.black.opacity(0.38), in: Capsule())
+                        .modifier(VeloraControlGlass(cornerRadius: 18))
                 }
                 .disabled(pending != nil)
             }
@@ -187,12 +237,12 @@ struct SharedStoryView: View {
                 TextField(writingSignal ? (zh ? "暗号的含义" : "Signal meaning") : (zh ? "说点什么…" : "Say something…"),
                           text: $draft, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
-                    .disabled(pending != nil)
+                    .disabled(pending != nil || speaking)
                 if writingSignal {
                     Text("\(trimmed.count)/20").font(.caption)
                         .foregroundStyle(trimmed.count > 20 ? Color.red : Color.white)
                 }
-                Button { send() } label: {
+                Button { media.playTap(); send() } label: {
                     Image(systemName: "arrow.up").font(.headline).foregroundStyle(.black)
                         .frame(width: 36, height: 36).background(.white, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
@@ -224,39 +274,55 @@ struct SharedStoryView: View {
         withAnimation(animation) {
             bubbles = []
             selected = target
+            shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
         }
-        if phase == .active { media.enter(target, playVoice: true) }
+        if phase == .active {
+            media.enter(target, playVoice: true)
+            if target.id == "knocks" || target.stage == .echo { media.playKnock() }
+        }
     }
 
     private func advance(_ option: Option, custom: String? = nil) {
         guard ready, node.options.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
+        media.playChoice()
         let text = custom ?? option.text.text(chinese: zh)
         do { try commit(option, text, custom != nil) }
         catch {
             notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
             return
         }
+        if option.action == .stay || text == "今晚别走" || text == "Stay tonight." { stayed = true }
         focused = false
         notice = nil
-        pending = nil
         writingSignal = false
         draft = ""
         ready = false
         let signal = node.isSignal ? text : nil
-        let reply = custom == nil ? option.reply?.text(chinese: zh) : nil
+        let scripted = custom == nil ? option.reply?.text(chinese: zh) : nil
         var lines = target.spokenLines(chinese: zh, immediateSignal: signal)
-        if let reply { lines.insert(reply, at: signal == nil ? 0 : min(1, lines.count)) }
+        if let scripted { lines.insert(scripted, at: signal == nil ? 0 : min(1, lines.count)) }
         upcoming = lines
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
             selected = target
+            shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
         }
-        if phase == .active { media.enter(target, playVoice: true) }
+        if phase == .active {
+            media.enter(target, playVoice: true)
+            if target.id == "knocks" || node.isSignal { media.playKnock() }
+        }
+        choiceToAnswer = text
     }
 
     private func present(_ scene: Node) async {
-        let lines = upcoming ?? scene.spokenLines(chinese: zh)
+        shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
+        var lines = upcoming ?? scene.spokenLines(chinese: zh)
+        if stayed, scene.stage == .ending, role == .vivienne {
+            lines = zh
+                ? ["上来吧。灯我留着。", "今晚不用再隔着吧台说话。"]
+                : ["Come up. I left the lamp on.", "No more talking across the bar tonight."]
+        }
         upcoming = nil
         for (index, line) in lines.enumerated() {
             if !reduced {
@@ -268,7 +334,35 @@ struct SharedStoryView: View {
             guard !Task.isCancelled, scene.id == node.id else { return }
             withAnimation(animation) { bubbles.append(StoryLine(user: false, text: line)) }
         }
+        if let choice = choiceToAnswer {
+            choiceToAnswer = nil
+            await answerChoice(choice)
+        } else if let last = lines.last {
+            await voice(last)
+        }
         withAnimation(animation) { ready = true }
+    }
+
+    private func answerChoice(_ choice: String) async {
+        let history = Array(bubbles.suffix(12))
+        let raw = await reply(choice, history, node.scene.text(chinese: zh), allowedShots)
+        guard !Task.isCancelled else { return }
+        let parsed = StoryShot.parse(raw ?? "")
+        guard !parsed.text.isEmpty else {
+            if let last = bubbles.last(where: { !$0.user })?.text { await voice(last) }
+            return
+        }
+        if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
+            withAnimation(animation) { shot = next }
+        }
+        withAnimation(animation) {
+            if let index = bubbles.lastIndex(where: { !$0.user }) {
+                bubbles[index] = StoryLine(user: false, text: parsed.text)
+            } else {
+                bubbles.append(StoryLine(user: false, text: parsed.text))
+            }
+        }
+        await voice(parsed.text)
     }
 
     private func send() {
@@ -291,15 +385,38 @@ struct SharedStoryView: View {
 
     private func respond(to sent: StoryLine) async {
         let history = Array(bubbles.dropLast().suffix(12))
-        let result = await reply(sent.text, history, node.scene.text(chinese: zh))
+        let raw = await reply(sent.text, history, node.scene.text(chinese: zh), allowedShots)
         guard !Task.isCancelled, pending?.id == sent.id else { return }
         pending = nil
-        guard let result, !result.isEmpty else {
-            bubbles.removeAll { $0.id == sent.id }
+        let parsed = StoryShot.parse(raw ?? "")
+        let spoken = parsed.text
+        if spoken.isEmpty {
+            if bubbles.last?.user == true { bubbles.removeAll { $0.id == sent.id } }
+            // A scripted choice already moved the scene. Keep the written reply.
+            if node.options.isEmpty || bubbles.contains(where: { !$0.user }) {
+                ready = true
+                return
+            }
             draft = sent.text
             notice = zh ? "暂时没收到回复，可以重试或继续选台词。" : "No reply yet. Retry or pick a line to continue."
+            ready = true
             return
         }
-        withAnimation(animation) { bubbles.append(StoryLine(user: false, text: result)) }
+        if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
+            withAnimation(animation) { shot = next }
+        }
+        withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
+        await voice(spoken)
+        ready = true
+    }
+
+    private func voice(_ text: String) async {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty, phase == .active else { return }
+        speaking = true
+        media.duckForVoice(true)
+        await speak(line)
+        media.duckForVoice(false)
+        speaking = false
     }
 }

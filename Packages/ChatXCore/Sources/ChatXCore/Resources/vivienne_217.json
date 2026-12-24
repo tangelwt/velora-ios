@@ -27,7 +27,7 @@
   },
   "start": "arrival",
   "mix": {
-    "bgm": null,
+    "bgm": "bundle:space-bar.m4a",
     "volume": 0.16,
     "duckRatio": 0.22
   },
@@ -58,7 +58,7 @@
           "zh": "喝完，你得听我说话。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-arrival.jpg",
+      "background": "bundle:vivienne-arrival.jpg",
       "fallbackAsset": "vivienne_after_closing",
       "layers": null,
       "voice": null,
@@ -90,7 +90,7 @@
           "zh": "猜猜看。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-close.jpg",
+      "background": "bundle:vivienne-close.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -143,7 +143,7 @@
           "zh": "以后敲三下，就是我在想你。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-knocks.jpg",
+      "background": "bundle:vivienne-knocks.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -178,7 +178,7 @@
           "zh": "这些话，我只跟你说。出了这个门，不许提。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-trust.jpg",
+      "background": "bundle:vivienne-trust.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -231,7 +231,7 @@
           "zh": "敲三下，代表什么？"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-meaning.jpg",
+      "background": "bundle:vivienne-meaning.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -281,7 +281,7 @@
           "zh": "记住你说的。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-answer.jpg",
+      "background": "bundle:vivienne-answer.jpg",
       "layers": null,
       "voice": null,
       "video": null,
@@ -312,7 +312,7 @@
           "zh": "来不来，你自己看着办。"
         }
       ],
-      "background": "https://www.velora.black/portraits/story/vivienne-tomorrow.jpg",
+      "background": "bundle:vivienne-door.jpg",
       "layers": null,
       "voice": null,
       "video": null,

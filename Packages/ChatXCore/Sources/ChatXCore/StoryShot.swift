@@ -1,0 +1,54 @@
+import Foundation
+
+/// Scene pictures the relationship reply may ask the space to show.
+/// The model ends a line with `[shot:name]`. Unknown or early shots are ignored.
+public enum StoryShot: Sendable {
+    public static let vivienne = [
+        "arrival", "close", "near", "knocks", "trust", "meaning", "answer", "door", "boudoir"
+    ]
+
+    public static func allowed(role: FlagshipRole, stage: StorySpaceAct.Stage, stayed: Bool) -> [String] {
+        guard role == .vivienne else { return [] }
+        switch stage {
+        case .opening: return ["arrival", "close"]
+        case .moment: return ["close", "near", "knocks"]
+        case .interlude: return ["knocks", "near"]
+        case .confession: return ["trust", "close", "near"]
+        case .signal: return ["meaning", "knocks", "near"]
+        case .echo: return ["answer", "near", "knocks"]
+        case .ending: return stayed ? ["boudoir", "near", "door"] : ["door", "near"]
+        }
+    }
+
+    public static func fallback(role: FlagshipRole, nodeID: String, stayed: Bool) -> String? {
+        guard role == .vivienne else { return nil }
+        if nodeID == "tomorrow" { return stayed ? "boudoir" : "door" }
+        let known = ["arrival", "close", "knocks", "trust", "meaning", "answer"]
+        return known.contains(nodeID) ? nodeID : nil
+    }
+
+    public static func reference(role: FlagshipRole, shot: String) -> String? {
+        guard role == .vivienne, vivienne.contains(shot) else { return nil }
+        return "bundle:vivienne-\(shot).jpg"
+    }
+
+    /// Pull the last `[shot:name]` off a model reply. The spoken line never keeps the tag.
+    public static func parse(_ raw: String) -> (text: String, shot: String?) {
+        let pattern = try! NSRegularExpression(pattern: #"\[shot:([a-z]+)\]"#, options: .caseInsensitive)
+        let range = NSRange(raw.startIndex..., in: raw)
+        let matches = pattern.matches(in: raw, range: range)
+        let shot = matches.last.flatMap { match -> String? in
+            guard let shotRange = Range(match.range(at: 1), in: raw) else { return nil }
+            return String(raw[shotRange]).lowercased()
+        }
+        let stripped = pattern.stringByReplacingMatches(in: raw, range: range, withTemplate: "")
+        let text = stripped.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text, shot)
+    }
+
+    public static func accepted(_ shot: String?, allowed: [String]) -> String? {
+        guard let shot, allowed.contains(shot) else { return nil }
+        return shot
+    }
+}
