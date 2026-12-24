@@ -9,6 +9,11 @@ public enum MemoryInjection {
     /// Property 12 contract:
     /// - returned length == `min(items.count, limit)`
     /// - exactly the most-recent `limit` items by `updatedAt`, in descending order
+    /// Layered quotas from docs/memory-layers.md. Empty layers stay empty.
+    public static func layered(_ items: [MemoryItem]) -> [MemoryItem] {
+        MemoryLayer.select(items)
+    }
+
     public static func mostRecent(_ items: [MemoryItem], limit: Int = 50) -> [MemoryItem] {
         guard limit > 0 else { return [] }
         return items

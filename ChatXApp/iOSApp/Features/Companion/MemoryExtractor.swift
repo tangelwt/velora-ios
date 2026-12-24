@@ -11,6 +11,7 @@ final class MemoryExtractor {
     private let modelContext: ModelContext
     private let namespace: String
     private let companionId: String
+    private let layered: Bool
     /// Account that owned the conversation when extraction started. The
     /// namespace is already account-scoped, but the server sync rides the
     /// current session — after a switch it would upload this account's
@@ -21,12 +22,14 @@ final class MemoryExtractor {
          modelContext: ModelContext,
          companionId: String,
          namespace: String = StoredMemoryItem.defaultNamespace,
-         expectedAccount: String? = nil) {
+         expectedAccount: String? = nil,
+         layered: Bool = false) {
         self.llm = llm
         self.modelContext = modelContext
         self.companionId = companionId
         self.namespace = namespace
         self.expectedAccount = expectedAccount
+        self.layered = layered
     }
 
     func extractMemories(userMessage: String, companionResponse: String) {
@@ -36,11 +39,20 @@ final class MemoryExtractor {
         let revision = CompanionMemorySync.shared.revision(namespace)
         Task {
             do {
-                let memories = try await callLLMForExtraction(userMessage: trimmed, companionResponse: companionResponse)
-                guard BackendAuth.sessionUserID == expectedAccount,
-                      revision == CompanionMemorySync.shared.revision(namespace) else { return }
-                for memory in memories {
-                    try saveMemory(memory)
+                if layered {
+                    let memories = try await callLLMForLayeredExtraction(userMessage: trimmed, companionResponse: companionResponse)
+                    guard BackendAuth.sessionUserID == expectedAccount,
+                          revision == CompanionMemorySync.shared.revision(namespace) else { return }
+                    for memory in memories {
+                        try saveLayeredMemory(memory)
+                    }
+                } else {
+                    let memories = try await callLLMForExtraction(userMessage: trimmed, companionResponse: companionResponse)
+                    guard BackendAuth.sessionUserID == expectedAccount,
+                          revision == CompanionMemorySync.shared.revision(namespace) else { return }
+                    for memory in memories {
+                        try saveMemory(memory)
+                    }
                 }
             } catch {
                 print("[MemoryExtractor] Could not save memory")
@@ -106,6 +118,81 @@ final class MemoryExtractor {
         return array
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.count > 3 }
+    }
+
+    private func callLLMForLayeredExtraction(userMessage: String, companionResponse: String) async throws -> [MemoryLayer.Extracted] {
+        let prompt = """
+        你是记忆分层助手。根据这一轮对话，判断要记下的内容属于哪一层。
+
+        层只有三种：
+        - fact：稳定事实，如姓名、生日、工作、家人、他明确说过的边界
+        - preference：偏好，如喜欢什么、怎么称呼、节奏
+        - shared_event：你们之间发生的事、答应过的事、还没做完的事。subject 用 open 表示还没结束，done 表示已经做完
+
+        规则：
+        1. 共同事件不能记成 fact
+        2. 不要记关系阶段，阶段由系统计算
+        3. 不要记问候、情绪或没有新信息的闲聊
+        4. 没有值得记的内容就返回空数组
+        5. 只返回 JSON 数组，例如 [{"layer":"fact","subject":"","text":"用户生日是3月2日"}]
+
+        用户说：\(userMessage)
+        AI回复：\(companionResponse)
+        """
+
+        var fullResponse = ""
+        let request = ChatStreamRequest(
+            conversationId: UUID(),
+            messages: [ChatMessageDTO(role: .user, content: prompt)],
+            modelTierLabel: .smart,
+            companionContext: nil
+        )
+        for try await event in llm.chatStream(request) {
+            if case .delta(let text) = event { fullResponse += text }
+        }
+        return parseLayeredMemories(from: fullResponse)
+    }
+
+    private func parseLayeredMemories(from response: String) -> [MemoryLayer.Extracted] {
+        guard let startIdx = response.firstIndex(of: "["),
+              let endIdx = response.lastIndex(of: "]"),
+              let data = String(response[startIdx...endIdx]).data(using: .utf8),
+              let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return array.compactMap { row in
+            MemoryLayer.classify(
+                layer: row["layer"] as? String,
+                subject: row["subject"] as? String,
+                text: row["text"] as? String ?? ""
+            )
+        }
+    }
+
+    private func saveLayeredMemory(_ extracted: MemoryLayer.Extracted) throws {
+        let memoryNamespace = namespace
+        let descriptor = FetchDescriptor<StoredMemoryItem>(
+            predicate: #Predicate { $0.namespace == memoryNamespace && !$0.pendingDeletion }
+        )
+        let existing = (try? modelContext.fetch(descriptor)) ?? []
+        let plan = MemoryLayer.planWrite(
+            existing: existing.map { $0.toValue() },
+            extracted: extracted,
+            forgotten: MemoryLayer.forgottenTexts(namespace: memoryNamespace)
+        )
+        switch plan.action {
+        case .skip:
+            return
+        case .insert:
+            let item = StoredMemoryItem(text: plan.text, namespace: memoryNamespace, source: "auto")
+            modelContext.insert(item)
+            try CompanionMemorySync.shared.stage([item], for: companionId)
+        case .update:
+            guard let id = plan.id, let item = existing.first(where: { $0.id == id }) else { return }
+            item.text = plan.text
+            item.updatedAt = .now
+            try CompanionMemorySync.shared.stage([item], for: companionId)
+        }
     }
 
     private func saveMemory(_ text: String) throws {

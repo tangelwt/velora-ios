@@ -9,6 +9,7 @@ struct ReturnPathPerson: Decodable, Equatable {
     let relationship: String
     let today: String
     let sharedTask: ReturnPathTask
+    let deepestCompanionID: String
 
     enum CodingKeys: String, CodingKey {
         case companionID = "companion_id"
@@ -16,6 +17,7 @@ struct ReturnPathPerson: Decodable, Equatable {
         case avatarURL = "avatar_url"
         case stage, relationship, today
         case sharedTask = "shared_task"
+        case deepestCompanionID = "deepest_companion_id"
     }
 }
 

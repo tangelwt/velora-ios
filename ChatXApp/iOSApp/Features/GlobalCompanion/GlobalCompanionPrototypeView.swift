@@ -379,6 +379,9 @@ struct GlobalCompanionPrototypeRootView: View {
             }
             await publicFeed
             returnPerson = await ReturnPathClient.fetch()
+            if let deepest = returnPerson?.deepestCompanionID, !deepest.isEmpty {
+                UserDefaults.standard.set(deepest, forKey: MemoryLayer.deepestDefaultsKey)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreCompanions)) { _ in
             loadUserCreatedCompanions()
@@ -2994,10 +2997,17 @@ private final class VeloraRuntimeState {
         guard let modelContext,
               let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return [] }
         let storyIDs = SharedStoryPilot.shared.storyMemoryIDs(companion: companion)
-        let descriptor = StoredMemoryItem.recentDescriptor(namespace: namespace, limit: 50 + storyIDs.count)
-        return ((try? modelContext.fetch(descriptor)) ?? [])
+        let deepest = UserDefaults.standard.string(forKey: MemoryLayer.deepestDefaultsKey)
+        let layered = companion.flagship != nil || MemoryLayer.inScope(companionID: companion.id, deepestID: deepest)
+        let descriptor = StoredMemoryItem.recentDescriptor(
+            namespace: namespace,
+            limit: layered ? nil : 50 + storyIDs.count
+        )
+        let rows = ((try? modelContext.fetch(descriptor)) ?? [])
             .filter { !storyIDs.contains($0.id) }
-            .prefix(50).map { $0.toValue() }
+            .map { $0.toValue() }
+        if layered { return MemoryInjection.layered(rows) }
+        return Array(rows.prefix(50))
     }
 
     private func extractMemories(
@@ -3015,7 +3025,11 @@ private final class VeloraRuntimeState {
             modelContext: modelContext,
             companionId: companion.id,
             namespace: namespace,
-            expectedAccount: account
+            expectedAccount: account,
+            layered: companion.flagship != nil || MemoryLayer.inScope(
+                companionID: companion.id,
+                deepestID: UserDefaults.standard.string(forKey: MemoryLayer.deepestDefaultsKey)
+            )
         )
         extractor.extractMemories(userMessage: userMessage, companionResponse: companionResponse)
     }

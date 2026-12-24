@@ -83,19 +83,43 @@ struct MemoryListView: View {
     }
 
     private var memoryCards: some View {
-        VStack(spacing: 8) {
-            ForEach(stored, id: \.id) { item in
-                MemoryCard(
-                    item: item.toValue(),
-                    isEditing: editingItemId == item.id,
-                    onTap: { editingItemId = item.id },
-                    onSave: { newText in update(item, to: newText); editingItemId = nil },
-                    onCancel: { editingItemId = nil },
-                    onDelete: { delete(item) }
-                )
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(groupedMemories, id: \.title) { group in
+                VStack(alignment: .leading, spacing: 8) {
+                    if groupedMemories.count > 1 {
+                        Text(group.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AdaptiveColors.secondaryText(themePref))
+                    }
+                    ForEach(group.items, id: \.id) { item in
+                        MemoryCard(
+                            item: item.toValue(),
+                            displayText: MemoryLayer.parse(item.text)?.text ?? item.text,
+                            isEditing: editingItemId == item.id,
+                            onTap: { editingItemId = item.id },
+                            onSave: { newText in update(item, to: newText); editingItemId = nil },
+                            onCancel: { editingItemId = nil },
+                            onDelete: { delete(item) }
+                        )
+                    }
+                }
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private var groupedMemories: [(title: String, items: [StoredMemoryItem])] {
+        let zh = Locale.current.language.languageCode?.identifier == "zh"
+        let order: [(MemoryLayer.Kind, String)] = [
+            (.fact, zh ? "固定事实" : "Facts"),
+            (.preference, zh ? "偏好" : "Preferences"),
+            (.sharedEvent, zh ? "共同事件" : "Shared events"),
+            (.story, zh ? "剧情" : "Story")
+        ]
+        return order.compactMap { kind, title in
+            let items = stored.filter { (MemoryLayer.parse($0.text)?.kind ?? .fact) == kind }
+            return items.isEmpty ? nil : (title, items)
+        }
     }
 
     private var emptyState: some View {
@@ -120,6 +144,7 @@ struct MemoryListView: View {
     private func addMemory(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        MemoryLayer.clearForgotten(text: trimmed, namespace: namespace)
         let item = StoredMemoryItem(text: trimmed, namespace: namespace, source: "user")
         context.insert(item)
         try? context.save()
@@ -129,7 +154,12 @@ struct MemoryListView: View {
     private func update(_ item: StoredMemoryItem, to newText: String) {
         let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        item.text = trimmed
+        let parsed = MemoryLayer.parse(item.text)
+        if parsed?.kind == .story {
+            item.text = trimmed
+        } else {
+            item.text = MemoryLayer.encode(kind: parsed?.kind ?? .fact, subject: parsed?.subject ?? "", text: trimmed)
+        }
         item.updatedAt = .now
         item.source = "user"
         try? context.save()
@@ -138,6 +168,7 @@ struct MemoryListView: View {
 
     private func delete(_ item: StoredMemoryItem) {
         let memoryId = item.id.uuidString
+        MemoryLayer.rememberForgotten(text: item.text, namespace: namespace)
         context.delete(item)
         try? context.save()
         let cid = companionId
@@ -167,6 +198,7 @@ struct MemoryListView: View {
 
 private struct MemoryCard: View {
     let item: MemoryItem
+    let displayText: String
     let isEditing: Bool
     let onTap: () -> Void
     let onSave: (String) -> Void
@@ -191,12 +223,12 @@ private struct MemoryCard: View {
                                 lineWidth: 1)
                 )
         )
-        .onChange(of: isEditing) { _, newValue in if newValue { draft = item.text } }
+        .onChange(of: isEditing) { _, newValue in if newValue { draft = displayText } }
     }
 
     private var viewMode: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.text)
+            Text(displayText)
                 .font(.body)
                 .foregroundStyle(AdaptiveColors.primaryText(themePref))
                 .frame(maxWidth: .infinity, alignment: .leading)
