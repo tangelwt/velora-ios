@@ -260,44 +260,7 @@ struct GlobalCompanionPrototypeRootView: View {
                     // live, ...) still build on demand above them.
                     if visitedTabs.contains(.discover) {
                         RetainedTabScreen(isVisible: isDiscoverVisible) {
-                            if activeTab == .discover, let returnPerson, !showingCompanionCatalog {
-                                let companion = derived.companions.first(where: { $0.id == returnPerson.companionID || $0.flagship?.storyID == returnPerson.companionID })
-                                    ?? derived.chatCompanions.first(where: { $0.id == returnPerson.companionID })
-                                ReturnHomeView(
-                                    person: returnPerson,
-                                    portrait: companion.flatMap { Self.homePortrait(for: $0) },
-                                    portraitURL: URL(string: returnPerson.avatarURL),
-                                    signal: companion.flatMap { person in
-                                        AccountLocalCache.accountID.flatMap { SharedStoryPilot.shared.signal(for: $0, companion: person)?.value }
-                                    },
-                                    onOpen: {
-                                    if let companion {
-                                        selectedCompanion = companion
-                                        chatReturnTab = .discover
-                                        goTo(.chatconvo)
-                                    } else {
-                                        showingCompanionCatalog = true
-                                        activeTab = .companions
-                                    }
-                                }, onCompanions: {
-                                    showingCompanionCatalog = true
-                                    activeTab = .companions
-                                })
-                            } else {
-                                VStack(spacing: 0) {
-                                    RecentChatStrip(
-                                        companions: derived.chatCompanions
-                                            .filter { index.previews[$0.id] != nil }
-                                            .sorted { (index.previews[$0.id]?.id ?? 0) > (index.previews[$1.id]?.id ?? 0) },
-                                        onSelect: { companion in
-                                            selectedCompanion = companion
-                                            chatReturnTab = .companions
-                                            goTo(.chatconvo)
-                                        }
-                                    )
-                                    discoverScreen(derived)
-                                }
-                            }
+                            discoverScreen(derived, index: index)
                         }
                         .equatable()
                         .id("discover-\(tabSessionID)")
@@ -406,9 +369,11 @@ struct GlobalCompanionPrototypeRootView: View {
             if let deepest = returnPerson?.deepestCompanionID, !deepest.isEmpty {
                 UserDefaults.standard.set(deepest, forKey: MemoryLayer.deepestDefaultsKey)
             }
-            if returnPerson == nil {
-                showingCompanionCatalog = true
-                activeTab = .companions
+            // Today home (flagship carousel + chatted row + ranking) is
+            // the landing screen whether or not a return person exists;
+            // the chatted row simply hides when there is nobody yet.
+            if returnPerson == nil, activeTab == .discover {
+                showingCompanionCatalog = false
                 screen = .discover
             }
         }
@@ -557,7 +522,42 @@ struct GlobalCompanionPrototypeRootView: View {
         return nil
     }
 
-    private func discoverScreen(_ derived: RootDerived) -> some View {
+    /// "聊过的人" row data: recent chats first, with the return-path
+    /// person pinned first carrying her note for today when she left one.
+    private func homeChattedItems(_ derived: RootDerived, index: ConversationIndex) -> [HomeChattedItem] {
+        let zh = Locale.current.language.languageCode?.identifier == "zh"
+        var items: [HomeChattedItem] = derived.chatCompanions
+            .filter { index.previews[$0.id] != nil }
+            .sorted { (index.previews[$0.id]?.id ?? 0) > (index.previews[$1.id]?.id ?? 0) }
+            .map { companion in
+                let preview = index.previews[companion.id]
+                let subtitle: String
+                if let preview, preview.unread {
+                    subtitle = zh ? "她留了话 · \(preview.time)" : "She left a note · \(preview.time)"
+                } else if let preview, !preview.previewText.isEmpty {
+                    subtitle = preview.time.isEmpty ? preview.previewText : "\(preview.previewText) · \(preview.time)"
+                } else {
+                    subtitle = preview?.time ?? ""
+                }
+                return HomeChattedItem(companion: companion, subtitle: subtitle, unread: preview?.unread ?? false)
+            }
+        if let returnPerson,
+           let companion = derived.companions.first(where: { $0.id == returnPerson.companionID || $0.flagship?.storyID == returnPerson.companionID })
+               ?? derived.chatCompanions.first(where: { $0.id == returnPerson.companionID }) {
+            let note = returnPerson.today.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = note.lowercased()
+            let isFallback = note.isEmpty || lower.contains("has not left a new note")
+                || lower.contains("short reply is enough") || lower.contains("say one thing to")
+            let subtitle = isFallback
+                ? (zh ? "今天 · 她在" : "Today · she's here")
+                : note
+            items.removeAll { $0.companion.id == companion.id }
+            items.insert(HomeChattedItem(companion: companion, subtitle: subtitle, unread: !isFallback), at: 0)
+        }
+        return items
+    }
+
+    private func discoverScreen(_ derived: RootDerived, index: ConversationIndex) -> some View {
         let offlineSeedIDs = Set(CompanionProfile.officialDiscover.prefix(4).map(\.id))
         let offlineProfiles = derived.companions.filter { !$0.isOfficial || offlineSeedIDs.contains($0.id) }
         return DiscoverScreen(
@@ -596,7 +596,19 @@ struct GlobalCompanionPrototypeRootView: View {
                 goTo(destination)
             },
             onVisibleCards: { runtime.recordDiscoverImpressions($0) },
-            onDeleteCompanion: deleteCompanion
+            onDeleteCompanion: deleteCompanion,
+            isTodayHome: activeTab == .discover && !showingCompanionCatalog,
+            chattedItems: homeChattedItems(derived, index: index),
+            onSelectChatted: { companion in
+                selectedCompanion = companion
+                chatReturnTab = .discover
+                goTo(.chatconvo)
+            },
+            onAllChatted: {
+                showingCompanionCatalog = true
+                visitedTabs.insert(.chatlist)
+                goTo(.chatlist)
+            }
         )
     }
 
@@ -851,7 +863,7 @@ struct GlobalCompanionPrototypeRootView: View {
         activeTab = tab
         visitedTabs.insert(tab == .companions ? .discover : tab)
         screen = tab.screen
-        if tab == .discover { showingCompanionCatalog = returnPerson == nil }
+        if tab == .discover { showingCompanionCatalog = false }
         if tab == .companions {
             showingCompanionCatalog = true
             Task { await runtime.syncAdoptedDeletions() }
@@ -891,11 +903,11 @@ struct GlobalCompanionPrototypeRootView: View {
         case .createCompanion, .publicMarket:
             if screen == .createCompanion { createSessionID = UUID() }
             screen = .discover
-            activeTab = returnPerson == nil || showingCompanionCatalog ? .companions : .discover
+            activeTab = showingCompanionCatalog ? .companions : .discover
         case .chatconvo:
             discoverAttribution = nil
             screen = .discover
-            activeTab = chatReturnTab == .discover && returnPerson != nil ? .discover : .companions
+            activeTab = chatReturnTab == .discover ? .discover : .companions
             showingCompanionCatalog = activeTab != .discover
         case .live:
             screen = liveReturnTo
@@ -909,6 +921,7 @@ struct GlobalCompanionPrototypeRootView: View {
         default:
             screen = .discover
             activeTab = .discover
+            showingCompanionCatalog = false
         }
     }
 }
@@ -4119,42 +4132,73 @@ private struct BadgeChip: View {
     }
 }
 
-private struct RecentChatStrip: View {
-    let companions: [CompanionProfile]
+struct HomeChattedItem: Identifiable {
+    let companion: CompanionProfile
+    let subtitle: String
+    let unread: Bool
+    var id: String { companion.id }
+}
+
+/// "聊过的人" row under the flagship carousel on the Today home:
+/// round avatars with a purple glass rim, a pink dot when she left a
+/// note, name + her note / last state underneath. Hidden entirely
+/// when there is nobody chatted with yet.
+private struct ChattedPeopleRow: View {
+    let items: [HomeChattedItem]
     let onSelect: (CompanionProfile) -> Void
+    let onAll: () -> Void
 
     private var zh: Bool { Locale.current.language.languageCode?.identifier == "zh" }
 
     var body: some View {
-        if !companions.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(zh ? "最近聊过" : "Recent chats")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.horizontal, 18)
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(zh ? "聊过的人" : "People you've talked with")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button(action: onAll) {
+                        Text(zh ? "全部 ›" : "All ›")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(companions.prefix(12)) { companion in
-                            Button { onSelect(companion) } label: {
-                                VStack(spacing: 6) {
-                                    CompanionImage(companion: companion)
-                                        .frame(width: 58, height: 58)
+                    HStack(alignment: .top, spacing: 18) {
+                        ForEach(items.prefix(12)) { item in
+                            Button { onSelect(item.companion) } label: {
+                                VStack(spacing: 7) {
+                                    CompanionImage(companion: item.companion)
+                                        .frame(width: 66, height: 66)
                                         .clipShape(Circle())
-                                    Text(companion.displayName)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.white.opacity(0.82))
+                                        .overlay(Circle().stroke(Color(red: 0.84, green: 0.75, blue: 1.0).opacity(0.85), lineWidth: 2))
+                                        .overlay(alignment: .topTrailing) {
+                                            if item.unread {
+                                                Circle()
+                                                    .fill(Color(red: 0.96, green: 0.35, blue: 0.55))
+                                                    .frame(width: 14, height: 14)
+                                                    .overlay(Circle().stroke(Color(red: 0.06, green: 0.04, blue: 0.08), lineWidth: 2.5))
+                                                    .offset(x: 1, y: 1)
+                                            }
+                                        }
+                                    Text(item.companion.displayName)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.white)
                                         .lineLimit(1)
-                                        .frame(width: 64)
+                                    Text(item.subtitle)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.white.opacity(0.55))
+                                        .lineLimit(1)
                                 }
+                                .frame(width: 86)
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 18)
                 }
             }
-            .padding(.top, 12)
-            .padding(.bottom, 8)
         }
     }
 }
@@ -5023,6 +5067,11 @@ private struct DiscoverScreen: View {
     let onSelect: (DiscoverCardEntry, VeloraScreen) -> Void
     let onVisibleCards: (Set<DiscoverAttribution>) -> Void
     let onDeleteCompanion: ((CompanionProfile) -> Void)?
+    /// Today home only: chatted-people row under the flagship carousel.
+    let isTodayHome: Bool
+    let chattedItems: [HomeChattedItem]
+    let onSelectChatted: (CompanionProfile) -> Void
+    let onAllChatted: () -> Void
     @State private var filters = CompanionDiscoverFilter()
     @State private var searchText = ""
     /// The redesign search field is hidden until the top-bar search button
@@ -5221,6 +5270,11 @@ private struct DiscoverScreen: View {
                                               isSaved: isSaved, onToggleSaved: onToggleSaved)
                             .padding(.horizontal, 18)
                             .padding(.bottom, 18)
+                    }
+                    if isTodayHome, !chattedItems.isEmpty {
+                        ChattedPeopleRow(items: chattedItems, onSelect: onSelectChatted, onAll: onAllChatted)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 20)
                     }
                     filtersBar
                         .padding(.bottom, 12)
@@ -5769,8 +5823,12 @@ private struct FlagshipStoryCarousel: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
-        .aspectRatio(1.0, contentMode: .fit)
+        .aspectRatio(0.94, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: VeloraRedesign.heroRadius, style: .continuous)
+                .stroke(Color(red: 0.84, green: 0.75, blue: 1.0).opacity(0.8), lineWidth: 1.5)
+        }
         .simultaneousGesture(DragGesture(minimumDistance: 6).updating($dragging) { _, value, _ in value = true })
         .task(id: state) {
             // Dragging, a page change, or leaving the foreground cancels the old timer.
@@ -5829,6 +5887,12 @@ private struct FlagshipStoryCarousel: View {
                 .accessibilityIdentifier(role.screenID + ".home.chat")
                 VStack {
                     HStack {
+                        Text(Locale.current.language.languageCode?.identifier == "zh" ? "旗舰" : "Flagship")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color(red: 0.96, green: 0.55, blue: 0.72), in: Capsule())
                         Spacer()
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
@@ -5847,7 +5911,7 @@ private struct FlagshipStoryCarousel: View {
                         Spacer(minLength: 0)
                         Button { enter(card) } label: {
                             HStack(spacing: 7) {
-                                Text("Enter").lineLimit(1)
+                                Text(Locale.current.language.languageCode?.identifier == "zh" ? "进入" : "Enter").lineLimit(1)
                                 Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
                             }
                             .font(VeloraRedesign.sans(15, .bold))
