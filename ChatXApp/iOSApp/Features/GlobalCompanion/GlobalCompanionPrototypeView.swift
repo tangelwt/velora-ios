@@ -24,6 +24,7 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var activeTab: VeloraTab = .discover
     @State private var returnPerson: ReturnPathPerson?
     @State private var showingCompanionCatalog = false
+    @State private var chatReturnTab: VeloraTab = .companions
     /// Tab screens stay mounted once visited (like a native TabView), so
     /// switching tabs is a visibility flip instead of a full rebuild of
     /// the destination screen on the tap frame.
@@ -259,20 +260,43 @@ struct GlobalCompanionPrototypeRootView: View {
                     // live, ...) still build on demand above them.
                     if visitedTabs.contains(.discover) {
                         RetainedTabScreen(isVisible: isDiscoverVisible) {
-                            if let returnPerson, !showingCompanionCatalog {
-                                ReturnHomeView(person: returnPerson, onOpen: {
-                                    if let companion = derived.companions.first(where: { $0.id == returnPerson.companionID || $0.flagship?.storyID == returnPerson.companionID })
-                                        ?? derived.chatCompanions.first(where: { $0.id == returnPerson.companionID }) {
+                            if activeTab == .discover, let returnPerson, !showingCompanionCatalog {
+                                let companion = derived.companions.first(where: { $0.id == returnPerson.companionID || $0.flagship?.storyID == returnPerson.companionID })
+                                    ?? derived.chatCompanions.first(where: { $0.id == returnPerson.companionID })
+                                ReturnHomeView(
+                                    person: returnPerson,
+                                    portrait: companion.flatMap { Self.homePortrait(for: $0) },
+                                    portraitURL: URL(string: returnPerson.avatarURL),
+                                    signal: companion.flatMap { person in
+                                        AccountLocalCache.accountID.flatMap { SharedStoryPilot.shared.signal(for: $0, companion: person)?.value }
+                                    },
+                                    onOpen: {
+                                    if let companion {
                                         selectedCompanion = companion
+                                        chatReturnTab = .discover
                                         goTo(.chatconvo)
                                     } else {
                                         showingCompanionCatalog = true
+                                        activeTab = .companions
                                     }
                                 }, onCompanions: {
                                     showingCompanionCatalog = true
+                                    activeTab = .companions
                                 })
                             } else {
-                                discoverScreen(derived)
+                                VStack(spacing: 0) {
+                                    RecentChatStrip(
+                                        companions: derived.chatCompanions
+                                            .filter { index.previews[$0.id] != nil }
+                                            .sorted { (index.previews[$0.id]?.id ?? 0) > (index.previews[$1.id]?.id ?? 0) },
+                                        onSelect: { companion in
+                                            selectedCompanion = companion
+                                            chatReturnTab = .companions
+                                            goTo(.chatconvo)
+                                        }
+                                    )
+                                    discoverScreen(derived)
+                                }
                             }
                         }
                         .equatable()
@@ -381,6 +405,11 @@ struct GlobalCompanionPrototypeRootView: View {
             returnPerson = await ReturnPathClient.fetch()
             if let deepest = returnPerson?.deepestCompanionID, !deepest.isEmpty {
                 UserDefaults.standard.set(deepest, forKey: MemoryLayer.deepestDefaultsKey)
+            }
+            if returnPerson == nil {
+                showingCompanionCatalog = true
+                activeTab = .companions
+                screen = .discover
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreCompanions)) { _ in
@@ -516,6 +545,16 @@ struct GlobalCompanionPrototypeRootView: View {
     /// built on demand like the other non-tab screens.
     private var isTabScreen: Bool {
         screen == .discover || screen == .chatlist || screen == .createCompanion || screen == .me
+    }
+
+    private static func homePortrait(for companion: CompanionProfile) -> UIImage? {
+        if companion.id == "vivienne" || companion.flagship?.storyID == "vivienne_217",
+           let url = Bundle.main.url(forResource: "vivienne-arrival", withExtension: "jpg"),
+           let image = UIImage(contentsOfFile: url.path) {
+            return image
+        }
+        if let seed = CompanionImage.seedAsset(for: companion) { return UIImage(named: seed) }
+        return nil
     }
 
     private func discoverScreen(_ derived: RootDerived) -> some View {
@@ -810,8 +849,13 @@ struct GlobalCompanionPrototypeRootView: View {
             liveReturnTo = .discover
         }
         activeTab = tab
+        visitedTabs.insert(tab == .companions ? .discover : tab)
         screen = tab.screen
-        if tab == .discover { showingCompanionCatalog = false }
+        if tab == .discover { showingCompanionCatalog = returnPerson == nil }
+        if tab == .companions {
+            showingCompanionCatalog = true
+            Task { await runtime.syncAdoptedDeletions() }
+        }
         if tab == .chatlist {
             Task { await runtime.syncAdoptedDeletions() }
         }
@@ -847,11 +891,12 @@ struct GlobalCompanionPrototypeRootView: View {
         case .createCompanion, .publicMarket:
             if screen == .createCompanion { createSessionID = UUID() }
             screen = .discover
-            activeTab = .discover
+            activeTab = returnPerson == nil || showingCompanionCatalog ? .companions : .discover
         case .chatconvo:
             discoverAttribution = nil
-            screen = .chatlist
-            activeTab = .chatlist
+            screen = .discover
+            activeTab = chatReturnTab == .discover && returnPerson != nil ? .discover : .companions
+            showingCompanionCatalog = activeTab != .discover
         case .live:
             screen = liveReturnTo
             if let tab = VeloraTab(screen: liveReturnTo) {
@@ -3186,6 +3231,7 @@ private final class VeloraRuntimeState {
 
 private enum VeloraTab: String, CaseIterable, Identifiable {
     case discover
+    case companions
     case chatlist
     case create
     case live
@@ -3193,10 +3239,17 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Live and the chat list stay in the router. The bar only shows these four.
+    static var visible: [VeloraTab] { [.discover, .companions, .create, .me] }
+
+    private static var zh: Bool {
+        Locale.current.language.languageCode?.identifier == "zh"
+    }
+
     init?(screen: VeloraScreen) {
         switch screen {
         case .discover: self = .discover
-        case .chatlist: self = .chatlist
+        case .chatlist: self = .companions
         case .createCompanion: self = .create
         case .live: self = .live
         case .me: self = .me
@@ -3209,24 +3262,26 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
         case .chatlist: return .chatlist
         case .live: return .live
         case .create: return .createCompanion
-        case .discover: return .discover
+        case .discover, .companions: return .discover
         case .me: return .me
         }
     }
 
     var label: String {
         switch self {
-        case .chatlist: return String(localized: "Chat")
-        case .live: return String(localized: "Live")
-        case .create: return String(localized: "Create")
-        case .discover: return String(localized: "Companions")
-        case .me: return String(localized: "Me")
+        case .chatlist: return Self.zh ? "聊天" : "Chat"
+        case .live: return Self.zh ? "直播" : "Live"
+        case .create: return Self.zh ? "创建" : "Create"
+        case .discover: return Self.zh ? "今天" : "Today"
+        case .companions: return Self.zh ? "伙伴" : "Companions"
+        case .me: return Self.zh ? "我" : "Me"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .discover: return "heart"
+        case .discover: return "sun.max"
+        case .companions: return "heart"
         case .chatlist: return "message"
         case .create: return "sparkles"
         case .live: return "video"
@@ -4060,6 +4115,46 @@ private struct BadgeChip: View {
     }
 }
 
+private struct RecentChatStrip: View {
+    let companions: [CompanionProfile]
+    let onSelect: (CompanionProfile) -> Void
+
+    private var zh: Bool { Locale.current.language.languageCode?.identifier == "zh" }
+
+    var body: some View {
+        if !companions.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(zh ? "最近聊过" : "Recent chats")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.horizontal, 18)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(companions.prefix(12)) { companion in
+                            Button { onSelect(companion) } label: {
+                                VStack(spacing: 6) {
+                                    CompanionImage(companion: companion)
+                                        .frame(width: 58, height: 58)
+                                        .clipShape(Circle())
+                                    Text(companion.displayName)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.white.opacity(0.82))
+                                        .lineLimit(1)
+                                        .frame(width: 64)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
 private struct RootTabBar: View {
     let active: VeloraTab
     let unreadCount: Int
@@ -4131,7 +4226,7 @@ private struct NativeVeloraTabBar: UIViewRepresentable {
         tabBar.tintColor = UIColor(VeloraRedesign.rose)
         tabBar.unselectedItemTintColor = UIColor(VeloraRedesign.textSecondary)
         tabBar.delegate = context.coordinator
-        tabBar.items = VeloraTab.allCases.enumerated().map { index, tab in
+        tabBar.items = VeloraTab.visible.enumerated().map { index, tab in
             UITabBarItem(title: tab.label, image: UIImage(systemName: tab.systemImage), tag: index)
         }
         return tabBar
@@ -4139,9 +4234,10 @@ private struct NativeVeloraTabBar: UIViewRepresentable {
 
     func updateUIView(_ tabBar: UITabBar, context: Context) {
         context.coordinator.onChange = onChange
-        for (item, tab) in zip(tabBar.items ?? [], VeloraTab.allCases) {
-            if tab == active && tabBar.selectedItem !== item { tabBar.selectedItem = item }
-            if tab == .chatlist {
+        let selected = VeloraTab.visible.contains(active) ? active : .companions
+        for (item, tab) in zip(tabBar.items ?? [], VeloraTab.visible) {
+            if tab == selected && tabBar.selectedItem !== item { tabBar.selectedItem = item }
+            if tab == .companions {
                 let badge = unreadCount == 0 ? nil : unreadCount > 99 ? "99+" : "\(unreadCount)"
                 if item.badgeValue != badge {
                     item.badgeValue = badge
@@ -4159,8 +4255,8 @@ private struct NativeVeloraTabBar: UIViewRepresentable {
         init(onChange: @escaping (VeloraTab) -> Void) { self.onChange = onChange }
 
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-            guard VeloraTab.allCases.indices.contains(item.tag) else { return }
-            onChange(VeloraTab.allCases[item.tag])
+            guard VeloraTab.visible.indices.contains(item.tag) else { return }
+            onChange(VeloraTab.visible[item.tag])
         }
     }
 }
