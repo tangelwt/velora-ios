@@ -44,6 +44,7 @@ final class StorySpaceMedia: ObservableObject {
     private var tapPlayer: AVAudioPlayer?
     private var choicePlayer: AVAudioPlayer?
     private var knockPlayer: AVAudioPlayer?
+    private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
 
     func start(_ mix: StorySpaceAct.Mix?) {
@@ -52,6 +53,8 @@ final class StorySpaceMedia: ObservableObject {
         tapPlayer = Self.player("space-tap")
         choicePlayer = Self.player("space-choice")
         knockPlayer = Self.player("space-knock")
+        enterPlayer = Self.player("space-enter")
+        replay(enterPlayer)
         guard let url = StoryArtwork.url(mix?.bgm) else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
@@ -122,6 +125,7 @@ final class StorySpaceMedia: ObservableObject {
         tapPlayer = nil
         choicePlayer = nil
         knockPlayer = nil
+        enterPlayer = nil
         voiceDuck = false
     }
 

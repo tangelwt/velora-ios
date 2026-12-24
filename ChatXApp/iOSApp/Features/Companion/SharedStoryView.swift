@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import ChatXCore
 
 struct StoryLine: Identifiable, Sendable {
@@ -40,6 +41,9 @@ struct SharedStoryView: View {
     @State private var stayed = false
     @State private var speaking = false
     @State private var choiceToAnswer: String?
+    @State private var choiceIndex = 0
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+    private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
     @FocusState private var focused: Bool
 
     private var node: Node { selected ?? initial }
@@ -68,10 +72,9 @@ struct SharedStoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             header
             card
-            observation
             if ready && !focused && !writingSignal { choices }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
@@ -83,7 +86,14 @@ struct SharedStoryView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.11, green: 0.11, blue: 0.12).ignoresSafeArea())
+        .background {
+            ZStack {
+                StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork)
+                    .blur(radius: 46)
+                Color(red: 0.07, green: 0.04, blue: 0.12).opacity(0.62)
+            }
+            .ignoresSafeArea()
+        }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .accessibilityIdentifier(role.screenID + ".story")
@@ -154,14 +164,11 @@ struct SharedStoryView: View {
             .padding(14)
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 280, idealHeight: 400, maxHeight: 420)
+        .frame(minHeight: 380, idealHeight: 560, maxHeight: .infinity)
         .layoutPriority(1)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(.white.opacity(0.16), lineWidth: 1)
-        }
-        .modifier(VeloraControlGlass(cornerRadius: 28))
+        .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+        .overlay { PurpleLiquidGlassFrame(cornerRadius: 42) }
+        .shadow(color: Color(red: 0.62, green: 0.36, blue: 1).opacity(0.35), radius: 24, y: 8)
     }
 
     private var observation: some View {
@@ -188,30 +195,62 @@ struct SharedStoryView: View {
     }
 
     private var choices: some View {
-        VStack(spacing: 8) {
-            ForEach(node.options) { option in
-                Button { advance(option) } label: {
-                    Text(option.text.text(chinese: zh))
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .modifier(VeloraControlGlass(cornerRadius: 18))
+        VStack(spacing: 6) {
+            if node.options.isEmpty {
+                if voiceOver || notice != nil || !draft.isEmpty {
+                    Button(node.stage == .ending ? (zh ? "继续聊天" : "Continue chatting") : (zh ? "继续" : "Continue")) {
+                        media.playTap(); followScene()
+                    }
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .overlay { PurpleLiquidGlassFrame(cornerRadius: 24) }
                 }
-                .disabled(speaking || pending != nil)
-                .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
-            }
-            if node.options.isEmpty && (voiceOver || notice != nil || !draft.isEmpty) {
-                Button(node.stage == .ending ? (zh ? "继续聊天" : "Continue chatting") : (zh ? "继续" : "Continue")) {
-                    media.playTap()
-                    followScene()
+            } else {
+                TabView(selection: $choiceIndex) {
+                    ForEach(Array(node.options.enumerated()), id: \.element.id) { index, option in
+                        Button { confirmHaptic.impactOccurred(); advance(option) } label: {
+                            HStack(spacing: 10) {
+                                Text(toneTag(index))
+                                    .font(.caption.bold()).foregroundStyle(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Color(red: 0.62, green: 0.36, blue: 1).opacity(0.85), in: Capsule())
+                                Text(option.text.text(chinese: zh))
+                                    .font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .overlay { PurpleLiquidGlassFrame(cornerRadius: 28) }
+                            .padding(.horizontal, 28)
+                        }
+                        .disabled(speaking || pending != nil)
+                        .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
+                        .tag(index)
+                    }
                 }
-                .font(.subheadline.bold())
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .modifier(VeloraControlGlass(cornerRadius: 18))
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(height: 64)
+                .onChange(of: choiceIndex) { _, _ in selectionHaptic.selectionChanged() }
+                HStack(spacing: 7) {
+                    ForEach(node.options.indices, id: \.self) { index in
+                        Circle()
+                            .fill(index == choiceIndex ? Color(red: 0.78, green: 0.55, blue: 1) : .white.opacity(0.35))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                Text(zh ? "左右滑换一句 · 点选后她会语音回你" : "Swipe to change · she replies by voice")
+                    .font(.caption2).foregroundStyle(.white.opacity(0.6))
             }
         }
         .buttonStyle(.plain)
+        .onChange(of: node.id) { _, _ in choiceIndex = 0 }
+    }
+
+    private func toneTag(_ index: Int) -> String {
+        let zhTags = ["坐下", "调皮", "靠近", "认真"]
+        let enTags = ["Stay", "Tease", "Closer", "Honest"]
+        return (zh ? zhTags : enTags)[min(index, 3)]
     }
 
     private var composer: some View {
@@ -243,15 +282,15 @@ struct SharedStoryView: View {
                         .foregroundStyle(trimmed.count > 20 ? Color.red : Color.white)
                 }
                 Button { media.playTap(); send() } label: {
-                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(.black)
-                        .frame(width: 36, height: 36).background(.white, in: Circle())
+                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(.white)
+                        .frame(width: 36, height: 36).background(Color(red: 0.62, green: 0.36, blue: 1), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .accessibilityLabel("Send")
                 .disabled(!enabled).opacity(enabled ? 1 : 0.42)
             }
             .padding(.leading, 16).padding(.trailing, 3)
-            .modifier(VeloraControlGlass(cornerRadius: 22))
+            .overlay { PurpleLiquidGlassFrame(cornerRadius: 26) }
         }
         .buttonStyle(.plain)
     }
@@ -418,5 +457,36 @@ struct SharedStoryView: View {
         await speak(line)
         media.duckForVoice(false)
         speaking = false
+    }
+}
+
+/// Purple liquid-glass frame: translucent layered strokes, top specular line,
+/// diagonal sheen. Border only — never a solid fill (owner decision 2026-12-24).
+struct PurpleLiquidGlassFrame: View {
+    let cornerRadius: CGFloat
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius + 8, style: .continuous)
+                .stroke(Color(red: 0.65, green: 0.43, blue: 1).opacity(0.28), lineWidth: 10)
+                .blur(radius: 6)
+            RoundedRectangle(cornerRadius: cornerRadius + 4, style: .continuous)
+                .stroke(LinearGradient(colors: [
+                    Color(red: 0.92, green: 0.86, blue: 1).opacity(0.95),
+                    Color(red: 0.62, green: 0.36, blue: 1).opacity(0.75),
+                    Color(red: 0.85, green: 0.70, blue: 1).opacity(0.9)
+                ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2.5)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(.white.opacity(0.35), lineWidth: 1)
+            VStack {
+                Capsule()
+                    .fill(LinearGradient(colors: [.clear, .white.opacity(0.9), .clear],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 2.5)
+                    .padding(.horizontal, 56)
+                Spacer()
+            }
+            .padding(.top, -5)
+        }
+        .allowsHitTesting(false)
     }
 }
