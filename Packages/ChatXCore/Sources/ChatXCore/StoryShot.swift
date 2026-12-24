@@ -7,7 +7,23 @@ public enum StoryShot: Sendable {
         "arrival", "close", "near", "knocks", "trust", "meaning", "answer", "door", "boudoir"
     ]
 
+    /// Odette's scene pictures live on the server (same set her config uses).
+    public static let odette = [
+        "arrival", "close", "trust", "meaning", "answer", "tomorrow"
+    ]
+
     public static func allowed(role: FlagshipRole, stage: StorySpaceAct.Stage, stayed: Bool) -> [String] {
+        if role == .odette {
+            switch stage {
+            case .opening: return ["arrival", "close"]
+            case .moment: return ["close", "trust"]
+            case .interlude: return ["close", "meaning"]
+            case .confession: return ["trust", "close"]
+            case .signal: return ["meaning", "trust"]
+            case .echo: return ["answer", "meaning"]
+            case .ending: return stayed ? ["tomorrow", "answer"] : ["tomorrow"]
+            }
+        }
         guard role == .vivienne else { return [] }
         switch stage {
         case .opening: return ["arrival", "close"]
@@ -21,6 +37,7 @@ public enum StoryShot: Sendable {
     }
 
     public static func fallback(role: FlagshipRole, nodeID: String, stayed: Bool) -> String? {
+        if role == .odette { return odette.contains(nodeID) ? nodeID : nil }
         guard role == .vivienne else { return nil }
         if nodeID == "tomorrow" { return stayed ? "boudoir" : "door" }
         let known = ["arrival", "close", "knocks", "trust", "meaning", "answer"]
@@ -28,6 +45,9 @@ public enum StoryShot: Sendable {
     }
 
     public static func reference(role: FlagshipRole, shot: String) -> String? {
+        if role == .odette, odette.contains(shot) {
+            return "https://www.velora.black/portraits/story/odette-\(shot).jpg"
+        }
         guard role == .vivienne, vivienne.contains(shot) else { return nil }
         return "bundle:vivienne-\(shot).jpg"
     }

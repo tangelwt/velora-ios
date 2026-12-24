@@ -18,5 +18,11 @@ final class StoryShotTests: XCTestCase {
         XCTAssertEqual(StoryShot.fallback(role: .vivienne, nodeID: "tomorrow", stayed: true), "boudoir")
         XCTAssertEqual(StoryShot.reference(role: .vivienne, shot: "door"), "bundle:vivienne-door.jpg")
         XCTAssertTrue(StoryShot.allowed(role: .sua, stage: .ending, stayed: true).isEmpty)
+        let odetteEarly = StoryShot.allowed(role: .odette, stage: .moment, stayed: false)
+        XCTAssertEqual(StoryShot.accepted("close", allowed: odetteEarly), "close")
+        XCTAssertNil(StoryShot.accepted("tomorrow", allowed: odetteEarly))
+        XCTAssertEqual(StoryShot.fallback(role: .odette, nodeID: "tomorrow", stayed: true), "tomorrow")
+        XCTAssertEqual(StoryShot.reference(role: .odette, shot: "close"),
+                       "https://www.velora.black/portraits/story/odette-close.jpg")
     }
 }

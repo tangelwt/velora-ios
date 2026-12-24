@@ -66,6 +66,9 @@ struct SharedStoryView: View {
         if stayed, node.stage == .ending, role == .vivienne {
             return zh ? "楼上 · 她把灯留给你" : "Upstairs · she left the lamp on"
         }
+        if stayed, node.stage == .ending, role == .odette {
+            return zh ? "锁了门的健身房 · 这一分钟归你" : "Locked gym · this minute is yours"
+        }
         return node.scene.text(chinese: zh)
     }
 
@@ -113,7 +116,11 @@ struct SharedStoryView: View {
         .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
-            media.start(act.mix, bgmOverride: role == .sua ? "bundle:space-rain.m4a" : nil)
+            media.start(act.mix, bgmOverride: switch role {
+                case .sua: "bundle:space-rain.m4a"
+                case .vivienne: "bundle:space-jazz.m4a"
+                case .odette: "bundle:space-gym.m4a"
+                })
             media.enter(node, playVoice: false)
         }
         .onDisappear { media.stop() }
@@ -146,7 +153,7 @@ struct SharedStoryView: View {
             LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(role == .vivienne ? "Vivienne" : act.title.text(chinese: zh))
+                    Text(role == .sua ? act.title.text(chinese: zh) : role.rawValue.capitalized)
                         .font(.title3.weight(.semibold))
                     Spacer()
                     Text(speaking ? (zh ? "她在说" : "Speaking") : (zh ? "在场" : "Here"))
@@ -400,6 +407,11 @@ struct SharedStoryView: View {
             lines = zh
                 ? ["上来吧。灯我留着。", "今晚不用再隔着吧台说话。"]
                 : ["Come up. I left the lamp on.", "No more talking across the bar tonight."]
+        }
+        if stayed, scene.stage == .ending, role == .odette {
+            lines = zh
+                ? ["门锁了。秒表在你手里。", "这一分钟，你说了算。"]
+                : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
         }
         upcoming = nil
         for (index, line) in lines.enumerated() {

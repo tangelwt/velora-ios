@@ -27,8 +27,8 @@
   },
   "start": "arrival",
   "mix": {
-    "bgm": "bundle:space-bar.m4a",
-    "volume": 0.16,
+    "bgm": "bundle:space-gym.m4a",
+    "volume": 0.38,
     "duckRatio": 0.22
   },
   "nodes": [
