@@ -2388,11 +2388,13 @@ private final class VeloraRuntimeState {
     /// `userInitiated` gates the paywall, not the entitlement check: an
     /// auto-greeting that can't be voiced leaves a status line, while a reply
     /// the user asked for presents the upgrade screen.
-    func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true) async {
+    func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true, spaceAutoplay: Bool = false) async {
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
+        // Story-space replies always voice (owner decision 2026-12-25): the
+        // entitlement gate silently swallowed them for non-Pro accounts.
+        switch spaceAutoplay ? .allowed : policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
             break
         case .requiresCoins(let cost):
@@ -2419,6 +2421,8 @@ private final class VeloraRuntimeState {
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
+        // Story-space replies always voice (owner decision 2026-12-25): the
+        // entitlement gate silently swallowed them for non-Pro accounts.
         switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
             break
@@ -5660,7 +5664,7 @@ private struct StorySpaceHost: View {
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)
             } speak: { text in
-                await runtime.speak(text, companion: companion, userInitiated: false)
+                await runtime.speak(text, companion: companion, userInitiated: false, spaceAutoplay: true)
             }
             .id([account, role.storyID])
             .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }

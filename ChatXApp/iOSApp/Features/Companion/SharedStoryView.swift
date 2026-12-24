@@ -42,6 +42,10 @@ struct SharedStoryView: View {
     @State private var speaking = false
     @State private var choiceToAnswer: String?
     @State private var choiceIndex = 0
+    @State private var freeRound = 0
+    @State private var hintVisible = true
+    @State private var nudgeOffset: CGFloat = 0
+    @AppStorage("velora.storySpace.swipeHintSeen") private var swipeHintSeen = false
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
     @FocusState private var focused: Bool
@@ -67,7 +71,7 @@ struct SharedStoryView: View {
 
     private var timedSceneID: String? {
         guard ready, !voiceOver, !focused, draft.isEmpty, pending == nil, notice == nil,
-              phase == .active, node.options.isEmpty, !speaking else { return nil }
+              phase == .active, node.options.isEmpty, node.stage != .ending, !speaking else { return nil }
         return node.id
     }
 
@@ -109,7 +113,7 @@ struct SharedStoryView: View {
         .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
-            media.start(act.mix)
+            media.start(act.mix, bgmOverride: role == .sua ? "bundle:space-rain.m4a" : nil)
             media.enter(node, playVoice: false)
         }
         .onDisappear { media.stop() }
@@ -194,57 +198,110 @@ struct SharedStoryView: View {
         return node.lines.first?.text(chinese: zh) ?? node.scene.text(chinese: zh)
     }
 
+    /// Story nodes carry 2-3 scripted options; once they run out the space
+    /// stays open as free chat and this row keeps offering fresh tone lines.
+    private var freeOptions: [String] {
+        let sets: [[String]] = zh ? [
+            ["再陪我一会儿。", "你今天有点不一样。", "刚才那句，再说一遍。"],
+            ["靠近一点，我听不清。", "你笑起来真好看。", "今晚别太早走。"],
+            ["说说你今天的事。", "你是不是想我了？", "下次还在这里见。"]
+        ] : [
+            ["Stay a little longer.", "You seem different tonight.", "Say that again."],
+            ["Come closer, I can't hear you.", "Your smile is unfair.", "Don't leave too early tonight."],
+            ["Tell me about your day.", "Did you miss me?", "Same place next time."]
+        ]
+        return sets[freeRound % sets.count]
+    }
+
     private var choices: some View {
-        VStack(spacing: 6) {
-            if node.options.isEmpty {
-                if voiceOver || notice != nil || !draft.isEmpty {
-                    Button(node.stage == .ending ? (zh ? "继续聊天" : "Continue chatting") : (zh ? "继续" : "Continue")) {
-                        media.playTap(); followScene()
-                    }
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .overlay { PurpleLiquidGlassFrame(cornerRadius: 24) }
-                }
-            } else {
-                TabView(selection: $choiceIndex) {
-                    ForEach(Array(node.options.enumerated()), id: \.element.id) { index, option in
-                        Button { confirmHaptic.impactOccurred(); advance(option) } label: {
-                            HStack(spacing: 10) {
-                                Text(toneTag(index))
-                                    .font(.caption.bold()).foregroundStyle(.white)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Color(red: 0.62, green: 0.36, blue: 1).opacity(0.85), in: Capsule())
-                                Text(option.text.text(chinese: zh))
-                                    .font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                            .overlay { PurpleLiquidGlassFrame(cornerRadius: 28) }
-                            .padding(.horizontal, 28)
+        VStack(spacing: 4) {
+            if hintVisible {
+                Text(zh ? "← 左右滑换一句 →" : "← Swipe to change →")
+                    .font(.caption2).foregroundStyle(.white.opacity(0.65))
+                    .transition(.opacity)
+            }
+            TabView(selection: $choiceIndex) {
+                if node.options.isEmpty {
+                    ForEach(Array(freeOptions.enumerated()), id: \.offset) { index, text in
+                        optionRow(tag: toneTag(index), text: text) {
+                            confirmHaptic.impactOccurred(); sendFree(text)
                         }
-                        .disabled(speaking || pending != nil)
+                        .tag(index)
+                    }
+                } else {
+                    ForEach(Array(node.options.enumerated()), id: \.element.id) { index, option in
+                        optionRow(tag: toneTag(index), text: option.text.text(chinese: zh)) {
+                            confirmHaptic.impactOccurred(); advance(option)
+                        }
                         .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
                         .tag(index)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 64)
-                .onChange(of: choiceIndex) { _, _ in selectionHaptic.selectionChanged() }
-                HStack(spacing: 7) {
-                    ForEach(node.options.indices, id: \.self) { index in
-                        Circle()
-                            .fill(index == choiceIndex ? Color(red: 0.78, green: 0.55, blue: 1) : .white.opacity(0.35))
-                            .frame(width: 7, height: 7)
-                    }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 60)
+            .offset(x: nudgeOffset)
+            .onChange(of: choiceIndex) { _, _ in
+                selectionHaptic.selectionChanged()
+                if hintVisible {
+                    withAnimation(.easeOut(duration: 0.4)) { hintVisible = false }
+                    swipeHintSeen = true
                 }
-                Text(zh ? "左右滑换一句 · 点选后她会语音回你" : "Swipe to change · she replies by voice")
-                    .font(.caption2).foregroundStyle(.white.opacity(0.6))
+            }
+            HStack(spacing: 7) {
+                ForEach(0..<(node.options.isEmpty ? freeOptions.count : node.options.count), id: \.self) { index in
+                    Circle()
+                        .fill(index == choiceIndex ? Color(red: 0.78, green: 0.55, blue: 1) : .white.opacity(0.35))
+                        .frame(width: 7, height: 7)
+                }
             }
         }
         .buttonStyle(.plain)
         .onChange(of: node.id) { _, _ in choiceIndex = 0 }
+        .onAppear {
+            hintVisible = !swipeHintSeen
+            guard !swipeHintSeen, !reduced else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = -26 }
+                try? await Task.sleep(for: .milliseconds(380))
+                withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = 14 }
+                try? await Task.sleep(for: .milliseconds(380))
+                withAnimation(.easeInOut(duration: 0.3)) { nudgeOffset = 0 }
+            }
+        }
+    }
+
+    private func optionRow(tag: String, text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(tag)
+                    .font(.caption.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color(red: 0.62, green: 0.36, blue: 1).opacity(0.85), in: Capsule())
+                Text(text)
+                    .font(.subheadline.weight(.semibold)).lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .overlay { PurpleLiquidGlassFrame(cornerRadius: 27) }
+            .padding(.horizontal, 28)
+        }
+        .disabled(speaking || pending != nil)
+    }
+
+    private func sendFree(_ text: String) {
+        guard ready, pending == nil else { return }
+        media.playChoice()
+        notice = nil
+        focused = false
+        let line = StoryLine(user: true, text: text)
+        bubbles.append(line)
+        pending = line
+        freeRound += 1
+        choiceIndex = 0
     }
 
     private func toneTag(_ index: Int) -> String {
@@ -258,29 +315,11 @@ struct SharedStoryView: View {
         let enabled = ready && pending == nil && !speaking && (writingSignal
             ? StorySpaceAct.shortSignal(draft) != nil : !trimmed.isEmpty)
         return VStack(alignment: .trailing, spacing: 5) {
-            if node.isSignal && ready {
-                Button {
-                    media.playTap()
-                    writingSignal.toggle()
-                    focused = writingSignal
-                    notice = nil
-                } label: {
-                    Label(writingSignal ? (zh ? "取消暗号" : "Cancel signal") : (zh ? "自定暗号" : "Set a signal"),
-                          systemImage: writingSignal ? "xmark" : "pencil")
-                        .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 40)
-                        .modifier(VeloraControlGlass(cornerRadius: 18))
-                }
-                .disabled(pending != nil)
-            }
             HStack(spacing: 8) {
-                TextField(writingSignal ? (zh ? "暗号的含义" : "Signal meaning") : (zh ? "说点什么…" : "Say something…"),
+                TextField(zh ? "说点什么…" : "Say something…",
                           text: $draft, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
                     .disabled(pending != nil || speaking)
-                if writingSignal {
-                    Text("\(trimmed.count)/20").font(.caption)
-                        .foregroundStyle(trimmed.count > 20 ? Color.red : Color.white)
-                }
                 Button { media.playTap(); send() } label: {
                     Image(systemName: "arrow.up").font(.headline).foregroundStyle(.white)
                         .frame(width: 36, height: 36).background(Color(red: 0.62, green: 0.36, blue: 1), in: Circle())

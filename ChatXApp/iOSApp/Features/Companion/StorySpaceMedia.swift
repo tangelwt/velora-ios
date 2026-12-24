@@ -47,19 +47,23 @@ final class StorySpaceMedia: ObservableObject {
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
 
-    func start(_ mix: StorySpaceAct.Mix?) {
+    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil) {
         stop()
         self.mix = mix
+        // Playback category so BGM/voice ignore the silent switch and coexist;
+        // ducking is handled by volume, not by interrupting each other.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
         tapPlayer = Self.player("space-tap")
         choicePlayer = Self.player("space-choice")
         knockPlayer = Self.player("space-knock")
         enterPlayer = Self.player("space-enter")
         replay(enterPlayer)
-        guard let url = StoryArtwork.url(mix?.bgm) else { return }
+        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
             let player = AVQueuePlayer()
-            player.volume = mix?.gain(speaking: self.voiceDuck || self.voice?.timeControlStatus == .playing) ?? 0
+            player.volume = self.bgmVolume(speaking: self.voiceDuck || self.voice?.timeControlStatus == .playing)
             self.musicLoop = AVPlayerLooper(player: player, templateItem: item)
             self.music = player
             player.play()
@@ -94,7 +98,7 @@ final class StorySpaceMedia: ObservableObject {
         speaking = player.publisher(for: \.timeControlStatus).sink { [weak self, weak player] _ in
             Task { @MainActor [weak self, weak player] in
                 guard let self, let player, self.voice === player else { return }
-                self.music?.volume = self.mix?.gain(speaking: self.voiceDuck || player.timeControlStatus == .playing) ?? 0
+                self.music?.volume = self.bgmVolume(speaking: self.voiceDuck || player.timeControlStatus == .playing)
             }
         }
         player.play()
@@ -107,7 +111,7 @@ final class StorySpaceMedia: ObservableObject {
         speaking = nil
         voice?.pause()
         voice = nil
-        music?.volume = mix?.gain(speaking: voiceDuck) ?? 0
+        music?.volume = bgmVolume(speaking: voiceDuck)
         video?.pause()
         videoLoop?.disableLooping()
         videoLoop = nil
@@ -137,7 +141,14 @@ final class StorySpaceMedia: ObservableObject {
     func duckForVoice(_ speaking: Bool) {
         voiceDuck = speaking
         let fileSpeaking = voice?.timeControlStatus == .playing
-        music?.volume = mix?.gain(speaking: speaking || fileSpeaking) ?? 0
+        music?.volume = bgmVolume(speaking: speaking || fileSpeaking)
+    }
+
+    /// Config volume 0.16 was inaudible on device; floor the bed at 0.38,
+    /// ducked to ~0.08 under her voice.
+    private func bgmVolume(speaking: Bool) -> Float {
+        let base = max(mix?.gain(speaking: false) ?? 0.16, 0.38)
+        return speaking ? base * 0.22 : base
     }
 
     private func replay(_ player: AVAudioPlayer?) {
