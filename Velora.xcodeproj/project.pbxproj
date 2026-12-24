@@ -57,6 +57,7 @@
 		6C4BB977B70A931EF81867E0 /* Ibuki in Resources */ = {isa = PBXBuildFile; fileRef = 3CC0FF7EAB3BB8835DC86DCB /* Ibuki */; };
 		6FC377D2A6D7E6DADBF3E5F0 /* ChatXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75332597B8BFECE19EB99BFC /* ChatXApp.swift */; };
 		703429E8A7E2D41C79721B5F /* GlobalCompanionPrototypeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B42D0245E6C9BE0B33BEA735 /* GlobalCompanionPrototypeView.swift */; };
+		A11CE0B4F40ED0F065563B01 /* ReturnHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0B4F40ED0F065563B02 /* ReturnHomeView.swift */; };
 		746FE0B4F40ED0F065563B6A /* SpeechRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AC337188749E97C5A76B692 /* SpeechRecognizer.swift */; };
 		7491053DB691EC7C5D2436AD /* ChatXMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5F8BFB48B8F78EE600B39FDA /* ChatXMarkdown */; };
 		755738DD27B73DB84239D8A8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 39EBF0EA4312C85A8EEF563B /* PrivacyInfo.xcprivacy */; };
@@ -206,6 +207,7 @@
 		B11001FDC00356768B1E5F04 /* ChatXIAP */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChatXIAP; path = Packages/ChatXIAP; sourceTree = SOURCE_ROOT; };
 		B36704285771D0F6E3E4CD0F /* PackStorePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackStorePage.swift; sourceTree = "<group>"; };
 		B42D0245E6C9BE0B33BEA735 /* GlobalCompanionPrototypeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalCompanionPrototypeView.swift; sourceTree = "<group>"; };
+		A11CE0B4F40ED0F065563B02 /* ReturnHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReturnHomeView.swift; sourceTree = "<group>"; };
 		B4E97C0277B235EF67B061B5 /* HistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryStore.swift; sourceTree = "<group>"; };
 		C187A8B60AF466103B6F6F9B /* VeloraAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeloraAppDelegate.swift; sourceTree = "<group>"; };
 		C3A28FF5E031FDD91BA89006 /* texture_02.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = texture_02.png; sourceTree = "<group>"; };
@@ -404,6 +406,7 @@
 			isa = PBXGroup;
 			children = (
 				B42D0245E6C9BE0B33BEA735 /* GlobalCompanionPrototypeView.swift */,
+				A11CE0B4F40ED0F065563B02 /* ReturnHomeView.swift */,
 			);
 			path = GlobalCompanion;
 			sourceTree = "<group>";
@@ -761,6 +764,7 @@
 				06825A7782CA04BCDB9AD0CD /* GeneratedVideo.swift in Sources */,
 				A2971CC7AB49943CC580122E /* GlassCircleButton.swift in Sources */,
 				703429E8A7E2D41C79721B5F /* GlobalCompanionPrototypeView.swift in Sources */,
+				A11CE0B4F40ED0F065563B01 /* ReturnHomeView.swift in Sources */,
 				13979A3EA3818F3DEBEF3914 /* GreetingView.swift in Sources */,
 				544DD23C499AC572958898AF /* HistorySidebar.swift in Sources */,
 				EDE147F0186B53D301AB55C9 /* HistoryStore.swift in Sources */,

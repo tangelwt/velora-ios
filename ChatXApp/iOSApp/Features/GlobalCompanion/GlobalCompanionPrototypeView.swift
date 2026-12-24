@@ -22,6 +22,8 @@ struct GlobalCompanionPrototypeRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var screen: VeloraScreen = .discover
     @State private var activeTab: VeloraTab = .discover
+    @State private var returnPerson: ReturnPathPerson?
+    @State private var showingCompanionCatalog = false
     /// Tab screens stay mounted once visited (like a native TabView), so
     /// switching tabs is a visibility flip instead of a full rebuild of
     /// the destination screen on the tap frame.
@@ -257,7 +259,21 @@ struct GlobalCompanionPrototypeRootView: View {
                     // live, ...) still build on demand above them.
                     if visitedTabs.contains(.discover) {
                         RetainedTabScreen(isVisible: isDiscoverVisible) {
-                            discoverScreen(derived)
+                            if let returnPerson, !showingCompanionCatalog {
+                                ReturnHomeView(person: returnPerson, onOpen: {
+                                    if let companion = derived.companions.first(where: { $0.id == returnPerson.companionID || $0.flagship?.storyID == returnPerson.companionID })
+                                        ?? derived.chatCompanions.first(where: { $0.id == returnPerson.companionID }) {
+                                        selectedCompanion = companion
+                                        goTo(.chatconvo)
+                                    } else {
+                                        showingCompanionCatalog = true
+                                    }
+                                }, onCompanions: {
+                                    showingCompanionCatalog = true
+                                })
+                            } else {
+                                discoverScreen(derived)
+                            }
                         }
                         .equatable()
                         .id("discover-\(tabSessionID)")
@@ -362,6 +378,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 }
             }
             await publicFeed
+            returnPerson = await ReturnPathClient.fetch()
         }
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreCompanions)) { _ in
             loadUserCreatedCompanions()
@@ -791,6 +808,7 @@ struct GlobalCompanionPrototypeRootView: View {
         }
         activeTab = tab
         screen = tab.screen
+        if tab == .discover { showingCompanionCatalog = false }
         if tab == .chatlist {
             Task { await runtime.syncAdoptedDeletions() }
         }
