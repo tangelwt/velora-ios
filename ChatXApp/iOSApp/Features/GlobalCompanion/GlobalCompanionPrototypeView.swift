@@ -3315,7 +3315,7 @@ private enum EmotionTags {
     }
 }
 
-private enum VeloraPalette {
+enum VeloraPalette {
     // Gray dark family (owner decision 2026-07-15): unified on the Create-flow
     // grays (bg 0x1c1c1f / panels up to 0x3a3a3d) instead of the old near-black
     // 0x07070f family. Background stays the darkest layer; card/popover/secondary
