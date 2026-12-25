@@ -79,11 +79,16 @@ public enum FlagshipRole: String, CaseIterable, Sendable {
 
 public extension CompanionProfile {
     var flagship: FlagshipRole? {
+        // Odette is a UGC publication promoted to flagship (owner decision):
+        // her canonical publication id qualifies however the profile was
+        // materialised — catalog, community, owned or locally restored
+        // copies may carry isUserCreated / non-official flags that must not
+        // demote her to an ordinary character with no space entry.
+        if FlagshipRole(catalogID: id) == .odette { return .odette }
         if case let .published(_, slug, _) = publishState, slug == FlagshipRole.odettePublication {
             return .odette
         }
-        guard !isUserCreated, let role = FlagshipRole(catalogID: id),
-              isOfficial || role == .odette else { return nil }
+        guard !isUserCreated, isOfficial, let role = FlagshipRole(catalogID: id) else { return nil }
         return role
     }
 }
