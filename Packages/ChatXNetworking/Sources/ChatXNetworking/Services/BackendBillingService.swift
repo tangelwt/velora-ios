@@ -56,10 +56,11 @@ public final class BackendBillingService: BillingService, Sendable {
         // Subscribing signed out is supported: the transaction identity
         // is the owner until sign-in maps it onto the real account.
         var body: [String: Any] = ["signed_transaction": signedTransaction]
-        if let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
-            body["app_transaction_id"] = appTransactionID
+        if let identity = await AppleTransactionIdentity.current() {
+            body["app_transaction_id"] = identity.appTransactionID
+            body["signed_app_transaction"] = identity.signedAppTransaction
         }
-        return try await request(path: "v1/iap/sync", method: "POST", body: body)
+        return try await request(path: "v1/iap/sync", method: "POST", body: body, allowSignedOut: true)
     }
 
     public func debit(amount: Int, reason: String, referenceID: String) async throws -> BackendAccountSnapshot {
@@ -75,7 +76,8 @@ public final class BackendBillingService: BillingService, Sendable {
         path: String,
         method: String,
         body: [String: Any]?,
-        canRefreshSession: Bool = true
+        canRefreshSession: Bool = true,
+        allowSignedOut: Bool = false
     ) async throws -> T {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent(path))
         urlRequest.httpMethod = method
@@ -91,11 +93,21 @@ public final class BackendBillingService: BillingService, Sendable {
         if http.statusCode == 401, canRefreshSession {
             let result = try await BackendSession.shared.refresh(baseURL: baseURL, session: session)
             if case .guestLocal = result {
-                // No real account to refresh into; account-only billing
-                // calls fail as guestNotSupported, never as a fake wallet.
+                // Signed-out subscription sync stays on the Apple
+                // transaction identity. Other billing calls still need
+                // the real account.
+                if allowSignedOut {
+                    return try await request(
+                        path: path, method: method, body: body,
+                        canRefreshSession: false, allowSignedOut: true
+                    )
+                }
                 throw BackendSessionError.guestNotSupported
             }
-            return try await request(path: path, method: method, body: body, canRefreshSession: false)
+            return try await request(
+                path: path, method: method, body: body,
+                canRefreshSession: false, allowSignedOut: allowSignedOut
+            )
         }
         guard (200...299).contains(http.statusCode) else {
             throw BackendSessionError.server(

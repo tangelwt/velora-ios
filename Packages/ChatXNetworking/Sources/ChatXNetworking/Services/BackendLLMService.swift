@@ -76,8 +76,9 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                     // allowance against the Apple transaction identity
                     // instead of a guest account row.
                     if !BackendAuth.isSignedIn,
-                       let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
-                        body["app_transaction_id"] = appTransactionID
+                       let identity = await AppleTransactionIdentity.current() {
+                        body["app_transaction_id"] = identity.appTransactionID
+                        body["signed_app_transaction"] = identity.signedAppTransaction
                     }
                     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -154,8 +155,9 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
             "temperature": 0.3
         ]
         if !BackendAuth.isSignedIn,
-           let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
-            body["app_transaction_id"] = appTransactionID
+           let identity = await AppleTransactionIdentity.current() {
+            body["app_transaction_id"] = identity.appTransactionID
+            body["signed_app_transaction"] = identity.signedAppTransaction
         }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 

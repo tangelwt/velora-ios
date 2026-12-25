@@ -132,6 +132,9 @@ final class AppleAuthManager {
     private func linkToServer(identityToken: String, displayName: String?, email: String?) async {
         let previousAccount = BackendAuth.sessionUserID
         do {
+            if let installationID = UUID(uuidString: PushNotificationManager.userId) {
+                _ = try? await BackendSession.shared.bootstrap(installationID: installationID)
+            }
             let result = try await proactiveService.linkAppleAccount(
                 identityToken: identityToken,
                 displayName: displayName,

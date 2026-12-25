@@ -180,6 +180,10 @@ public actor BackendSession {
                 // this device can no longer prove); drop it and record
                 // its namespace for the app layer to merge locally.
                 let previous = Self.enterGuestLocal()
+                BackendCredentialStore.rememberInstallation(
+                    installationID.uuidString.lowercased(),
+                    generation: generation
+                )
                 return BackendBootstrapResult.guestLocal(previousUserID: previous)
             case .account(let session):
                 guard BackendCredentialStore.save(
@@ -254,6 +258,12 @@ public actor BackendSession {
         }
         if let identity, !identity.appTransactionID.isEmpty {
             body["app_transaction_id"] = identity.appTransactionID
+        }
+        // Resume only while this device still holds a real-account session.
+        // Sign-out clears that session, so the next launch stays guest-local.
+        if BackendAuth.isSignedIn {
+            body["resume_session"] = true
+            BackendAuth.attach(to: &request)
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 20
@@ -468,12 +478,20 @@ enum BackendCredentialStore {
         }
     }
 
+    /// Keeps the device installation id. Sign-out and guest-local mode
+    /// still need it for the next Apple login; it is not an account.
+    static func rememberInstallation(_ installationID: String, generation: UUID) {
+        state.lock.withLock {
+            guard state.generation == generation else { return }
+            write(installationID, account: installationAccount)
+        }
+    }
+
     static func clear() {
         state.lock.withLock {
             state.generation = UUID()
             delete(account: tokenAccount)
             delete(account: userAccount)
-            delete(account: installationAccount)
             delete(account: sessionInstallationAccount)
             // The legacy guest credential goes too: signed out is
             // guest-local now, and presenting it again could only

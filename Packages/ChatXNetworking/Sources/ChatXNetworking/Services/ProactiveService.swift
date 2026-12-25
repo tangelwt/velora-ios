@@ -182,6 +182,11 @@ public final class ProactiveService: Sendable {
         ]
         if let displayName { body["display_name"] = displayName }
         if let email { body["email"] = email }
+        let installationID = BackendCredentialStore.installationID
+            ?? BackendCredentialStore.sessionInstallationID
+        if let installationID, !installationID.isEmpty {
+            body["installation_id"] = installationID
+        }
         if let identity = await AppleTransactionIdentity.current() {
             body["app_transaction_id"] = identity.appTransactionID
             body["signed_app_transaction"] = identity.signedAppTransaction
