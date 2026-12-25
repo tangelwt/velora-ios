@@ -794,6 +794,8 @@ struct GlobalCompanionPrototypeRootView: View {
                                namespace: AccountLocalCache.memoryNamespace(for: selectedCompanion), onBack: goBack)
         case .notifications:
             NotificationsScreen(onBack: goBack)
+        case .accountSettings:
+            AccountSettingsScreen(runtime: runtime, onBack: goBack)
         case .profile:
             ProfileScreen(runtime: runtime, onBack: goBack)
         }
@@ -922,7 +924,7 @@ struct GlobalCompanionPrototypeRootView: View {
             }
         case .memory:
             screen = .detail
-        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .notifications, .profile:
+        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .notifications, .accountSettings, .profile:
             screen = activeTab.screen
         default:
             screen = .discover
@@ -1019,6 +1021,7 @@ private enum VeloraScreen {
     case outfits
     case memory
     case notifications
+    case accountSettings
     case profile
     case me
 }
@@ -15074,6 +15077,290 @@ private struct ProactiveDeliveryStatus: View {
     }
 }
 
+/// Account Settings, restored to the original second level (owner
+/// 2026-12-25): Language, Notifications switch, proactive messages
+/// (single "She messages you first" switch, backend-backed), Content
+/// Safety Filters, Restore Purchases. Nothing here belongs on the
+/// Me page's first level.
+private struct AccountSettingsScreen: View {
+    let runtime: VeloraRuntimeState
+    let onBack: () -> Void
+
+    @State private var auth = AppleAuthManager.shared
+    @State private var proactive = ProactivePreferencesStore.shared
+    @State private var notificationsEnabled: Bool?
+    @State private var notifDenied = false
+    @State private var pushMasterOn: Bool = PushMasterSwitch.isOn
+    @State private var isUpdatingNotifications = false
+    @State private var sheMessagesFirst: Bool?
+    @State private var isSavingSheMessagesFirst = false
+    @State private var sheMessagesFirstError: String?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                FigmaBackHeader(
+                    title: "Account Settings",
+                    subtitle: "Language, alerts and purchases",
+                    systemImage: "gearshape.fill",
+                    onBack: onBack
+                )
+                actionRow(icon: "globe", tile: VeloraPalette.green, title: "Language") {
+                    openSystemSettings()
+                }
+                if notifDenied {
+                    infoRow(icon: "bell.fill", tile: VeloraPalette.orange, title: "Notifications",
+                            value: String(localized: "Off"), action: openSystemSettings)
+                } else {
+                    notificationToggleRow
+                }
+                sheMessagesFirstRow
+                if let sheMessagesFirstError {
+                    Text(sheMessagesFirstError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+                infoRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald,
+                        title: "Content Safety Filters", value: String(localized: "Active"), action: nil)
+                actionRow(icon: "arrow.clockwise", tile: VeloraPalette.cyan,
+                          title: runtime.isPurchasing ? "Restoring..." : "Restore Purchases") {
+                    Task { await runtime.restorePurchases() }
+                }
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
+        .task {
+            await refreshNotificationStatus()
+            await proactive.refresh()
+            await loadSheMessagesFirst()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refreshNotificationStatus() } }
+        }
+        .onChange(of: auth.isLoggedIn) { _, _ in
+            Task { await loadSheMessagesFirst() }
+        }
+    }
+
+    // MARK: - She messages you first (single switch, backend-backed)
+
+    private var sheMessagesFirstRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(VeloraPalette.primary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("She messages you first")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(auth.isLoggedIn
+                    ? String(localized: "Companions you chat with can reach out on their own.")
+                    : String(localized: "Sign in to change this."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            Spacer()
+            if sheMessagesFirst == nil && auth.isLoggedIn && sheMessagesFirstError == nil {
+                ProgressView()
+            } else if sheMessagesFirst == nil && auth.isLoggedIn {
+                Button("Retry") { Task { await loadSheMessagesFirst() } }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.primary)
+            } else {
+                Toggle("", isOn: sheMessagesFirstBinding)
+                    .labelsHidden()
+                    .tint(VeloraPalette.primary)
+                    .disabled(!auth.isLoggedIn || isSavingSheMessagesFirst || sheMessagesFirst == nil)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private var sheMessagesFirstBinding: Binding<Bool> {
+        Binding(
+            get: { sheMessagesFirst ?? false },
+            set: { saveSheMessagesFirst($0) }
+        )
+    }
+
+    private func loadSheMessagesFirst() async {
+        guard auth.isLoggedIn, let account = BackendAuth.sessionUserID else {
+            sheMessagesFirst = nil
+            sheMessagesFirstError = nil
+            return
+        }
+        do {
+            let enabled = try await ProactiveService().meProactiveEnabled(expectedAccount: account)
+            guard account == BackendAuth.sessionUserID else { return }
+            sheMessagesFirst = enabled
+            sheMessagesFirstError = nil
+        } catch {
+            guard account == BackendAuth.sessionUserID else { return }
+            sheMessagesFirst = nil
+            sheMessagesFirstError = String(localized: "Couldn't load this setting. Check your connection and try again.")
+        }
+    }
+
+    private func saveSheMessagesFirst(_ on: Bool) {
+        guard auth.isLoggedIn, let account = BackendAuth.sessionUserID,
+              let previous = sheMessagesFirst, !isSavingSheMessagesFirst else { return }
+        sheMessagesFirst = on
+        isSavingSheMessagesFirst = true
+        sheMessagesFirstError = nil
+        Task {
+            defer { isSavingSheMessagesFirst = false }
+            do {
+                let saved = try await ProactiveService().setMeProactiveEnabled(on, expectedAccount: account)
+                guard account == BackendAuth.sessionUserID else { return }
+                sheMessagesFirst = saved
+            } catch {
+                guard account == BackendAuth.sessionUserID else { return }
+                sheMessagesFirst = previous
+                sheMessagesFirstError = String(localized: "Couldn't save. Check your connection and try again.")
+            }
+        }
+    }
+
+    // MARK: - System notifications
+
+    private var notificationToggleRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bell.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(VeloraPalette.orange, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text("Notifications")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+            Toggle("", isOn: notificationsToggleBinding)
+                .labelsHidden()
+                .disabled(isUpdatingNotifications)
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private var notificationsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { (notificationsEnabled ?? false) && pushMasterOn && proactive.preferences?.notificationsMuted != true },
+            set: { handleNotificationsToggle($0) }
+        )
+    }
+
+    private func handleNotificationsToggle(_ on: Bool) {
+        let account = BackendAuth.sessionUserID
+        guard !isUpdatingNotifications else { return }
+        isUpdatingNotifications = true
+        pushMasterOn = on
+        PushMasterSwitch.isOn = on
+        if !on { UIApplication.shared.unregisterForRemoteNotifications() }
+        Task {
+            defer { isUpdatingNotifications = false }
+            await PushNotificationManager.shared.setPushMuted(!on, expectedAccount: account)
+            if on { await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true) }
+            await refreshNotificationStatus()
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationsEnabled = settings.authorizationStatus == .authorized
+            || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral
+        notifDenied = settings.authorizationStatus == .denied
+        proactive.updatePermission(settings.authorizationStatus)
+    }
+
+    private func infoRow(icon: String, tile: Color, title: LocalizedStringKey, value: String,
+                         action: (() -> Void)?) -> some View {
+        Button {
+            action?()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(value)
+                    .font(.system(size: 12))
+                    .foregroundStyle(VeloraPalette.muted)
+                if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(VeloraPalette.muted)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+    }
+
+    private func actionRow(icon: String, tile: Color, title: LocalizedStringKey,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tile, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// Dedicated account identity page (owner request 2026-07-17): the Settings
 /// identity card lands here — name, ID, sign-out, and account deletion.
 private struct ProfileScreen: View {
@@ -15166,19 +15453,12 @@ private struct ProfileScreen: View {
                 }
                 infoRow(icon: "applelogo", tile: Color(hex: 0x8a8a9a), title: "Sign-in Method", value: "Apple")
 
-                Text("Preferences")
-                    .font(.system(size: 12, weight: .bold))
-                    .tracking(1.1)
-                    .textCase(.uppercase)
-                    .foregroundStyle(VeloraPalette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                actionRow(icon: "globe", tile: VeloraPalette.green, title: "Language") {
-                    openSystemSettings()
+                actionRow(icon: "rectangle.portrait.and.arrow.right", tile: Color(hex: 0x8a8a9a),
+                          title: "Sign Out") {
+                    auth.signOut()
+                    runtime.statusMessage = String(localized: "Signed out.")
+                    onBack()
                 }
-                infoRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald,
-                        title: "Content Safety Filters", value: String(localized: "Active"))
                 // App Store Guideline 5.1.1(v): apps with account sign-in
                 // must offer in-app account deletion.
                 actionRow(icon: "person.crop.circle.badge.xmark", tile: VeloraPalette.destructive,
@@ -15479,7 +15759,7 @@ private struct MeProCard: View {
     var body: some View {
         Button { onNavigate(.subscription) } label: {
             cardContent
-                .padding(EdgeInsets(top: 23, leading: 21, bottom: 20, trailing: 21))
+                .padding(EdgeInsets(top: 18, leading: 20, bottom: 16, trailing: 20))
                 .background { goldPanel }
                 .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
@@ -15492,7 +15772,7 @@ private struct MeProCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("VELORA PRO")
-                    .font(VeloraRedesign.display(34, .semibold))
+                    .font(VeloraRedesign.display(28, .semibold))
                     .tracking(4.76)
                     .foregroundStyle(Color(hex: 0x3D2708))
                     .lineLimit(1)
@@ -15509,16 +15789,16 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                Text("Unlimited companions, her voice, her photos, and she messages first. Cancel anytime.")
+                Text("Her voice and photos, she messages first, deeper story spaces.")
                     .font(VeloraRedesign.sans(13.5, .semibold))
                     .foregroundStyle(Color(hex: 0x5C3D10))
-                    .lineSpacing(8.8)
+                    .lineSpacing(4)
                     .padding(.top, 9)
                 HStack(spacing: 10) {
                     priceOption(price: monthlyPrice, note: "per month", isYearly: false)
-                    priceOption(price: yearlyPrice, note: "per year · save 33%", isYearly: true)
+                    priceOption(price: yearlyPrice, note: "per year", isYearly: true)
                 }
-                .padding(.top, 18)
+                .padding(.top, 12)
             }
         }
     }
@@ -15564,7 +15844,7 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x6D4A14))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(EdgeInsets(top: 14, leading: 15, bottom: 14, trailing: 15))
+            .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
             .background(
                 LinearGradient(
                     colors: [.white.opacity(0.62), .white.opacity(0.28)],
@@ -15602,13 +15882,10 @@ private struct MeScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 accountCard
-                accountSettingsList
+                MeProCard(runtime: runtime, onNavigate: onNavigate)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 14)
-                notificationsEntry
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 20)
-                MeProCard(runtime: runtime, onNavigate: onNavigate)
+                meMenuList
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
                 if let status = runtime.statusMessage {
@@ -15731,8 +16008,8 @@ private struct MeScreen: View {
                         }
                         .buttonStyle(.plain)
                         Text(runtime.tier == .pro
-                            ? String(localized: "Pro plan · she messages first")
-                            : String(localized: "Free plan · 10–15 min a day"))
+                            ? String(localized: "Pro plan")
+                            : String(localized: "Free plan"))
                             .font(VeloraRedesign.sans(12.5, .semibold))
                             .foregroundStyle(VeloraRedesign.textSecondary)
                             .lineLimit(1)
@@ -15778,42 +16055,21 @@ private struct MeScreen: View {
         .veloraAvatar(size: 68)
     }
 
-    /// Notifications stays a first-level entry of its own (owner
-    /// 2026-12-25) — never folded into the account settings list.
-    private var notificationsEntry: some View {
-        accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
-                       value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
-                       highlighted: unreadCount > 0) {
-            onNavigate(.notifications)
-        }
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
-    }
-
-    /// Account settings list directly under the account card: Apple
-    /// sign-in status, subscription, restore, privacy, sign out.
-    /// Signing out stays on this page — the card above flips to its
-    /// signed-out state; nothing pops or jumps elsewhere.
-    private var accountSettingsList: some View {
+    /// First-level menu, exactly four rows (owner design 2026-12-25):
+    /// Account Settings, Notifications, Privacy Policy, Terms of
+    /// Service. Restore Purchases and Sign Out live one level down
+    /// (account settings / profile) — never on this page. Profile is
+    /// reached only by tapping the avatar or name above.
+    private var meMenuList: some View {
         VStack(spacing: 0) {
-            if auth.isLoggedIn {
-                accountMenuRow("Profile", icon: "person.crop.circle.fill", tint: Color(hex: 0xF2A7C3),
-                               value: auth.displayLabel) { onNavigate(.profile) }
-                menuDivider
-            }
-            accountMenuRow("Apple Sign-In", icon: "applelogo", tint: Color(hex: 0xC9A6F2),
-                           value: auth.isLoggedIn
-                               ? String(localized: "Signed in")
-                               : String(localized: "Not signed in")) {
-                if auth.isLoggedIn { onNavigate(.profile) }
+            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2)) {
+                onNavigate(.accountSettings)
             }
             menuDivider
-            accountMenuRow("My Subscription", icon: "crown.fill", tint: Color(hex: 0xF0C98D),
-                           value: runtime.planBadgeText) { onNavigate(.subscription) }
-            menuDivider
-            accountMenuRow("Restore Purchases", icon: "arrow.clockwise", tint: VeloraPalette.cyan,
-                           value: runtime.isPurchasing ? String(localized: "Restoring...") : nil) {
-                Task { await runtime.restorePurchases() }
+            accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
+                           value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
+                           highlighted: unreadCount > 0) {
+                onNavigate(.notifications)
             }
             menuDivider
             accountMenuRow("Privacy Policy", icon: "lock.fill", tint: Color(hex: 0xE9D3AE)) {
@@ -15822,14 +16078,6 @@ private struct MeScreen: View {
             menuDivider
             accountMenuRow("Terms of Service", icon: "doc.text.fill", tint: Color(hex: 0xC9A6F2)) {
                 openLegalPage("https://www.velora.black/terms.html")
-            }
-            if auth.isLoggedIn {
-                menuDivider
-                accountMenuRow("Sign Out", icon: "rectangle.portrait.and.arrow.right",
-                               tint: Color(hex: 0x8a8a9a)) {
-                    auth.signOut()
-                    runtime.statusMessage = String(localized: "Signed out.")
-                }
             }
         }
         .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
