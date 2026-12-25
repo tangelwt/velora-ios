@@ -786,8 +786,8 @@ struct GlobalCompanionPrototypeRootView: View {
         case .memory:
             MemoryCenterScreen(companion: selectedCompanion,
                                namespace: AccountLocalCache.memoryNamespace(for: selectedCompanion), onBack: goBack)
-        case .accountSettings:
-            AccountSettingsScreen(runtime: runtime, companions: derived.chatProfileCompanions, onBack: goBack)
+        case .notifications:
+            NotificationsScreen(onBack: goBack)
         case .profile:
             ProfileScreen(runtime: runtime, onBack: goBack)
         }
@@ -916,7 +916,7 @@ struct GlobalCompanionPrototypeRootView: View {
             }
         case .memory:
             screen = .detail
-        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .accountSettings, .profile:
+        case .voiceCall, .paywall, .subscription, .creditsStore, .savedCompanions, .myCreations, .outfits, .notifications, .profile:
             screen = activeTab.screen
         default:
             screen = .discover
@@ -1012,7 +1012,7 @@ private enum VeloraScreen {
     case myCreations
     case outfits
     case memory
-    case accountSettings
+    case notifications
     case profile
     case me
 }
@@ -6462,7 +6462,6 @@ private struct CharacterDetailScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var proactiveEnabled = false
-    @State private var proactiveStyle = "balanced"
     @State private var showEditSheet = false
     @State private var showDeleteAlert = false
     @State private var showNicknameAlert = false
@@ -6516,7 +6515,6 @@ private struct CharacterDetailScreen: View {
         .onChange(of: proactive.isLegacy, initial: true) { _, isLegacy in
             guard isLegacy else { return }
             proactiveEnabled = ProactiveSettingsStore.isEnabled(for: companion.id)
-            proactiveStyle = ProactiveSettingsStore.style(for: companion.id)
         }
         .task(id: proactive.account) {
             await proactive.refresh()
@@ -6978,7 +6976,7 @@ private struct CharacterDetailScreen: View {
                 } else if !hasChatted && !enabled {
                     Text("Chat with this companion first to let them reach out.")
                 } else if enabled && !preferences.masterIsOn {
-                    Text("Proactive messages are paused in Account Settings.")
+                    Text("Proactive messages are paused in Notifications.")
                 }
                 if enabled && preferences.masterIsOn {
                     ProactiveAlertOptIn(companionID: companion.id)
@@ -7015,24 +7013,6 @@ private struct CharacterDetailScreen: View {
                         .tint(VeloraPalette.primary)
                 }
 
-                if proactiveEnabled {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Messaging style")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(VeloraPalette.muted)
-                        HStack(spacing: 8) {
-                            proactiveStyleButton("Clingy", style: "clingy", icon: "heart.fill", color: VeloraPalette.primary)
-                            proactiveStyleButton("Balanced", style: "balanced", icon: "sparkles", color: VeloraPalette.cyan)
-                            proactiveStyleButton("Cool", style: "cool", icon: "moon.fill", color: VeloraPalette.violet)
-                        }
-                        Text(proactiveStyleDescription)
-                            .font(.system(size: 11))
-                            .foregroundStyle(VeloraPalette.muted)
-                            .lineSpacing(2)
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
             .padding(16)
             .animation(.easeInOut(duration: 0.25), value: proactiveEnabled)
         }
@@ -7043,56 +7023,14 @@ private struct CharacterDetailScreen: View {
             proactiveEnabled = enabled
             ProactiveSettingsStore.setEnabled(enabled, for: companion.id)
             if enabled {
-                VeloraAnalytics.proactiveEnabled(companionId: companion.id, style: proactiveStyle)
+                VeloraAnalytics.proactiveEnabled(companionId: companion.id, style: "balanced")
             } else {
                 VeloraAnalytics.proactiveDisabled(companionId: companion.id)
             }
             Task {
-                await PushNotificationManager.shared.setProactiveEnabled(enabled, companionId: companion.id, style: proactiveStyle)
+                await PushNotificationManager.shared.setProactiveEnabled(enabled, companionId: companion.id)
             }
         })
-    }
-
-    private func proactiveStyleButton(_ title: LocalizedStringKey, style: String, icon: String, color: Color) -> some View {
-        let isSelected = proactiveStyle == style
-        return Button {
-            proactiveStyle = style
-            ProactiveSettingsStore.setStyle(style, for: companion.id)
-            Task {
-                await PushNotificationManager.shared.setProactiveEnabled(
-                    proactiveEnabled, companionId: companion.id, style: style
-                )
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10))
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(isSelected ? .white : VeloraPalette.muted)
-            .padding(.horizontal, 14)
-            .frame(height: 32)
-            .background(
-                isSelected ? color.opacity(0.30) : Color.white.opacity(0.05),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(isSelected ? color.opacity(0.60) : Color.white.opacity(0.08))
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var proactiveStyleDescription: String {
-        switch proactiveStyle {
-        case "clingy":
-            return "Messages every 1-2 days. Affectionate, misses you, slightly needy."
-        case "cool":
-            return "Messages every 2-3 days. Reserved, thoughtful, reaches out when inspired."
-        default:
-            return "Messages every 2-3 days. Warm, natural, shares life moments."
-        }
     }
 
     /// Visibility is a first-class control on every user-created character:
@@ -14695,9 +14633,11 @@ private struct MemoryEditor: View {
     }
 }
 
-private struct AccountSettingsScreen: View {
-    let runtime: VeloraRuntimeState
-    let companions: [CompanionProfile]
+/// Notifications is a first-level Me entry (owner 2026-12-25), separate
+/// from the account settings list: the system notification switch plus
+/// the single "she messages you first" account switch. No rhythm/style
+/// choices — one switch, backed by GET/PUT /v2/me/proactive.
+private struct NotificationsScreen: View {
     let onBack: () -> Void
 
     @State private var auth = AppleAuthManager.shared
@@ -14707,12 +14647,150 @@ private struct AccountSettingsScreen: View {
     @State private var notifDenied = false
     @State private var pushMasterOn: Bool = PushMasterSwitch.isOn
     @State private var isUpdatingNotifications = false
+    /// nil while the server value is still loading (or unavailable).
+    @State private var sheMessagesFirst: Bool?
+    @State private var isSavingSheMessagesFirst = false
+    @State private var sheMessagesFirstError: String?
     @Environment(\.scenePhase) private var scenePhase
 
-    private var currentLanguageName: String {
-        let code = Locale.preferredLanguages.first ?? "en"
-        return Locale.current.localizedString(forIdentifier: code) ?? code
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                FigmaBackHeader(
+                    title: "Notifications",
+                    subtitle: "Alerts and her reaching out first.",
+                    systemImage: "bell.fill",
+                    onBack: onBack
+                )
+                // System notifications: asks for permission in-app when it
+                // was never requested; once denied, iOS only allows
+                // changing it in system settings, so the row jumps there.
+                if notifDenied {
+                    accountRow(icon: "bell.fill", tile: VeloraPalette.orange, title: "Notifications",
+                               value: String(localized: "Off"), action: openSystemSettings)
+                } else {
+                    notificationToggleRow
+                }
+                sheMessagesFirstRow
+                if let sheMessagesFirstError {
+                    Text(sheMessagesFirstError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(VeloraPalette.muted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.bottom, 32)
+        }
+        .background {
+            ZStack {
+                VeloraRedesign.ambientBackground
+                VeloraRedesign.ambientTopGlow
+                VeloraRedesign.ambientMidGlow
+            }
+            .ignoresSafeArea()
+        }
+        .task {
+            await refreshNotificationStatus()
+            await proactive.refresh()
+            await loadSheMessagesFirst()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refreshNotificationStatus() } }
+        }
+        .onChange(of: auth.isLoggedIn) { _, _ in
+            Task { await loadSheMessagesFirst() }
+        }
     }
+
+    // MARK: - She messages you first (single switch)
+
+    private var sheMessagesFirstRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(VeloraPalette.primary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("She messages you first")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(auth.isLoggedIn
+                    ? String(localized: "Companions you chat with can reach out on their own.")
+                    : String(localized: "Sign in to change this."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(VeloraPalette.muted)
+            }
+            Spacer()
+            if sheMessagesFirst == nil && auth.isLoggedIn && sheMessagesFirstError == nil {
+                ProgressView()
+            } else if sheMessagesFirst == nil && auth.isLoggedIn {
+                Button("Retry") { Task { await loadSheMessagesFirst() } }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VeloraPalette.primary)
+            } else {
+                Toggle("", isOn: sheMessagesFirstBinding)
+                    .labelsHidden()
+                    .tint(VeloraPalette.primary)
+                    .disabled(!auth.isLoggedIn || isSavingSheMessagesFirst || sheMessagesFirst == nil)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+        .padding(.horizontal, 16)
+    }
+
+    private var sheMessagesFirstBinding: Binding<Bool> {
+        Binding(
+            get: { sheMessagesFirst ?? false },
+            set: { saveSheMessagesFirst($0) }
+        )
+    }
+
+    private func loadSheMessagesFirst() async {
+        guard auth.isLoggedIn, let account = BackendAuth.sessionUserID else {
+            sheMessagesFirst = nil
+            sheMessagesFirstError = nil
+            return
+        }
+        do {
+            let enabled = try await ProactiveService().meProactiveEnabled(expectedAccount: account)
+            guard account == BackendAuth.sessionUserID else { return }
+            sheMessagesFirst = enabled
+            sheMessagesFirstError = nil
+        } catch {
+            guard account == BackendAuth.sessionUserID else { return }
+            // Offline / server unavailable: keep the switch disabled with
+            // a plain hint instead of guessing a state.
+            sheMessagesFirst = nil
+            sheMessagesFirstError = String(localized: "Couldn't load this setting. Check your connection and try again.")
+        }
+    }
+
+    private func saveSheMessagesFirst(_ on: Bool) {
+        guard auth.isLoggedIn, let account = BackendAuth.sessionUserID,
+              let previous = sheMessagesFirst, !isSavingSheMessagesFirst else { return }
+        sheMessagesFirst = on
+        isSavingSheMessagesFirst = true
+        sheMessagesFirstError = nil
+        Task {
+            defer { isSavingSheMessagesFirst = false }
+            do {
+                let saved = try await ProactiveService().setMeProactiveEnabled(on, expectedAccount: account)
+                guard account == BackendAuth.sessionUserID else { return }
+                sheMessagesFirst = saved
+            } catch {
+                guard account == BackendAuth.sessionUserID else { return }
+                // Roll back to the last server-confirmed value.
+                sheMessagesFirst = previous
+                sheMessagesFirstError = String(localized: "Couldn't save. Check your connection and try again.")
+            }
+        }
+    }
+
+    // MARK: - System notifications
 
     /// Native toggle (owner request 2026-07-17): ON asks permission /
     /// re-registers; OFF genuinely stops pushes by unregistering the
@@ -14774,217 +14852,6 @@ private struct AccountSettingsScreen: View {
         proactive.updatePermission(settings.authorizationStatus)
     }
 
-    @ViewBuilder
-    private var proactiveSettings: some View {
-        if let preferences = proactive.preferences {
-            if preferences.supportsMultipleCompanions {
-                multiRoleProactiveSettingsCard(preferences)
-            } else {
-                proactiveSettingsCard(preferences)
-            }
-        } else if proactive.hasError {
-            Button("Retry proactive settings") { Task { await proactive.refresh() } }
-                .padding(.horizontal, 16)
-        }
-    }
-
-    private func multiRoleProactiveSettingsCard(_ preferences: ProactivePreferences) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("Proactive Messages", isOn: Binding(get: { preferences.masterIsOn }, set: { on in
-                changeProactiveSettings(on ? .resume : .disable)
-            }))
-            .font(.system(size: 14, weight: .semibold))
-            .tint(VeloraPalette.primary)
-            .disabled(proactive.isSaving)
-
-            Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
-                .font(.system(size: 12))
-                .foregroundStyle(VeloraPalette.muted)
-            if !preferences.eligible {
-                Text("Proactive messages are available with Pro, including the trial.")
-                    .foregroundStyle(VeloraPalette.muted)
-            }
-            ForEach(preferences.enabledCompanions) { companion in
-                if let name = companions.first(where: { $0.id == companion.id })?.callName ?? companion.name {
-                    Button("Turn off for \(name)") { changeProactiveSettings(.disableRole(companion.id)) }
-                        .disabled(proactive.isSaving)
-                }
-            }
-
-            Divider().overlay(Color.white.opacity(0.08))
-            Toggle("Phone notifications for proactive messages", isOn: Binding(get: { preferences.mobileAlertsEnabled }, set: { on in
-                changeProactiveSettings(.setMobileAlerts(on))
-            }))
-            .font(.system(size: 14, weight: .medium))
-            .tint(VeloraPalette.primary)
-            .disabled(proactive.isSaving)
-            ProactiveDeliveryStatus(showSuccess: false)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(.system(size: 13))
-        .foregroundStyle(.white)
-        .padding(14)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
-        .padding(.horizontal, 16)
-    }
-
-    private func proactiveSettingsCard(_ preferences: ProactivePreferences) -> some View {
-        let enabled = preferences.status == .enabled
-        let chosen = companions.first { $0.id == preferences.companionID }
-        let name = chosen?.callName ?? preferences.companionName
-        let choices = companions.filter { runtime.hasTextChatHistory(for: $0) && (!enabled || $0.id != preferences.companionID) }
-        let defaultCompanion = chosen ?? proactive.chattedCompanions.first ?? choices.first
-        return VStack(alignment: .leading, spacing: 10) {
-            Toggle("Proactive Messages", isOn: Binding(get: { enabled }, set: { on in
-                if on, let defaultCompanion {
-                    changeProactiveSettings(.enable(defaultCompanion.proactiveProfile))
-                } else if !on {
-                    changeProactiveSettings(.disable)
-                }
-            }))
-            .font(.system(size: 14, weight: .semibold))
-            .tint(VeloraPalette.primary)
-            .disabled(proactive.isSaving || (!enabled && (!preferences.eligible || defaultCompanion == nil)))
-
-            if let name {
-                Text("Selected companion · \(name)")
-            } else if choices.isEmpty {
-                Text("Chat with a companion to choose who can reach out.")
-            }
-            if !preferences.eligible {
-                Text("Proactive messages are available with Pro, including the trial.")
-            } else if !choices.isEmpty {
-                Menu {
-                    ForEach(choices) { companion in
-                        Button(companion.callName) { changeProactiveSettings(.enable(companion.proactiveProfile)) }
-                    }
-                } label: {
-                    Text(enabled ? LocalizedStringKey("Switch companion") : LocalizedStringKey("Choose a companion to enable"))
-                }
-                .disabled(proactive.isSaving)
-            }
-            if enabled, let id = preferences.companionID, let name {
-                Button("Turn off for \(name)") { changeProactiveSettings(.disableRole(id)) }
-                    .disabled(proactive.isSaving)
-            } else if preferences.status == .unconfigured {
-                Button("Keep proactive messages off") { changeProactiveSettings(.disable) }
-                    .disabled(proactive.isSaving)
-            }
-            ProactiveDeliveryStatus(showSuccess: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(.system(size: 13))
-        .foregroundStyle(.white)
-        .padding(14)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
-        .padding(.horizontal, 16)
-    }
-
-    private func changeProactiveSettings(_ action: ProactivePreferenceAction) {
-        guard let account = proactive.account else { return }
-        Task {
-            guard await proactive.save(action, expectedAccount: account), account == BackendAuth.sessionUserID else { return }
-            switch action {
-            case .setMobileAlerts(true):
-                await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
-            case .enable where proactive.preferences?.supportsMultipleCompanions != true:
-                await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
-            default:
-                break
-            }
-        }
-    }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                FigmaBackHeader(
-                    title: "Account Settings",
-                    subtitle: "Manage your Velora account and app preferences.",
-                    systemImage: "gearshape",
-                    onBack: onBack
-                )
-                // Notifications: asks for permission in-app when it was
-                // never requested; once decided, iOS only allows changing it
-                // in system settings, so the row jumps there.
-                // Language: kept per owner (localization is planned) — the
-                // per-app language page appears once localizations ship.
-                // Safety/data rows folded in from the dissolved Privacy page.
-                // Identity/sign-out/delete-account live on the Profile page.
-                accountRow(icon: "globe", tile: VeloraPalette.green, title: "Language",
-                           value: currentLanguageName, action: openSystemSettings)
-                if notifDenied {
-                    // OS permission was denied once — Apple allows no in-app
-                    // re-enable (the prompt fires exactly once per install),
-                    // so this jumps straight to system settings. Same
-                    // behavior as Grok/X once denied.
-                    accountRow(icon: "bell.fill", tile: VeloraPalette.orange, title: "Notifications",
-                               value: String(localized: "Off"), action: openSystemSettings)
-                } else {
-                    notificationToggleRow
-                }
-                proactiveSettings
-                accountRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald, title: "Content Safety Filters",
-                           value: "Active", action: nil)
-
-                Button {
-                    Task { await runtime.restorePurchases() }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .background(VeloraPalette.cyan, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(runtime.isPurchasing ? "Restoring..." : "Restore Purchases")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text("Sync App Store subscriptions and purchases")
-                                .font(.system(size: 11))
-                                .foregroundStyle(VeloraPalette.muted)
-                        }
-                        Spacer()
-                    }
-                    .padding(14)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
-                }
-                .buttonStyle(VeloraPressButtonStyle())
-                .padding(.horizontal, 16)
-                .disabled(runtime.isPurchasing)
-
-                if let status = runtime.statusMessage {
-                    Text(status)
-                        .font(.system(size: 11))
-                        .foregroundStyle(VeloraPalette.muted)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                }
-            }
-            .padding(.bottom, 32)
-        }
-        // Ambient base (Midnight Rose reskin 2026-12-10, same as
-        // Companions home / Chats / Create / Live).
-        .background {
-            ZStack {
-                VeloraRedesign.ambientBackground
-                VeloraRedesign.ambientTopGlow
-                VeloraRedesign.ambientMidGlow
-            }
-            .ignoresSafeArea()
-        }
-        .task {
-            await refreshNotificationStatus()
-            await proactive.refresh()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await refreshNotificationStatus() } }
-        }
-    }
-
     private func accountRow(icon: String, tile: Color, title: LocalizedStringKey, value: String, action: (() -> Void)?) -> some View {
         Button {
             action?()
@@ -15026,7 +14893,7 @@ private struct ProactiveIntroduction: View {
         if !dismissed {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Companions you chat with can message you first. Turn this off in Account Settings or on a companion’s profile.")
+                    Text("Companions you chat with can message you first. Turn this off in Notifications or on a companion’s profile.")
                     ProactiveAlertOptIn(companionID: companionID)
                 }
                 Spacer(minLength: 4)
@@ -15074,7 +14941,7 @@ private struct ProactiveDeliveryStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if proactive.hasError {
-                Text("Couldn't update proactive messages. Try again in Account Settings.")
+                Text("Couldn't update proactive messages. Try again in Notifications.")
             } else if proactive.isSaving {
                 ProgressView()
             } else if let preferences = proactive.preferences,
@@ -15120,6 +14987,8 @@ private struct ProfileScreen: View {
     @State private var isDeletingAccount = false
     @State private var showNameAlert = false
     @State private var nameDraft = ""
+    @State private var avatarImage: UIImage?
+    @State private var selectedAvatarPhoto: PhotosPickerItem?
     @Environment(\.modelContext) private var modelContext
 
     private var shortUserId: String {
@@ -15137,13 +15006,32 @@ private struct ProfileScreen: View {
                 )
 
                 VStack(spacing: 10) {
-                    ZStack {
-                        Circle().fill(VeloraPalette.premiumGradient)
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(.white)
+                    PhotosPicker(selection: $selectedAvatarPhoto, matching: .images) {
+                        ZStack {
+                            Circle().fill(VeloraPalette.premiumGradient)
+                            if let avatarImage {
+                                Image(uiImage: avatarImage)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 34, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 84, height: 84)
+                        .clipShape(Circle())
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(VeloraPalette.primary, in: Circle())
+                                .allowsHitTesting(false)
+                        }
                     }
-                    .frame(width: 84, height: 84)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change profile photo")
                     Button {
                         nameDraft = auth.displayName ?? ""
                         showNameAlert = true
@@ -15180,11 +15068,19 @@ private struct ProfileScreen: View {
                 }
                 infoRow(icon: "applelogo", tile: Color(hex: 0x8a8a9a), title: "Sign-in Method", value: "Apple")
 
-                actionRow(icon: "rectangle.portrait.and.arrow.right", tile: Color(hex: 0x8a8a9a), title: "Sign Out") {
-                    auth.signOut()
-                    runtime.statusMessage = String(localized: "Signed out.")
-                    onBack()
+                Text("Preferences")
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(1.1)
+                    .textCase(.uppercase)
+                    .foregroundStyle(VeloraPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                actionRow(icon: "globe", tile: VeloraPalette.green, title: "Language") {
+                    openSystemSettings()
                 }
+                infoRow(icon: "eye.slash.fill", tile: VeloraPalette.emerald,
+                        title: "Content Safety Filters", value: String(localized: "Active"))
                 // App Store Guideline 5.1.1(v): apps with account sign-in
                 // must offer in-app account deletion.
                 actionRow(icon: "person.crop.circle.badge.xmark", tile: VeloraPalette.destructive,
@@ -15211,6 +15107,10 @@ private struct ProfileScreen: View {
             }
             .ignoresSafeArea()
         }
+        .onAppear { loadSavedAvatar() }
+        .onChange(of: selectedAvatarPhoto) { _, newItem in
+            Task { await applySelectedAvatar(newItem) }
+        }
         .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
             Button("Delete Account", role: .destructive) {
                 Task { await deleteAccount() }
@@ -15218,6 +15118,51 @@ private struct ProfileScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This permanently deletes your account, characters, chats, and memories. Velora may retain limited App Store transaction and promotion records as described in the Privacy Policy. Cancel active subscriptions separately in App Store settings.")
+        }
+    }
+
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func loadSavedAvatar() {
+        guard avatarImage == nil,
+              let avatarID = AccountLocalCache.profileAvatarID() else { return }
+        let url = CompanionAvatarStore().fileURL(for: "\(avatarID).jpg")
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
+            await MainActor.run { avatarImage = image }
+        }
+    }
+
+    @MainActor
+    private func applySelectedAvatar(_ item: PhotosPickerItem?) async {
+        guard let item else { return }
+        let account = AccountLocalCache.accountID
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data),
+              AccountLocalCache.isStillCurrent(account) else { return }
+        let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
+        if let avatarID = AccountLocalCache.profileAvatarID() {
+            _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: avatarID)
+        }
+        avatarImage = image
+        // Upload + record the URL against the account so a reinstall can
+        // restore it (same chain the Me page used before editing moved
+        // here, owner 2026-12-25).
+        Task {
+            let service = ProactiveService()
+            do {
+                let url = try await service.uploadAvatar(imageB64: jpegData.base64EncodedString())
+                guard AccountLocalCache.isStillCurrent(account) else { return }
+                try await service.setProfileAvatar(
+                    userId: PushNotificationManager.userId,
+                    avatarURL: url
+                )
+            } catch {
+                print("[Profile] profile avatar upload failed: \(error)")
+            }
         }
     }
 
@@ -15553,21 +15498,29 @@ private struct MeScreen: View {
     @State private var auth = AppleAuthManager.shared
     @State private var proactive = ProactivePreferencesStore.shared
     @State private var avatarImage: UIImage?
-    @State private var selectedAvatarPhoto: PhotosPickerItem?
-    @State private var showNameAlert = false
-    @State private var nameDraft = ""
 
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
-                identityBlock
+                accountCard
+                accountSettingsList
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 14)
+                notificationsEntry
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 20)
                 MeProCard(runtime: runtime, onNavigate: onNavigate)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 20)
-                accountMenu
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 20)
+                if let status = runtime.statusMessage {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(VeloraRedesign.textMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 14)
+                }
                 clusters
                 favoritesSection
             }
@@ -15588,8 +15541,9 @@ private struct MeScreen: View {
             avatarImage = nil
             loadSavedAvatar()
         }
-        .onChange(of: selectedAvatarPhoto) { _, newItem in
-            Task { await applySelectedAvatar(newItem) }
+        .onChange(of: auth.isLoggedIn) { _, _ in
+            avatarImage = nil
+            loadSavedAvatar()
         }
     }
 
@@ -15602,42 +15556,6 @@ private struct MeScreen: View {
         Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
             await MainActor.run { avatarImage = image }
-        }
-    }
-
-    @MainActor
-    private func applySelectedAvatar(_ item: PhotosPickerItem?) async {
-        guard let item else { return }
-        let account = AccountLocalCache.accountID
-        guard let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data),
-              AccountLocalCache.isStillCurrent(account) else { return }
-        let jpegData = image.jpegData(compressionQuality: 0.88) ?? data
-        if let avatarID = AccountLocalCache.profileAvatarID() {
-            _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: avatarID)
-        }
-        avatarImage = image
-
-        // The picked image only ever reached local storage, so a reinstall
-        // wiped it and the restore had nothing to fetch — the upload call was
-        // simply never wired up, even though both the upload endpoint and
-        // `restoreProfileAvatar` already existed (owner report 2026-07-27).
-        // Two steps: store the file and get its public URL, then record that
-        // URL against the account so restore can find it by device id.
-        Task {
-            let service = ProactiveService()
-            do {
-                let url = try await service.uploadAvatar(imageB64: jpegData.base64EncodedString())
-                // Recording A's avatar URL against B's account would make
-                // B's restore fetch A's photo.
-                guard AccountLocalCache.isStillCurrent(account) else { return }
-                try await service.setProfileAvatar(
-                    userId: PushNotificationManager.userId,
-                    avatarURL: url
-                )
-            } catch {
-                print("[Me] profile avatar upload failed: \(error)")
-            }
         }
     }
 
@@ -15661,118 +15579,144 @@ private struct MeScreen: View {
         return "ID " + String(digits.prefix(8))
     }
 
-    // MARK: - Identity
+    // MARK: - Account card (owner 2026-12-25)
 
-    private var identityBlock: some View {
-        HStack(spacing: 15) {
-            profilePhotoButton
-            VStack(alignment: .leading, spacing: 3) {
+    /// Top account card: avatar, name, energy and Pro status in one row.
+    /// Tapping the avatar or name opens Profile (edit name / avatar /
+    /// preferences). Signed out, the card is the sign-in entry itself —
+    /// one tap on the Apple button signs back in, no separate window.
+    @ViewBuilder
+    private var accountCard: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
                 Button {
-                    nameDraft = auth.displayName ?? ""
-                    showNameAlert = true
+                    if auth.isLoggedIn { onNavigate(.profile) }
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
-                            .font(VeloraRedesign.display(30, .semibold))
-                            .foregroundStyle(VeloraRedesign.text)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.64)
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11))
-                            .foregroundStyle(VeloraRedesign.textMuted)
-                    }
+                    accountAvatar
                 }
                 .buttonStyle(.plain)
-                .alert("Your Name", isPresented: $showNameAlert) {
-                    TextField("Display name", text: $nameDraft)
-                    Button("Save") { auth.updateDisplayName(nameDraft) }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Shown on your profile and to companions.")
+                .disabled(!auth.isLoggedIn)
+                .accessibilityLabel("Profile")
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        if auth.isLoggedIn { onNavigate(.profile) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(auth.isLoggedIn
+                                ? (auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
+                                : String(localized: "Not signed in"))
+                                .font(VeloraRedesign.display(24, .semibold))
+                                .foregroundStyle(VeloraRedesign.text)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.64)
+                            if auth.isLoggedIn {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(VeloraRedesign.textMuted)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!auth.isLoggedIn)
+                    HStack(spacing: 8) {
+                        Button { onNavigate(.creditsStore) } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("\(VeloraRedesign.thousands(runtime.coinBalance))")
+                                    .font(VeloraRedesign.sans(13, .bold))
+                                    .monospacedDigit()
+                                Text("Energy")
+                                    .font(VeloraRedesign.sans(12, .semibold))
+                            }
+                            .foregroundStyle(Color(hex: 0xF0C98D))
+                        }
+                        .buttonStyle(.plain)
+                        Text(runtime.tier == .pro
+                            ? String(localized: "Pro plan · she messages first")
+                            : String(localized: "Free plan · 10–15 min a day"))
+                            .font(VeloraRedesign.sans(12.5, .semibold))
+                            .foregroundStyle(VeloraRedesign.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
-                Text(runtime.tier == .pro
-                    ? String(localized: "Pro plan · she messages first")
-                    : String(localized: "Free plan · 10–15 min a day"))
-                    .font(VeloraRedesign.sans(13, .semibold))
-                    .foregroundStyle(VeloraRedesign.textSecondary)
-                    .lineLimit(2)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if !auth.isLoggedIn {
+                SignInWithAppleButton(.signIn,
+                    onRequest: { $0.requestedScopes = [.fullName, .email] },
+                    onCompletion: { auth.handleAuthorization($0) }
+                )
+                .signInWithAppleButtonStyle(.whiteOutline)
+                .frame(height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
         }
+        .padding(16)
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
         .padding(.horizontal, 18)
         .padding(.top, 8)
-        .padding(.bottom, 20)
+        .padding(.bottom, 14)
     }
 
-    private var profilePhotoButton: some View {
-        let photo = avatarImage
-
-        return PhotosPicker(selection: $selectedAvatarPhoto, matching: .images) {
-            ZStack {
-                VeloraRedesign.card
-                if let photo {
-                    Image(uiImage: photo)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "person")
-                        .font(.system(size: 26))
-                        .foregroundStyle(VeloraRedesign.textMuted)
-                }
+    private var accountAvatar: some View {
+        ZStack {
+            VeloraRedesign.card
+            if let avatarImage {
+                Image(uiImage: avatarImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "person")
+                    .font(.system(size: 26))
+                    .foregroundStyle(VeloraRedesign.textMuted)
             }
-            .frame(width: 64, height: 64)
-            .clipped()
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .frame(width: 64, height: 64)
+        .clipped()
+        .contentShape(Rectangle())
         .veloraAvatar(size: 68)
-        .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "camera.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(VeloraPalette.primary, in: Circle())
-                .overlay(Circle().stroke(VeloraRedesign.background, lineWidth: 2.5))
-                .allowsHitTesting(false)
-        }
-        .accessibilityLabel("Change profile photo")
     }
 
-    private var accountMenu: some View {
-        VStack(spacing: 0) {
-            accountShortcuts
-            menuDivider
-            accountManagement
+    /// Notifications stays a first-level entry of its own (owner
+    /// 2026-12-25) — never folded into the account settings list.
+    private var notificationsEntry: some View {
+        accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
+                       value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
+                       highlighted: unreadCount > 0) {
+            onNavigate(.notifications)
         }
-        // Flat black-transparent (owner 2026-12-13): the topGloss
-        // highlight made the upper rows look grey/glossy; the draft
-        // menu is flat black, which reads more premium.
         .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
     }
 
-    private var accountShortcuts: some View {
+    /// Account settings list directly under the account card: Apple
+    /// sign-in status, subscription, restore, privacy, sign out.
+    /// Signing out stays on this page — the card above flips to its
+    /// signed-out state; nothing pops or jumps elsewhere.
+    private var accountSettingsList: some View {
         VStack(spacing: 0) {
-            accountMenuRow("Energy", icon: "bolt.fill", tint: Color(hex: 0xF0C98D),
-                           value: VeloraRedesign.thousands(runtime.coinBalance)) { onNavigate(.creditsStore) }
-            menuDivider
-            accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
-                           value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
-                           highlighted: unreadCount > 0) {
-                onNavigate(unreadCount > 0 ? .chatlist : .accountSettings)
+            if auth.isLoggedIn {
+                accountMenuRow("Profile", icon: "person.crop.circle.fill", tint: Color(hex: 0xF2A7C3),
+                               value: auth.displayLabel) { onNavigate(.profile) }
+                menuDivider
             }
-        }
-    }
-
-    private var accountManagement: some View {
-        let proactiveLabel = proactive.preferences.map {
-            $0.masterIsOn ? String(localized: "Proactive on") : String(localized: "Proactive off")
-        }
-        return VStack(spacing: 0) {
-            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2),
-                           value: proactiveLabel) { onNavigate(.accountSettings) }
+            accountMenuRow("Apple Sign-In", icon: "applelogo", tint: Color(hex: 0xC9A6F2),
+                           value: auth.isLoggedIn
+                               ? String(localized: "Signed in")
+                               : String(localized: "Not signed in")) {
+                if auth.isLoggedIn { onNavigate(.profile) }
+            }
             menuDivider
-            profileAccountRow
+            accountMenuRow("My Subscription", icon: "crown.fill", tint: Color(hex: 0xF0C98D),
+                           value: runtime.planBadgeText) { onNavigate(.subscription) }
+            menuDivider
+            accountMenuRow("Restore Purchases", icon: "arrow.clockwise", tint: VeloraPalette.cyan,
+                           value: runtime.isPurchasing ? String(localized: "Restoring...") : nil) {
+                Task { await runtime.restorePurchases() }
+            }
             menuDivider
             accountMenuRow("Privacy Policy", icon: "lock.fill", tint: Color(hex: 0xE9D3AE)) {
                 openLegalPage("https://www.velora.black/privacy.html")
@@ -15781,25 +15725,17 @@ private struct MeScreen: View {
             accountMenuRow("Terms of Service", icon: "doc.text.fill", tint: Color(hex: 0xC9A6F2)) {
                 openLegalPage("https://www.velora.black/terms.html")
             }
+            if auth.isLoggedIn {
+                menuDivider
+                accountMenuRow("Sign Out", icon: "rectangle.portrait.and.arrow.right",
+                               tint: Color(hex: 0x8a8a9a)) {
+                    auth.signOut()
+                    runtime.statusMessage = String(localized: "Signed out.")
+                }
+            }
         }
-    }
-
-    @ViewBuilder
-    private var profileAccountRow: some View {
-        if auth.isLoggedIn {
-            accountMenuRow("Profile", icon: "person.crop.circle.fill", tint: Color(hex: 0xF2A7C3),
-                           value: auth.displayLabel) { onNavigate(.profile) }
-        } else {
-            SignInWithAppleButton(.signIn,
-                onRequest: { $0.requestedScopes = [.fullName, .email] },
-                onCompletion: { auth.handleAuthorization($0) }
-            )
-            .signInWithAppleButtonStyle(.whiteOutline)
-            .frame(height: 46)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
     }
 
     private func openLegalPage(_ address: String) {
@@ -16489,3 +16425,4 @@ private extension CompanionProfile {
 #Preview {
     GlobalCompanionPrototypeRootView()
 }
+

@@ -34,6 +34,43 @@ public final class ProactiveService: Sendable {
         try await readPreferences(body: action.body, expectedAccount: expectedAccount)
     }
 
+    /// Single account-level "she messages you first" switch (owner
+    /// 2026-12-25): GET/PUT /v2/me/proactive with {"enabled": Bool}.
+    /// Tolerates both a bare payload and the gateway's {code, data}
+    /// envelope so the client does not depend on which shape ships.
+    public func meProactiveEnabled(expectedAccount: String? = nil) async throws -> Bool {
+        let data = try await requestData(
+            path: "v2/me/proactive", body: nil, requiresAuthorization: true, expectedAccount: expectedAccount
+        )
+        return try Self.decodeMeProactiveEnabled(data)
+    }
+
+    @discardableResult
+    public func setMeProactiveEnabled(_ enabled: Bool, expectedAccount: String? = nil) async throws -> Bool {
+        let data = try await requestData(
+            path: "v2/me/proactive", body: ["enabled": enabled],
+            requiresAuthorization: true, expectedAccount: expectedAccount, method: "PUT"
+        )
+        return try Self.decodeMeProactiveEnabled(data)
+    }
+
+    private static func decodeMeProactiveEnabled(_ data: Data) throws -> Bool {
+        struct Payload: Decodable { let enabled: Bool? }
+        struct Envelope: Decodable { let code: Int?; let data: Payload? }
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+           envelope.code != nil || envelope.data != nil {
+            guard envelope.code == nil || envelope.code == 0 else {
+                throw ProactiveError.serverError(envelope.code ?? 0)
+            }
+            if let enabled = envelope.data?.enabled { return enabled }
+        }
+        if let payload = try? JSONDecoder().decode(Payload.self, from: data),
+           let enabled = payload.enabled {
+            return enabled
+        }
+        throw ProactiveError.serverError(0)
+    }
+
     private func readPreferences(body: [String: Any]? = nil, expectedAccount: String? = nil) async throws -> ProactivePreferences {
         let data = try await requestData(
             path: "v2/proactive/preferences", body: body, requiresAuthorization: true, expectedAccount: expectedAccount
@@ -285,14 +322,15 @@ public final class ProactiveService: Sendable {
     }
 
     private func requestData(
-        path: String, body: [String: Any]?, requiresAuthorization: Bool = false, expectedAccount: String? = nil
+        path: String, body: [String: Any]?, requiresAuthorization: Bool = false, expectedAccount: String? = nil,
+        method: String? = nil
     ) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
         let header = authorizationHeader()
         if (requiresAuthorization || expectedAccount != nil) && header == nil { throw ProactiveError.serverError(401) }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         request.setValue(expectedAccount, forHTTPHeaderField: "X-Velora-Expected-Account")
-        request.httpMethod = body == nil ? "GET" : "POST"
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -620,3 +658,4 @@ private struct MemoriesData: Codable {
     let next_cursor: String?
     let total: Int?
 }
+
