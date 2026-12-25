@@ -32,6 +32,18 @@ if [[ "$internal_testing_only" != true && "$internal_testing_only" != false ]]; 
   exit 1
 fi
 
+gateway_url="${GATEWAY_URL:-}"
+if [[ -n "$gateway_url" ]]; then
+  if [[ "$gateway_url" != "https://www.velora.black/candidate" ]]; then
+    echo "::error::A TestFlight gateway override may only point at https://www.velora.black/candidate."
+    exit 1
+  fi
+  if [[ "${GITHUB_REF:-}" != refs/heads/codex/velora-flagship-three || "$internal_testing_only" != true ]]; then
+    echo "::error::A candidate gateway URL is allowed only for internal TestFlight on codex/velora-flagship-three."
+    exit 1
+  fi
+fi
+
 for variable in IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD \
     ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
   if [[ -z "${!variable:-}" ]]; then
@@ -114,6 +126,10 @@ release.build_settings.merge!(
 project.save
 RUBY
 
+if [[ -n "$gateway_url" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :VELORA_GATEWAY_URL $gateway_url" ChatXApp/iOSApp/Info.plist
+fi
+
 archive="$RUNNER_TEMP/Velora.xcarchive"
 xcodebuild archive \
   -project Velora.xcodeproj \
@@ -121,6 +137,14 @@ xcodebuild archive \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$archive"
+
+baked_gateway="$(/usr/libexec/PlistBuddy -c 'Print :VELORA_GATEWAY_URL' "$archive/Products/Applications/Velora.app/Info.plist")"
+expected_gateway="${gateway_url:-https://www.velora.black}"
+if [[ "$baked_gateway" != "$expected_gateway" ]]; then
+  echo "::error::Archived gateway URL is $baked_gateway, expected $expected_gateway."
+  exit 1
+fi
+echo "Archived gateway URL: $baked_gateway"
 
 export_options="$signing_dir/ExportOptions.plist"
 cat > "$export_options" <<EOF
