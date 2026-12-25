@@ -5152,9 +5152,11 @@ private struct DiscoverScreen: View {
     private var flagshipCards: [DiscoverCardEntry] {
         [FlagshipRole.vivienne, .sua, .odette].compactMap { role -> DiscoverCardEntry? in
             guard let profile = companions.first(where: { $0.flagship == role }) else { return nil }
-            if let file = avatarFiles[profile.id], file.url == nil, CompanionImage.seedAsset(for: profile) == nil {
-                return nil
-            }
+            // Never drop a flagship card while her catalog avatar file is
+            // still downloading: Vivienne/Sua survive on bundled seed art,
+            // Odette (UGC, no seed) was silently removed from the carousel
+            // until her file landed. CompanionImage falls back to the
+            // remote avatar URL meanwhile.
             return serverCards?.first { $0.id == profile.id } ?? DiscoverCardEntry(profile: profile)
         }
     }
