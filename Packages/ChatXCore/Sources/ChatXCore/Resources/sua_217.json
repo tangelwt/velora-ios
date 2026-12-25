@@ -27,7 +27,7 @@
   },
   "start": "arrival",
   "mix": {
-    "bgm": "bundle:space-bar.m4a",
+    "bgm": "bundle:space-kpop.m4a",
     "volume": 0.16,
     "duckRatio": 0.22
   },

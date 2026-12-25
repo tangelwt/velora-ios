@@ -47,6 +47,7 @@ final class StorySpaceMedia: ObservableObject {
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
     private var startGeneration = 0
+    private var nodeGeneration = 0
     private var setupTask: Task<Void, Never>?
 
     func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil) {
@@ -77,7 +78,13 @@ final class StorySpaceMedia: ObservableObject {
         }
         guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") else { return }
         musicLoad = Task { [weak self] in
-            guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
+            guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
+                  self.startGeneration == generation else { return }
+            // Never swap the looper under a playing player: a stale load
+            // landing after stop/start replaced musicLoop while the old
+            // player was live, a crash/wedge path on re-entry.
+            self.music?.pause()
+            self.musicLoop?.disableLooping()
             let player = AVQueuePlayer()
             player.volume = self.bgmVolume(speaking: self.voiceDuck || self.voice?.timeControlStatus == .playing)
             self.musicLoop = AVPlayerLooper(player: player, templateItem: item)
@@ -97,9 +104,13 @@ final class StorySpaceMedia: ObservableObject {
 
     func enter(_ node: StorySpaceAct.Node, playVoice: Bool) {
         stopNode()
+        let generation = nodeGeneration
         if let url = StoryArtwork.url(node.video) {
             videoLoad = Task { [weak self] in
-                guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
+                guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
+                      self.nodeGeneration == generation else { return }
+                self.video?.pause()
+                self.videoLoop?.disableLooping()
                 let player = AVQueuePlayer()
                 player.isMuted = true
                 self.videoLoop = AVPlayerLooper(player: player, templateItem: item)
@@ -121,6 +132,7 @@ final class StorySpaceMedia: ObservableObject {
     }
 
     private func stopNode() {
+        nodeGeneration += 1
         videoLoad?.cancel()
         videoLoad = nil
         speaking?.cancel()

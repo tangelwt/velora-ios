@@ -5917,6 +5917,7 @@ private struct StorySpaceHost: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pilot = SharedStoryPilot.shared
     @State private var showEnergyStore = false
+    @State private var showVoiceCall = false
 
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
@@ -5946,7 +5947,7 @@ private struct StorySpaceHost: View {
                                          history: history, scene: scene, shots: shots)
             } speak: { text in
                 await runtime.speak(text, companion: companion, userInitiated: false, spaceAutoplay: true)
-            }
+            } callPresented: $showVoiceCall
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear { runtime.outOfEnergyAlertInSpace = false }
@@ -5972,6 +5973,11 @@ private struct StorySpaceHost: View {
             }
             .sheet(isPresented: $showEnergyStore) {
                 CreditsStoreScreen(runtime: runtime, onBack: { showEnergyStore = false })
+            }
+            .fullScreenCover(isPresented: $showVoiceCall) {
+                VoiceCallScreen(companion: companion, runtime: runtime,
+                                onBack: { showVoiceCall = false },
+                                onNavigate: { _ in showVoiceCall = false })
             }
             .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
             .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in

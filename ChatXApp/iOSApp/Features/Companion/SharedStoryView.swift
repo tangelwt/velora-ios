@@ -21,13 +21,13 @@ struct SharedStoryView: View {
     let advanceScene: (Node, Bool) throws -> Void
     let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
     let speak: @MainActor (String) async -> Void
+    @Binding var callPresented: Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @AppStorage("velora.storySpace.cameraMotion") private var cameraMotion = true
     @StateObject private var media = StorySpaceMedia()
     @State private var selected: Node?
     @State private var bubbles: [StoryLine] = []
@@ -43,9 +43,7 @@ struct SharedStoryView: View {
     @State private var choiceToAnswer: String?
     @State private var choiceIndex = 0
     @State private var freeRound = 0
-    @State private var hintVisible = true
     @State private var nudgeOffset: CGFloat = 0
-    @AppStorage("velora.storySpace.swipeHintSeen") private var swipeHintSeen = false
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
     @FocusState private var focused: Bool
@@ -60,7 +58,11 @@ struct SharedStoryView: View {
         return node.background
     }
     private var quote: String {
-        bubbles.last(where: { !$0.user })?.text ?? node.lines.first?.text(chinese: zh) ?? ""
+        // Owner 2026-12-26: no flowing text. The whole question/reply is
+        // shown at once in the card text box so it can be read clearly.
+        let spoken = bubbles.filter { !$0.user }.map(\.text)
+        if !spoken.isEmpty { return spoken.joined(separator: "\n") }
+        return node.lines.map { $0.text(chinese: zh) }.joined(separator: "\n")
     }
     private var place: String {
         if stayed, node.stage == .ending, role == .vivienne {
@@ -82,7 +84,7 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if ready && !focused && !writingSignal { choices }
+            choices
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -124,15 +126,22 @@ struct SharedStoryView: View {
         .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
-            let bgmOverride = switch role {
-            case .sua: "bundle:space-rain.m4a"
-            case .vivienne: "bundle:space-jazz.m4a"
-            case .odette: "bundle:space-gym.m4a"
-            }
-            media.start(act.mix, bgmOverride: bgmOverride)
-            media.enter(node, playVoice: false)
+            startMedia()
+        }
+        .onChange(of: callPresented) { _, presented in
+            if !presented, phase == .active { startMedia() }
         }
         .onDisappear { media.stop() }
+    }
+
+    private func startMedia() {
+        let bgmOverride = switch role {
+        case .sua: "bundle:space-kpop.m4a"
+        case .vivienne: "bundle:space-jazz.m4a"
+        case .odette: "bundle:space-gym.m4a"
+        }
+        media.start(act.mix, bgmOverride: bgmOverride)
+        media.enter(node, playVoice: false)
     }
 
     private var header: some View {
@@ -147,11 +156,10 @@ struct SharedStoryView: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
             Spacer(minLength: 0)
-            Button { media.playTap(); cameraMotion.toggle() } label: {
-                Image(systemName: cameraMotion && !reduced ? "video" : "video.slash").glassCircleButton()
+            Button { media.playTap(); media.stop(); callPresented = true } label: {
+                Image(systemName: "phone.fill").glassCircleButton()
             }
-            .accessibilityLabel(zh ? "运镜和视差" : "Camera movement and parallax")
-            .disabled(reduced)
+            .accessibilityLabel(zh ? "通话" : "Voice call")
         }
         .buttonStyle(.plain)
     }
@@ -172,18 +180,24 @@ struct SharedStoryView: View {
                 }
                 Text(place).font(.caption).foregroundStyle(.white.opacity(0.72))
                 if !quote.isEmpty {
-                    StoryFlowingQuote(text: quote, reduced: reduced || voiceOver)
-                        .id(quote)
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(Color.white.opacity(0.55)).frame(width: 2)
-                        }
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Text(quote)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 168)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(.white.opacity(0.22), lineWidth: 1))
+                    .accessibilityLabel(quote)
                 }
             }
             .padding(14)
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 380, idealHeight: 560, maxHeight: .infinity)
+        .frame(minHeight: focused ? 220 : 380, idealHeight: 560, maxHeight: .infinity)
         .layoutPriority(1)
         .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
@@ -235,12 +249,13 @@ struct SharedStoryView: View {
 
     private var choices: some View {
         VStack(spacing: 4) {
-            if hintVisible {
-                Text(zh ? "← 左右滑换一句 →" : "← Swipe to change →")
-                    .font(.caption2).foregroundStyle(.white.opacity(0.65))
-                    .transition(.opacity)
-            }
-            TabView(selection: $choiceIndex) {
+            // Owner 2026-12-26: the swipe hint shows on every page.
+            Text(zh ? "← 左右滑换答案 →" : "← Swipe to change answer →")
+                .font(.caption2).foregroundStyle(.white.opacity(0.65))
+            TabView(selection: Binding(
+                get: { min(max(choiceIndex, 0), max(choiceCount - 1, 0)) },
+                set: { choiceIndex = $0 }
+            )) {
                 if node.options.isEmpty {
                     ForEach(Array(freeOptions.enumerated()), id: \.offset) { index, text in
                         optionRow(tag: toneTag(index), text: text) {
@@ -259,19 +274,18 @@ struct SharedStoryView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            // A fresh pager per node: carrying a 3-page TabView into a
+            // 2-option node left selection out of range, which wedged or
+            // crashed the space and made the choice box vanish.
+            .id(node.id + "-\(choiceCount)")
             .frame(height: 60)
             .offset(x: nudgeOffset)
             .onChange(of: choiceIndex) { _, index in
-                let count = node.options.isEmpty ? freeOptions.count : node.options.count
-                if index < 0 || index >= count { choiceIndex = 0; return }
+                if index < 0 || index >= choiceCount { choiceIndex = 0; return }
                 selectionHaptic.selectionChanged()
-                if hintVisible {
-                    withAnimation(.easeOut(duration: 0.4)) { hintVisible = false }
-                    swipeHintSeen = true
-                }
             }
             HStack(spacing: 7) {
-                ForEach(0..<(node.options.isEmpty ? freeOptions.count : node.options.count), id: \.self) { index in
+                ForEach(0..<choiceCount, id: \.self) { index in
                     Circle()
                         .fill(index == choiceIndex ? Color(red: 0.78, green: 0.55, blue: 1) : .white.opacity(0.35))
                         .frame(width: 7, height: 7)
@@ -279,18 +293,24 @@ struct SharedStoryView: View {
             }
         }
         .buttonStyle(.plain)
-        .onChange(of: node.id) { _, _ in choiceIndex = 0 }
-        .onAppear {
-            hintVisible = !swipeHintSeen
-            guard !swipeHintSeen, !reduced else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(600))
-                withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = -26 }
-                try? await Task.sleep(for: .milliseconds(380))
-                withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = 14 }
-                try? await Task.sleep(for: .milliseconds(380))
-                withAnimation(.easeInOut(duration: 0.3)) { nudgeOffset = 0 }
-            }
+        .onChange(of: node.id) { _, _ in
+            choiceIndex = 0
+            nudgeChoices()
+        }
+        .onAppear { nudgeChoices() }
+    }
+
+    private var choiceCount: Int { node.options.isEmpty ? freeOptions.count : node.options.count }
+
+    private func nudgeChoices() {
+        guard !reduced else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = -26 }
+            try? await Task.sleep(for: .milliseconds(380))
+            withAnimation(.easeInOut(duration: 0.35)) { nudgeOffset = 14 }
+            try? await Task.sleep(for: .milliseconds(380))
+            withAnimation(.easeInOut(duration: 0.3)) { nudgeOffset = 0 }
         }
     }
 
@@ -311,7 +331,7 @@ struct SharedStoryView: View {
             .overlay { PurpleLiquidGlassFrame(cornerRadius: 27) }
             .padding(.horizontal, 28)
         }
-        .disabled(speaking || pending != nil)
+        .disabled(!ready || pending != nil)
     }
 
     private func sendFree(_ text: String) {
@@ -429,32 +449,31 @@ struct SharedStoryView: View {
                 : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
         }
         upcoming = nil
-        for (index, line) in lines.enumerated() {
-            if !reduced {
-                let previousLength = index == 0 ? 0 : lines[index - 1].count
-                let delay = index == 0 ? 180 : min(2400, 580 + previousLength * (zh ? 60 : 26))
-                do { try await Task.sleep(for: .milliseconds(delay)) }
-                catch { return }
-            }
-            guard !Task.isCancelled, scene.id == node.id else { return }
-            withAnimation(animation) { bubbles.append(StoryLine(user: false, text: line)) }
+        guard scene.id == node.id else { return }
+        // All lines at once (owner 2026-12-26), and choices unlock before
+        // the reply/TTS waits below. Gating `ready` on voice (up to 25s)
+        // plus reply (up to 35s) is what made the choice box vanish.
+        withAnimation(animation) {
+            for line in lines { bubbles.append(StoryLine(user: false, text: line)) }
+            ready = true
         }
         if let choice = choiceToAnswer {
             choiceToAnswer = nil
-            await answerChoice(choice)
+            await answerChoice(choice, sceneID: scene.id)
         } else if let last = lines.last {
-            await voice(last)
+            await voice(last, sceneID: scene.id)
         }
-        withAnimation(animation) { ready = true }
     }
 
-    private func answerChoice(_ choice: String) async {
+    private func answerChoice(_ choice: String, sceneID: String) async {
         let history = Array(bubbles.suffix(12))
         let raw = await replyWithTimeout(choice, history)
-        guard !Task.isCancelled else { return }
+        // The user may already have moved on; never overwrite the new
+        // node's lines with the previous node's late reply.
+        guard !Task.isCancelled, node.id == sceneID else { return }
         let parsed = StoryShot.parse(raw ?? "")
         guard !parsed.text.isEmpty else {
-            if let last = bubbles.last(where: { !$0.user })?.text { await voice(last) }
+            if let last = bubbles.last(where: { !$0.user })?.text { await voice(last, sceneID: sceneID) }
             return
         }
         if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
@@ -467,7 +486,7 @@ struct SharedStoryView: View {
                 bubbles.append(StoryLine(user: false, text: parsed.text))
             }
         }
-        await voice(parsed.text)
+        await voice(parsed.text, sceneID: sceneID)
     }
 
     private func send() {
@@ -511,8 +530,8 @@ struct SharedStoryView: View {
             withAnimation(animation) { shot = next }
         }
         withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
-        await voice(spoken)
         ready = true
+        await voice(spoken, sceneID: node.id)
     }
 
     /// A hung reply/TTS must never wedge the space (owner: 卡死嫌疑).
@@ -535,9 +554,9 @@ struct SharedStoryView: View {
         }
     }
 
-    private func voice(_ text: String) async {
+    private func voice(_ text: String, sceneID: String) async {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty, phase == .active else { return }
+        guard !line.isEmpty, phase == .active, node.id == sceneID else { return }
         speaking = true
         media.duckForVoice(true)
         let speak = self.speak
@@ -549,40 +568,6 @@ struct SharedStoryView: View {
         }
         media.duckForVoice(false)
         speaking = false
-    }
-}
-
-/// Her line flows in left-to-right like speech, sliding up as a new line
-/// replaces the old one, instead of popping in a whole line at a time
-/// (owner 2026-12-25). Height is reserved by the invisible full text so
-/// the card never jumps while characters arrive.
-struct StoryFlowingQuote: View {
-    let text: String
-    let reduced: Bool
-    @State private var shown = 0
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Text("“\(text)”").opacity(0)
-            Text("“\(String(text.prefix(shown)))”")
-        }
-        .font(.subheadline)
-        .lineLimit(3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-        .task(id: text) {
-            let total = text.count
-            if reduced || total == 0 { shown = total; return }
-            shown = 0
-            // Whole line lands in ~0.7-2.2s regardless of length.
-            let step = max(1, total / 48)
-            while shown < total {
-                do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
-                if Task.isCancelled { return }
-                shown = min(total, shown + step)
-            }
-        }
-        .accessibilityLabel(text)
     }
 }
 
