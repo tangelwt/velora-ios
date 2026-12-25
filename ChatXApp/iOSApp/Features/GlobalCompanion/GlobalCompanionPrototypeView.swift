@@ -7111,7 +7111,7 @@ private struct CharacterDetailScreen: View {
                         .labelsHidden()
                         .tint(VeloraPalette.primary)
                 }
-
+            }
             .padding(16)
             .animation(.easeInOut(duration: 0.25), value: proactiveEnabled)
         }
