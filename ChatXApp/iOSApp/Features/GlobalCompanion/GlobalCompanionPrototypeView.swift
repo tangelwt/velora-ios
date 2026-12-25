@@ -5860,10 +5860,8 @@ private struct FlagshipStoryCarousel: View {
             onChat(card)
             return
         }
-        if let role = card.profile.flagship, pilot.hasFinished(role, account: account) {
-            onChat(card)
-            return
-        }
+        // Finishing the story never closes the space (owner 2026-12-25):
+        // re-entry resumes at the ending node as free chat in her space.
         pilot.open(card.profile, account: account, entry: .profile)
         story = Destination(account: account, companion: card.profile)
     }
@@ -5872,7 +5870,7 @@ private struct FlagshipStoryCarousel: View {
         let companion = card.profile
         return GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-                Button { onChat(card) } label: {
+                Button { enter(card) } label: {
                     CompanionImage(companion: companion, publicAvatarResolution: .portrait)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
@@ -5884,7 +5882,7 @@ private struct FlagshipStoryCarousel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(companion.callName))
-                .accessibilityIdentifier(role.screenID + ".home.chat")
+                .accessibilityIdentifier(role.screenID + ".home.space")
                 VStack {
                     HStack {
                         Text(Locale.current.language.languageCode?.identifier == "zh" ? "旗舰" : "Flagship")
@@ -6766,10 +6764,7 @@ private struct CharacterDetailScreen: View {
             actionButtons.padding(.bottom, 16)
             if let role = companion.flagship, let account = proactive.account, storyPilot.canPlay(companion, account: account) {
                 Button {
-                    if storyPilot.hasFinished(role, account: account) {
-                        onNavigate(.chatconvo)
-                        return
-                    }
+                    // Finished story still re-enters her space (owner 2026-12-25).
                     storyPilot.open(companion, account: account, entry: .profile)
                     storyAccount = account
                 } label: {
@@ -10484,8 +10479,7 @@ private struct ChatConvoScreen: View {
     @ViewBuilder
     private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
         if allowsChat, let role = companion.flagship, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
-           entry == .proactive || runtime.hasCompletedTextChat(for: companion),
-           !storyPilot.hasFinished(role, account: account) {
+           entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
             Button {
                 isMessageFieldFocused = false
                 storyPilot.open(companion, account: account, entry: entry)
