@@ -1274,6 +1274,9 @@ private final class VeloraRuntimeState {
     private var paidRestoreTriggered = false
     /// Trial end date, for the welcome-gift sheet and expiry messaging.
     var trialExpiresAt: Date?
+    /// Paid subscription period end (renewal/expiry), for My
+    /// Subscription status. Nil when unknown — never guessed.
+    var subscriptionExpiresAt: Date?
     var isPurchasing = false
     var isStreaming = false
     var isGeneratingImage = false
@@ -1397,6 +1400,7 @@ private final class VeloraRuntimeState {
                 hasLoadedEntitlements = true
                 coinBalance = account.energyBalance
                 trialExpiresAt = Self.parseServerDate(account.trialExpiresAt)
+                subscriptionExpiresAt = Self.parseServerDate(account.subscriptionExpiresAt)
                 isTrialPro = tier == .pro && trialExpiresAt.map { $0 > .now } == true
                 let quota = try? await billing.quota()
                 guard stillCurrent() else { return }
@@ -1420,6 +1424,7 @@ private final class VeloraRuntimeState {
                 && ents.activeSubscriptionId == nil
                 && (ents.plusTrialExpiresAt ?? .distantPast) > .now
             trialExpiresAt = ents.plusTrialExpiresAt
+            subscriptionExpiresAt = ents.renewalDate
             let balance = await container.iapService.packBalance(for: IAPProductCatalog.coinBucket)
             guard stillCurrent() else { return }
             coinBalance = balance
@@ -13205,6 +13210,9 @@ private struct PaywallScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 header
+                if showsCurrentPlan {
+                    subscriptionStatusView
+                }
                 benefitsView
                 if showsPurchaseOptions {
                     plansView
@@ -13212,6 +13220,9 @@ private struct PaywallScreen: View {
                 }
                 if showsCurrentPlan {
                     manageSubscriptionButton
+                    if !showsPurchaseOptions {
+                        restorePurchasesButton
+                    }
                 }
             }
         }
@@ -13248,6 +13259,57 @@ private struct PaywallScreen: View {
         .buttonStyle(VeloraPressButtonStyle())
         .padding(.horizontal, 16)
         .padding(.vertical, 20)
+    }
+
+    /// My Subscription status: current plan and period end when the
+    /// backend/StoreKit supplied one. No date is shown when unknown.
+    private var subscriptionStatusView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Current plan")
+                    .font(VeloraRedesign.sans(14, .semibold))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
+                Spacer()
+                Text(runtime.planBadgeText)
+                    .font(VeloraRedesign.sans(14, .bold))
+                    .foregroundStyle(VeloraRedesign.text)
+            }
+            if let statusDateText {
+                Text(statusDateText)
+                    .font(VeloraRedesign.sans(13, .medium))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
+            }
+        }
+        .padding(16)
+        .veloraGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.top, 20)
+    }
+
+    private var statusDateText: String? {
+        let format: (Date) -> String = { $0.formatted(date: .abbreviated, time: .omitted) }
+        if runtime.isTrialPro, let trialExpiresAt = runtime.trialExpiresAt, trialExpiresAt > .now {
+            return String(localized: "Trial ends \(format(trialExpiresAt))")
+        }
+        if runtime.tier == .pro, let subscriptionExpiresAt = runtime.subscriptionExpiresAt {
+            return String(localized: "Renews or expires on \(format(subscriptionExpiresAt))")
+        }
+        return nil
+    }
+
+    private var restorePurchasesButton: some View {
+        Button {
+            Task { await runtime.restorePurchases() }
+        } label: {
+            Label("Restore Purchases", systemImage: "arrow.clockwise")
+                .font(VeloraRedesign.sans(14, .bold))
+                .foregroundStyle(VeloraRedesign.text)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .veloraPanel(in: Capsule())
+        }
+        .buttonStyle(VeloraPressButtonStyle())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 20)
     }
 
     private var benefitsView: some View {
@@ -15700,7 +15762,8 @@ private struct FigmaBackHeader: View {
     }
 }
 
-/// The Me card previews StoreKit prices or the current plan, and opens My Subscription.
+/// The Me gold card is the subscription purchase entry (paywall);
+/// subscription status lives in the My Subscription menu row below.
 private struct MeProCard: View {
     let runtime: VeloraRuntimeState
     let onNavigate: (VeloraScreen) -> Void
@@ -15757,7 +15820,7 @@ private struct MeProCard: View {
     }
 
     var body: some View {
-        Button { onNavigate(.subscription) } label: {
+        Button { onNavigate(.paywall) } label: {
             cardContent
                 .padding(EdgeInsets(top: 18, leading: 20, bottom: 16, trailing: 20))
                 .background { goldPanel }
@@ -15765,7 +15828,7 @@ private struct MeProCard: View {
         }
         .buttonStyle(VeloraPressButtonStyle())
         .shadow(color: Color(hex: 0xC98D33).opacity(0.42), radius: 54, x: 0, y: 30)
-        .accessibilityHint("Opens My Subscription")
+        .accessibilityHint("Opens Velora Pro")
     }
 
     private var cardContent: some View {
@@ -15833,7 +15896,7 @@ private struct MeProCard: View {
         return Button {
             selectedYearly = isYearly
             PaywallPlanHandoff.initialSelectedPlan = isYearly ? 0 : 1
-            onNavigate(.subscription)
+            onNavigate(.paywall)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(price)
@@ -16055,15 +16118,24 @@ private struct MeScreen: View {
         .veloraAvatar(size: 68)
     }
 
-    /// First-level menu, exactly four rows (owner design 2026-12-25):
-    /// Account Settings, Notifications, Privacy Policy, Terms of
-    /// Service. Restore Purchases and Sign Out live one level down
+    /// First-level menu, exactly five rows (owner design 2026-12-25):
+    /// Account Settings, My Subscription, Notifications, Privacy
+    /// Policy, Terms of Service. My Subscription shows status; the
+    /// gold card above is the purchase entry. Restore Purchases and
+    /// Sign Out live one level down
     /// (account settings / profile) — never on this page. Profile is
     /// reached only by tapping the avatar or name above.
     private var meMenuList: some View {
         VStack(spacing: 0) {
             accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2)) {
                 onNavigate(.accountSettings)
+            }
+            menuDivider
+            accountMenuRow("My Subscription", icon: "crown.fill", tint: Color(hex: 0xE9C27E),
+                           value: runtime.tier == .pro
+                               ? String(localized: "Pro plan")
+                               : String(localized: "Free plan")) {
+                onNavigate(.subscription)
             }
             menuDivider
             accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
