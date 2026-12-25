@@ -617,14 +617,35 @@ public struct RestoreResult: Codable, Sendable {
 public struct RestoreData: Codable, Sendable {
     public let restored: Bool?
     public let companions: [RestoredCompanion]?
+    public let created_companions: [CreatedCompanionRecord]?
     public let memories: [ServerMemory]?
     public let favorites: [String]?
+    public let chat_messages: [ServerChatMessage]?
     public let profile_avatar_url: String?
+    public let display_name: String?
+}
+
+public struct CreatedCompanionRecord: Codable, Sendable {
+    public let id: String
+    public let source_id: String?
+    public let status: String?
+}
+
+public struct ServerChatMessage: Codable, Sendable {
+    public let id: String
+    public let companion_id: String
+    public let role: String
+    public let content: String
+    public let media_type: String?
+    public let created_at: String?
 }
 
 public struct RestoredCompanion: Codable, Sendable {
     public let id: String
-    public let name: String
+    // Optional: seed avatar overrides carry no name, and a non-optional
+    // decode failed the whole restore (favorites/created/memories never
+    // appeared after Apple sign-in, owner bug 2026-12-25).
+    public let name: String?
     public let personality: String?
     public let voice_id: String?
     public let avatar_url: String?
@@ -681,9 +702,20 @@ public struct AppleLinkResult: Decodable, Sendable {
     public let installationId: String?
     public let outcome: String?
     public let accountSwitched: Bool?
+    public let mergedFromUserId: String?
     public let tier: String?
     public let energyBalance: Int?
     public let trialExpiresAt: String?
+    // Complete profile on the real account (2026-12-25): sign-in must
+    // refresh companions/created/memories/favorites/chat immediately,
+    // not leave the guest shell's empty lists on screen.
+    public let companions: [RestoredCompanion]?
+    public let createdCompanions: [CreatedCompanionRecord]?
+    public let memories: [ServerMemory]?
+    public let favorites: [String]?
+    public let chatMessages: [ServerChatMessage]?
+    public let profileAvatarUrl: String?
+    public let displayName: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionToken = "session_token"
@@ -691,9 +723,30 @@ public struct AppleLinkResult: Decodable, Sendable {
         case installationId = "installation_id"
         case outcome
         case accountSwitched = "account_switched"
+        case mergedFromUserId = "merged_from_user_id"
         case tier
         case energyBalance = "energy_balance"
         case trialExpiresAt = "trial_expires_at"
+        case companions
+        case createdCompanions = "created_companions"
+        case memories
+        case favorites
+        case chatMessages = "chat_messages"
+        case profileAvatarUrl = "profile_avatar_url"
+        case displayName = "display_name"
+    }
+
+    public var restoreData: RestoreData {
+        RestoreData(
+            restored: true,
+            companions: companions,
+            created_companions: createdCompanions,
+            memories: memories,
+            favorites: favorites,
+            chat_messages: chatMessages,
+            profile_avatar_url: profileAvatarUrl,
+            display_name: displayName
+        )
     }
 }
 

@@ -127,6 +127,7 @@ final class AppleAuthManager {
     }
 
     private func linkToServer(identityToken: String, displayName: String?, email: String?) async {
+        let previousAccount = BackendAuth.sessionUserID
         do {
             let result = try await proactiveService.linkAppleAccount(
                 identityToken: identityToken,
@@ -150,10 +151,20 @@ final class AppleAuthManager {
                 energyBalance: result.energyBalance,
                 trialExpiresAt: result.trialExpiresAt
             )
+            // The server merged the guest row into the real account; the
+            // on-device namespace follows so chat/created/favorites are
+            // visible on the real account, not stranded under the guest
+            // id (owner requirement 2026-12-25).
+            let mergedFrom = result.mergedFromUserId ?? previousAccount
+            if let mergedFrom, mergedFrom != result.userId {
+                AccountLocalCache.migrateAccountNamespace(from: mergedFrom, to: result.userId)
+                migrateMemoryNamespaces(from: mergedFrom, to: result.userId)
+            }
             if result.accountSwitched == true {
                 ProactivePreferencesStore.shared.updateAccount()
-                NotificationCenter.default.post(name: .didRestoreFavorites, object: nil)
             }
+            // Complete profile from the sign-in response itself.
+            await applyRestoreData(result.restoreData, account: result.userId)
             print("[AppleAuth] Account linked to server")
         } catch {
             print("[AppleAuth] Server link failed: \(error)")
@@ -177,32 +188,14 @@ final class AppleAuthManager {
 
     // MARK: - Restore flow
 
-    /// 地基规则（老板拍板 2026-07-26，推翻 07-21 的"只给付费 Pro"）：
-    /// 云端找回给所有 Pro，含试用期。免费用户的数据照常上传、永不删除，
-    /// 只是不下发；订阅后立刻全部恢复。
-    ///
-    /// Cloud restore is a Pro feature, and the trial grants Pro — a trial that
-    /// silently withholds it misrepresents what the subscription buys, while
-    /// blocking it stops no abuse at all (the 7 days are claimed per device on
-    /// the server, so reinstalling never re-grants them). Once the trial lapses
-    /// without a subscription the tier falls back to free and restore locks
-    /// itself; nothing is deleted, so subscribing later brings everything back
-    /// (owner decision 2026-07-26, replacing the paid-only rule of 07-21).
-    ///
-    /// Reads the server-synced entitlement rather than querying StoreKit:
-    /// `iapService.entitlements()` walks the full transaction history and is
-    /// slow enough to stall the UI.
-    private func hasCloudRestore() -> Bool {
-        AppEntitlements.shared.tier == .pro
-    }
-
     /// Device-id restore, run at every launch (no Apple login needed). The
     /// device id is Keychain-stable across reinstall, so this silently brings
     /// back the user's own created characters + memories after a reinstall.
-    /// Any Pro, trial included (see `hasCloudRestore`). Idempotent:
-    /// restoreCompanions skips ids already present locally.
+    /// Idempotent: restoreCompanions skips ids already present locally.
     func restoreByDeviceId() async {
-        guard hasCloudRestore() else { return }
+        // No Pro gate (2026-12-25): the signed-in real account's own
+        // creation/favorites/chat/memories must always present, free
+        // tier included. Withholding them read as lost data.
         // Capture the account before the fetch: everything below writes
         // into the CURRENT account's namespace, so a switch during the
         // fetch would land this account's cloud data in the next one's
@@ -212,17 +205,104 @@ final class AppleAuthManager {
         guard let result = try? await proactiveService.fetchMyData(deviceId: deviceId),
               let data = result.data,
               AccountLocalCache.isStillCurrent(account) else { return }
+        await applyRestoreData(data, account: account)
+    }
+
+    /// Applies a complete server profile (sign-in response or restore)
+    /// to the current account namespace and refreshes the UI lists.
+    private func applyRestoreData(_ data: RestoreData, account: String?) async {
+        guard AccountLocalCache.isStillCurrent(account) else { return }
         let restoredCompanionCount = restoreCompanions(data.companions ?? [])
         let restoredOverrideCount = restoreOfficialAvatarOverrides(data.companions ?? [])
         _ = restoreMemories(data.memories ?? [])
         restoreFavorites(data)
+        restoreChatMessages(data.chat_messages ?? [])
         await restoreProfileAvatar(data, account: account)
         guard AccountLocalCache.isStillCurrent(account) else { return }
-
         if restoredCompanionCount > 0 || restoredOverrideCount > 0 {
             NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
         }
         NotificationCenter.default.post(name: .didRestoreFavorites, object: nil)
+        // Local-only chats (never synced before) upload under the real
+        // account so the next device sees the same complete account.
+        await uploadLocalChatMessages(account: account)
+    }
+
+    private func migrateMemoryNamespaces(from source: String, to target: String) {
+        let context = PersistenceController.shared.mainContext
+        let sourcePrefix = "velora.account.\(source).companion."
+        let targetPrefix = "velora.account.\(target).companion."
+        guard let items = try? context.fetch(FetchDescriptor<StoredMemoryItem>()) else { return }
+        var changed = false
+        for item in items where item.namespace.hasPrefix(sourcePrefix) {
+            item.namespace = targetPrefix + String(item.namespace.dropFirst(sourcePrefix.count))
+            changed = true
+        }
+        if changed { try? context.save() }
+    }
+
+    /// Server chat history merges into the local thread per companion
+    /// (dedupe by sender+text multiset, server order preserved).
+    private func restoreChatMessages(_ serverMessages: [ServerChatMessage]) {
+        guard !serverMessages.isEmpty, AccountLocalCache.accountID != nil else { return }
+        let grouped = Dictionary(grouping: serverMessages, by: \.companion_id)
+        for (companionId, messages) in grouped {
+            let key = "velora.chatHistory.\(companionId)"
+            let existingData = AccountLocalCache.data(forLegacyKey: key)
+            let existing = existingData.flatMap {
+                try? JSONDecoder().decode([FigmaChatMessage].self, from: $0)
+            } ?? []
+            var seen: [String: Int] = [:]
+            for message in existing {
+                seen["\(message.fromUser)|\(message.textContent)", default: 0] += 1
+            }
+            var merged = existing
+            for serverMessage in messages where !serverMessage.content.isEmpty {
+                let fromUser = serverMessage.role == "user"
+                let dedupeKey = "\(fromUser)|\(serverMessage.content)"
+                if let count = seen[dedupeKey], count > 0 {
+                    seen[dedupeKey] = count - 1
+                    continue
+                }
+                merged.append(FigmaChatMessage(
+                    id: (merged.map(\.id).max() ?? 0) + 1,
+                    fromUser: fromUser,
+                    kind: .text(serverMessage.content),
+                    time: ""
+                ))
+            }
+            if merged.count != existing.count,
+               let data = try? JSONEncoder().encode(Array(merged.suffix(200))) {
+                AccountLocalCache.set(data, forLegacyKey: key)
+            }
+        }
+    }
+
+    private func uploadLocalChatMessages(account: String?) async {
+        guard let account, AccountLocalCache.isStillCurrent(account) else { return }
+        let prefix = "velora.account.\(account).chatHistory."
+        let keys = UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix(prefix) }
+        for key in keys {
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            let companionId = String(key.dropFirst(prefix.count))
+            guard let data = UserDefaults.standard.data(forKey: key),
+                  let messages = try? JSONDecoder().decode([FigmaChatMessage].self, from: data),
+                  !messages.isEmpty else { continue }
+            let payload: [[String: String]] = messages.compactMap { message in
+                let text = message.textContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, message.isProactiveInboxMessage != true else { return nil }
+                return [
+                    "id": "\(account)-\(companionId)-\(message.id)",
+                    "role": message.fromUser ? "user" : "assistant",
+                    "content": text
+                ]
+            }
+            guard !payload.isEmpty else { continue }
+            try? await proactiveService.syncChatMessages(
+                userId: account, companionId: companionId, messages: payload
+            )
+        }
     }
 
     /// Favorites (❤️ list): merge the server's list into the local one so
@@ -260,27 +340,9 @@ final class AppleAuthManager {
               let data = result.data,
               data.restored == true,
               AccountLocalCache.isStillCurrent(account) else { return }
-
-        // 能量/会员不用在这儿搬：钱包在服务器上认 App Store 账号（session
-        // bootstrap 会把新手机指回同一个账户），换机自动跟随（老板决定 #3）。
-        guard hasCloudRestore() else {
-            print("[AppleAuth] Cloud restore skipped: free tier keeps data on-device only")
-            return
-        }
-
-        let restoredCompanionCount = restoreCompanions(data.companions ?? [])
-        let restoredOverrideCount = restoreOfficialAvatarOverrides(data.companions ?? [])
-        let restoredMemoryCount = restoreMemories(data.memories ?? [])
-        restoreFavorites(data)
-        await restoreProfileAvatar(data, account: account)
-        guard AccountLocalCache.isStillCurrent(account) else { return }
-        print("[AppleAuth] Restored \(restoredCompanionCount) companions, \(restoredOverrideCount) official overrides, \(restoredMemoryCount) memories")
-
-        if restoredCompanionCount > 0 || restoredOverrideCount > 0 {
-            NotificationCenter.default.post(name: .didRestoreCompanions, object: nil)
-        }
-        NotificationCenter.default.post(name: .didRestoreFavorites, object: nil)
-
+        // Complete account for every tier (2026-12-25): creation,
+        // favorites, chat and memories present right after real sign-in.
+        await applyRestoreData(data, account: account)
     }
 
     // Includes retired seeds (nyx, celeste) and the Live host (ivy) so stale
@@ -327,7 +389,7 @@ final class AppleAuthManager {
 
             let profile = CompanionProfile(
                 id: rc.id,
-                displayName: rc.name,
+                displayName: rc.name ?? "Custom companion",
                 age: parsedAge,
                 subtitle: relationshipStyle.isEmpty ? "Custom companion" : relationshipStyle,
                 relationshipStyle: relationshipStyle.isEmpty ? "Custom" : relationshipStyle,

@@ -16151,6 +16151,117 @@ enum AccountLocalCache {
         }
         defaults.removeObject(forKey: legacyOwnerKey)
     }
+
+    /// Apple sign-in merged the guest row into the real account on the
+    /// server; the on-device namespace must follow, or chat history,
+    /// created companions and favorites stay invisible under the guest
+    /// id while the session sits on the real account (owner bug
+    /// 2026-12-25: energy appeared, creation/favorites/chat did not).
+    /// Merges every `velora.account.<from>.*` default into the target
+    /// namespace, the created-companion profile file, and the profile
+    /// avatar file. The source namespace is removed afterwards so the
+    /// guest id owns nothing locally either.
+    static func migrateAccountNamespace(from source: String, to target: String) {
+        guard source != target, !source.isEmpty, !target.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        let sourcePrefix = "velora.account.\(source)."
+        let targetPrefix = "velora.account.\(target)."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(sourcePrefix) {
+            let suffix = String(key.dropFirst(sourcePrefix.count))
+            let targetKey = targetPrefix + suffix
+            guard let incoming = defaults.object(forKey: key) else { continue }
+            if let existing = defaults.object(forKey: targetKey) {
+                defaults.set(mergedLocalValue(suffix: suffix, existing: existing, incoming: incoming),
+                             forKey: targetKey)
+            } else {
+                defaults.set(incoming, forKey: targetKey)
+            }
+            defaults.removeObject(forKey: key)
+        }
+        if defaults.string(forKey: legacyOwnerKey) == source {
+            defaults.set(target, forKey: legacyOwnerKey)
+        }
+        // Created companions live in a per-account profile file.
+        let sourceStore = CompanionProfileStore(accountID: source)
+        let targetStore = CompanionProfileStore(accountID: target)
+        let incomingProfiles = (try? sourceStore.loadUserCreatedProfiles()) ?? []
+        if !incomingProfiles.isEmpty {
+            var merged = (try? targetStore.loadUserCreatedProfiles()) ?? []
+            for profile in incomingProfiles {
+                if let index = merged.firstIndex(where: { $0.id == profile.id }) {
+                    merged[index] = profile
+                } else {
+                    merged.append(profile)
+                }
+            }
+            try? targetStore.saveUserCreatedProfiles(merged)
+            try? sourceStore.saveUserCreatedProfiles([])
+        }
+        // Profile avatar file.
+        func avatarFileID(_ account: String) -> String {
+            let safe = account.map { character -> Character in
+                character.isLetter || character.isNumber || character == "-" || character == "_"
+                    ? character : "_"
+            }
+            return "me_avatar-\(String(safe))"
+        }
+        let avatarStore = CompanionAvatarStore()
+        let sourceAvatar = avatarStore.fileURL(for: "\(avatarFileID(source)).jpg")
+        let targetAvatar = avatarStore.fileURL(for: "\(avatarFileID(target)).jpg")
+        if FileManager.default.fileExists(atPath: sourceAvatar.path),
+           !FileManager.default.fileExists(atPath: targetAvatar.path) {
+            try? FileManager.default.moveItem(at: sourceAvatar, to: targetAvatar)
+        }
+    }
+
+    private static func mergedLocalValue(suffix: String, existing: Any, incoming: Any) -> Any {
+        // Chat history: union both threads, guest (most recent device
+        // activity) appended after the real account's older thread.
+        if suffix.hasPrefix("chatHistory."),
+           let existingData = existing as? Data, let incomingData = incoming as? Data,
+           let existingMessages = try? JSONDecoder().decode([FigmaChatMessage].self, from: existingData),
+           let incomingMessages = try? JSONDecoder().decode([FigmaChatMessage].self, from: incomingData) {
+            var seen: [String: Int] = [:]
+            for message in existingMessages {
+                seen["\(message.fromUser)|\(message.textContent)", default: 0] += 1
+            }
+            var merged = existingMessages
+            for message in incomingMessages {
+                let key = "\(message.fromUser)|\(message.textContent)"
+                if let count = seen[key], count > 0 {
+                    seen[key] = count - 1
+                } else {
+                    merged.append(message)
+                }
+            }
+            let renumbered = Array(merged.suffix(200)).enumerated().map { index, message in
+                FigmaChatMessage(
+                    id: index + 1, fromUser: message.fromUser, kind: message.kind,
+                    time: message.time, photoAspect: message.photoAspect,
+                    isProactiveInboxMessage: message.isProactiveInboxMessage,
+                    proactiveMessageID: message.proactiveMessageID,
+                    didCompleteUserTurn: message.didCompleteUserTurn,
+                    isVivienneStoryEcho: message.isVivienneStoryEcho,
+                    vivienneStoryEvent: message.vivienneStoryEvent,
+                    spaceClosingID: message.spaceClosingID
+                )
+            }
+            if let data = try? JSONEncoder().encode(renumbered) { return data }
+            return incoming
+        }
+        // Favorites / id lists: union.
+        if let existingList = existing as? [String], let incomingList = incoming as? [String] {
+            return Array(Set(existingList).union(incomingList)).sorted()
+        }
+        // Dictionaries (nicknames, chat names): incoming wins per key.
+        if let existingDict = existing as? [String: Any], let incomingDict = incoming as? [String: Any] {
+            var merged = existingDict
+            for (key, value) in incomingDict { merged[key] = value }
+            return merged
+        }
+        // Everything else: the guest device was the one just used.
+        return incoming
+    }
 }
 
 // MARK: - Proactive Settings Store
