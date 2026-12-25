@@ -64,7 +64,7 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                         }
                     }
 
-                    let body: [String: Any] = [
+                    var body: [String: Any] = [
                         "provider": VeloraAIProvider.google.rawValue,
                         "model": LLMSystemPrompts.model(for: request.modelTierLabel),
                         "messages": messages,
@@ -72,6 +72,13 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                         "max_tokens": 2048,
                         "temperature": 0.7
                     ]
+                    // Signed out, the backend counts the free daily
+                    // allowance against the Apple transaction identity
+                    // instead of a guest account row.
+                    if !BackendAuth.isSignedIn,
+                       let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
+                        body["app_transaction_id"] = appTransactionID
+                    }
                     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
                     let bytes = try await self.responseBytes(for: urlRequest)
@@ -138,7 +145,7 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let prompt = "请用不超过10个字总结以下对话的主题，只输出标题，不要标点符号：\n用户：\(firstUserMessage)\n助手：\(firstAssistantMessage)"
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "provider": VeloraAIProvider.google.rawValue,
             "model": GoogleAIModel.gemini31FlashLite.rawValue,
             "messages": [["role": "user", "content": prompt]],
@@ -146,6 +153,10 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
             "max_tokens": 20,
             "temperature": 0.3
         ]
+        if !BackendAuth.isSignedIn,
+           let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
+            body["app_transaction_id"] = appTransactionID
+        }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let bytes = try await responseBytes(for: urlRequest)
@@ -168,6 +179,13 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
         while true {
             try Task.checkCancellation()
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
+            if authorization == nil,
+               let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
+                // Header twin of the body field, so a retry that drops
+                // a stale guest token still carries the identity the
+                // free allowance is counted against.
+                request.setValue(appTransactionID, forHTTPHeaderField: "X-Velora-App-Transaction-Id")
+            }
             let (bytes, response) = try await session.bytes(for: request)
             guard let response = response as? HTTPURLResponse else {
                 throw LLMError.invalidResponse(detail: "no HTTP response")
@@ -179,13 +197,35 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
             let error = GatewayErrorPayload.decode(data)
             // An upstream 401 has already used the chat allowance. Only the
             // Gateway's own authentication rejection is safe to replay.
-            if canRetry, response.statusCode == 401, error?.isSessionRejection == true {
-                let refreshed = try await refreshCredential(rejected, baseURL, session)
-                guard rejected.mayReplay(with: refreshed) else { throw BackendSessionError.accountChanged }
-                guard let bearer = refreshed.authorization else { throw BackendSessionError.invalidResponse }
-                authorization = bearer
+            if canRetry, response.statusCode == 401, error?.isGuestNotSupported == true {
+                // A legacy guest token reached the chat endpoint before
+                // bootstrap cleaned it up. Drop it and retry once as a
+                // signed-out guest; the turn itself was refused, so
+                // replaying cannot double-charge the allowance.
+                _ = BackendSession.enterGuestLocal()
+                authorization = nil
                 canRetry = false
                 continue
+            }
+            if canRetry, response.statusCode == 401, error?.isSessionRejection == true {
+                do {
+                    let refreshed = try await refreshCredential(rejected, baseURL, session)
+                    guard rejected.mayReplay(with: refreshed) else { throw BackendSessionError.accountChanged }
+                    guard let bearer = refreshed.authorization else { throw BackendSessionError.invalidResponse }
+                    authorization = bearer
+                } catch BackendSessionError.guestNotSupported {
+                    // Refresh resolved to guest-local: the rejected
+                    // session was a legacy guest row. Retry signed out.
+                    authorization = nil
+                }
+                canRetry = false
+                continue
+            }
+            if error?.isFreeChatLimit == true {
+                throw BackendSessionError.freeChatLimitReached
+            }
+            if error?.isGuestNotSupported == true {
+                throw BackendSessionError.guestNotSupported
             }
             if let message = error?.message, !message.isEmpty {
                 throw BackendSessionError.server(status: response.statusCode, message: message)

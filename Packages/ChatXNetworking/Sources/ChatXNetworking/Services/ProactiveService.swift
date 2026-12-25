@@ -169,12 +169,12 @@ public final class ProactiveService: Sendable {
 
     // MARK: - Auth
 
-    /// Links this installation to the Apple identity. The response MUST
-    /// be adopted by the caller: when the identity already owns another
-    /// account the server switches this installation to it and returns a
-    /// fresh session for that account (`account_switched`). Discarding
-    /// the response stranded the wallet on the old guest session and the
-    /// next bootstrap failed mismatch (owner bug 2026-12-25).
+    /// Signs in with Apple: creates or resumes the real account and
+    /// maps this device's Apple transaction identity (signed-out
+    /// subscription, free-chat counting) onto it. The response MUST be
+    /// adopted by the caller — it carries the only session for the
+    /// real account plus the complete profile. Discarding it stranded
+    /// the wallet on the old identity (owner bug 2026-12-25).
     @discardableResult
     public func linkAppleAccount(identityToken: String, displayName: String?, email: String?) async throws -> AppleLinkResult {
         var body: [String: String] = [
@@ -182,6 +182,10 @@ public final class ProactiveService: Sendable {
         ]
         if let displayName { body["display_name"] = displayName }
         if let email { body["email"] = email }
+        if let identity = await AppleTransactionIdentity.current() {
+            body["app_transaction_id"] = identity.appTransactionID
+            body["signed_app_transaction"] = identity.signedAppTransaction
+        }
         let data = try await postData(path: "v1/auth/link", body: body)
         let decoded = try JSONDecoder().decode(AppleLinkEnvelope.self, from: data)
         guard decoded.code == 0, let result = decoded.data else {
@@ -193,9 +197,13 @@ public final class ProactiveService: Sendable {
     /// Permanently wipes every server-side row for this user id
     /// (App Store Guideline 5.1.1(v) account deletion).
     public func deleteAccount(userId: String) async throws {
+        // Only a real signed-in account can be deleted; signed out
+        // there is no server account (guest-local data is device-only).
+        guard BackendAuth.isSignedIn, BackendAuth.sessionUserID == userId else {
+            throw BackendSessionError.guestNotSupported
+        }
         try await post(path: "v1/auth/delete", body: ["user_id": userId])
         BackendSession.shared.clearCredentials()
-        BackendSession.shared.clearGuestCredential()
     }
 
     /// Deletes one companion's server backup so it does not resurrect on the
@@ -217,12 +225,11 @@ public final class ProactiveService: Sendable {
         try await post(path: "v1/profile/name", body: ["display_name": displayName])
     }
 
-    /// This device's own companions + memories + favorites + profile avatar by
-    /// device id — no Apple login required (the device id is Keychain-stable
-    /// across reinstall). Used at launch so a reinstall silently restores the
-    /// user's created characters, favorites and me-page avatar.
-    public func fetchMyData(deviceId: String) async throws -> RestoreResult {
-        let data = try await postData(path: "v1/companions/mine", body: ["user_id": deviceId])
+    /// The signed-in account's own companions + memories + favorites +
+    /// profile avatar. Account-only: signed out there is no server
+    /// data to restore (guest-local assets live on device).
+    public func fetchMyData(accountId: String) async throws -> RestoreResult {
+        let data = try await postData(path: "v1/companions/mine", body: ["user_id": accountId])
         return try JSONDecoder().decode(RestoreResult.self, from: data)
     }
 

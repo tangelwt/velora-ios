@@ -170,6 +170,12 @@ struct PackStorePage: View {
 
     @MainActor
     private func buy(_ pack: IAPProductCatalog.DisplayInfo) async {
+        // Energy packs credit the real account's wallet; signed out
+        // there is no wallet to credit.
+        guard BackendAuth.isSignedIn else {
+            await showToast("Sign in with Apple to buy Energy")
+            return
+        }
         purchasingId = pack.id
         defer { purchasingId = nil }
         let iap = DependencyContainer.live.iapService

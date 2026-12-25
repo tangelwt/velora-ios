@@ -25,13 +25,12 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     private static let keychainService = "black.velora.app.device"
     private static let keychainAccount = "device_user_id"
 
-    /// Stable per-device id, stored in the KEYCHAIN so it survives an
-    /// uninstall/reinstall on the same device (owner requirement 2026-07-19:
-    /// the app identifies users by device, not login — this is what makes
-    /// "reinstall can't re-claim the 7-day Pro / free energy" AND "reinstall
-    /// keeps your created characters" work without signing in). UserDefaults
-    /// (wiped on uninstall) and IDFV (also resets for a single-vendor app)
-    /// both change on reinstall, which is why everything used to be lost.
+    /// Stable per-device installation id, stored in the KEYCHAIN so it
+    /// survives an uninstall/reinstall on the same device. It identifies
+    /// the installation to the backend (session mapping, push routing)
+    /// — it is NOT a user identity: signed out the app is guest-local
+    /// on device, and the only server account is the Apple-linked one
+    /// (owner decision 2026-12-25).
     static var userId: String {
         if let fromKeychain = keychainDeviceId(), !fromKeychain.isEmpty {
             return fromKeychain
@@ -143,7 +142,7 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         guard account == BackendAuth.sessionUserID, tier == AppEntitlements.shared.tier.rawValue, PushMasterSwitch.isOn else { return }
         do {
             try await proactiveService.registerDevice(
-                userId: Self.userId,
+                userId: account,
                 apnsToken: token,
                 timezone: registration.timezone,
                 tier: tier,
@@ -170,7 +169,7 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
         guard let account = expectedAccount, account == BackendAuth.sessionUserID else { return }
         if muted { serverRegistration = nil }
         do {
-            try await proactiveService.setPushMuted(userId: Self.userId, muted: muted, expectedAccount: account)
+            try await proactiveService.setPushMuted(userId: account, muted: muted, expectedAccount: account)
             guard account == BackendAuth.sessionUserID else { return }
             await ProactivePreferencesStore.shared.refresh()
         } catch {
@@ -191,12 +190,16 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     }
 
     func syncCompanion(id: String, name: String, personality: String, voiceId: String, avatarUrl: String = "", visibility: String, expectedAccount: String?? = nil) async {
-        // Async callers bind the sync to the account that started it; the
-        // request rides the current session, so a switch in between would
-        // upload the previous account's companion under the new identity.
-        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
+        // Signed out, creations stay on device only — nothing syncs
+        // until sign-in merges them into the real account. Async
+        // callers bind the sync to the account that started it; the
+        // request rides the current session, so a switch in between
+        // would upload the previous account's companion under the new
+        // identity.
+        guard let account = BackendAuth.sessionUserID else { return }
+        if let expectedAccount, account != expectedAccount { return }
         do {
-            try await proactiveService.syncCompanions(userId: Self.userId, companions: [
+            try await proactiveService.syncCompanions(userId: account, companions: [
                 [
                     "id": id,
                     "name": name,
@@ -212,10 +215,13 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     }
 
     func setProactiveEnabled(_ enabled: Bool, companionId: String, style: String = "balanced") async {
+        // Proactive messaging is an account feature; signed out it is
+        // skipped entirely (no device registration, no scheduler row).
+        guard let account = BackendAuth.sessionUserID else { return }
         do {
             try await proactiveService.configureProactive(
                 companionId: companionId,
-                userId: Self.userId,
+                userId: account,
                 enabled: enabled,
                 style: style
             )
@@ -225,10 +231,11 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     }
 
     func syncMemories(companionId: String, memories: [[String: String]], expectedAccount: String?? = nil) async {
-        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
+        guard let account = BackendAuth.sessionUserID else { return }
+        if let expectedAccount, account != expectedAccount { return }
         do {
             try await proactiveService.syncMemories(
-                userId: Self.userId,
+                userId: account,
                 companionId: companionId,
                 memories: memories
             )
@@ -238,10 +245,11 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     }
 
     func deleteMemory(companionId: String, memoryId: String, expectedAccount: String?? = nil) async {
-        if let expectedAccount, BackendAuth.sessionUserID != expectedAccount { return }
+        guard let account = BackendAuth.sessionUserID else { return }
+        if let expectedAccount, account != expectedAccount { return }
         do {
             try await proactiveService.deleteMemory(
-                userId: Self.userId,
+                userId: account,
                 companionId: companionId,
                 memoryId: memoryId
             )
@@ -251,9 +259,10 @@ final class PushNotificationManager: NSObject, UNUserNotificationCenterDelegate,
     }
 
     func fetchMemories(companionId: String) async -> [ServerMemory] {
+        guard let account = BackendAuth.sessionUserID else { return [] }
         do {
             return try await proactiveService.fetchMemories(
-                userId: Self.userId,
+                userId: account,
                 companionId: companionId
             )
         } catch {
@@ -397,7 +406,7 @@ final class ProactiveInbox {
             var since = load(key).since
             while account == BackendAuth.sessionUserID {
                 let messages = try await service.fetchProactiveMessages(
-                    userId: PushNotificationManager.userId, companionId: companionID, since: since, expectedAccount: account
+                    userId: account, companionId: companionID, since: since, expectedAccount: account
                 )
                 guard account == BackendAuth.sessionUserID, let newest = messages.last?.sent_at, newest != since else { return }
                 let entries: [Entry] = messages.compactMap { message in

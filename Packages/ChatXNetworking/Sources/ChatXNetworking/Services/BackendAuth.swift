@@ -1,8 +1,11 @@
 import Foundation
 
-/// Adds the short-lived server session issued after App Store installation verification.
+/// The real (Apple-linked) account session, if signed in. Signed out
+/// there is no session at all — guest-local mode is device-only and
+/// never presents a bearer token.
 public enum BackendAuth {
     public static var sessionUserID: String? { BackendCredentialStore.userID }
+    public static var isSignedIn: Bool { sessionUserID?.isEmpty == false }
     public static var sessionInstallationID: String? { BackendCredentialStore.sessionInstallationID }
 
     public static var authorizationHeader: String? {

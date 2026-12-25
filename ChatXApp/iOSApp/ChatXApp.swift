@@ -17,7 +17,6 @@ struct ChatXAppMain: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var accountRecoveryNotice: AccountRecoveryNotice?
     @State private var accountRecoveryNoticeShown = false
-    @State private var recoveryCredentialInput = ""
     @State private var showAppleRecovery = false
     @State private var isRecoveringWithApple = false
     @State private var appleRecoveryFailed = false
@@ -86,6 +85,8 @@ struct ChatXAppMain: App {
                         billing: container.billingService
                     )
                     await AppEntitlements.shared.reconcile()
+                    // Real account only; signed out there is nothing
+                    // server-side to restore or sync.
                     await AppleAuthManager.shared.restoreByDeviceId()
                     syncCompanionsToServer()
                     // Pushes tapped/arrived before the gates were queued
@@ -107,26 +108,14 @@ struct ChatXAppMain: App {
                         set: { if !$0 { accountRecoveryNotice = nil } }
                     ),
                     presenting: accountRecoveryNotice
-                ) { notice in
-                    if notice != .identityProofRequired {
-                        TextField("Recovery credential", text: $recoveryCredentialInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Recover Account") { submitRecoveryCredential() }
+                ) { _ in
+                    Button("Verify with Apple") {
+                        appleRecoveryFailed = false
+                        showAppleRecovery = true
                     }
-                    if notice != .accountRecoveryRequired {
-                        Button("Verify with Apple") {
-                            appleRecoveryFailed = false
-                            showAppleRecovery = true
-                        }
-                    }
-                    Button("Cancel", role: .cancel) { recoveryCredentialInput = "" }
-                } message: { notice in
-                    if notice == .identityProofRequired {
-                        Text("We couldn't verify your account with the App Store, so we didn't sign you in as a new guest. Please check your App Store sign-in and reopen Velora, or contact support to recover your account.")
-                    } else {
-                        Text("We couldn't verify this device's account, so we didn't sign you in as a new guest. Your data is preserved on our server. If support gave you a recovery credential, enter it below.")
-                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("We couldn't verify your account with the App Store. Sign in with the Apple Account you linked to Velora to continue; your chats and characters on this device are preserved either way.")
                 }
                 .sheet(isPresented: $showAppleRecovery) {
                     appleRecoverySheet
@@ -135,24 +124,12 @@ struct ChatXAppMain: App {
         .modelContainer(PersistenceController.shared.container)
     }
 
-    /// Why bootstrap refused to sign in and needs the recovery prompt
-    /// instead of silently continuing as a new guest.
+    /// Bootstrap could not prove the real account on this device and
+    /// needs Apple sign-in instead of silently continuing signed out.
     private enum AccountRecoveryNotice: Identifiable {
         case identityProofRequired
-        case accountRecoveryRequired
-        case guestCredentialRequired
 
         var id: Self { self }
-    }
-
-    private func submitRecoveryCredential() {
-        let credential = recoveryCredentialInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        recoveryCredentialInput = ""
-        guard !credential.isEmpty else { return }
-        BackendSession.shared.storeGuestCredential(credential)
-        // Allow the prompt to reappear if the credential is rejected.
-        accountRecoveryNoticeShown = false
-        Task { await refreshGatewaySession() }
     }
 
     private var appleRecoverySheet: some View {
@@ -184,30 +161,16 @@ struct ChatXAppMain: App {
     private func completeAppleRecovery(_ result: Result<ASAuthorization, Error>) {
         if case .failure(let error) = result, (error as? ASAuthorizationError)?.code == .canceled { return }
         guard !isRecoveringWithApple,
-              let installationID = UUID(uuidString: PushNotificationManager.userId),
               case .success(let authorization) = result,
-              let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-              let data = credential.identityToken,
-              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+              authorization.credential is ASAuthorizationAppleIDCredential else {
             appleRecoveryFailed = true
             return
         }
-        appleRecoveryFailed = false
-        isRecoveringWithApple = true
-        Task {
-            defer { isRecoveringWithApple = false }
-            do {
-                let account = try await BackendSession.shared.recoverGuestCredential(
-                    installationID: installationID, identityToken: token
-                )
-                guard account.userId == BackendAuth.sessionUserID else { throw BackendSessionError.accountChanged }
-                showAppleRecovery = false
-                AppleAuthManager.shared.handleAuthorization(result)
-                refreshAuthenticatedServices()
-            } catch {
-                appleRecoveryFailed = true
-            }
-        }
+        // Recovery is ordinary Apple sign-in now: the link flow resumes
+        // the real account and merges any guest-local assets into it.
+        showAppleRecovery = false
+        AppleAuthManager.shared.handleAuthorization(result)
+        refreshAuthenticatedServices()
     }
 
     @MainActor
@@ -215,7 +178,12 @@ struct ChatXAppMain: App {
         guard container.billingService != nil,
               let installationID = UUID(uuidString: PushNotificationManager.userId) else { return }
         do {
-            _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            let result = try await BackendSession.shared.bootstrap(installationID: installationID)
+            if case .guestLocal = result {
+                // Signed out: fold any legacy guest namespace into
+                // guest-local so its chats/creations stay visible.
+                AppleAuthManager.shared.migratePendingLegacyGuestIfNeeded()
+            }
             refreshAuthenticatedServices()
         } catch let error as BackendSessionError {
             print("[Session] Bootstrap failed: \(error)")
@@ -227,6 +195,13 @@ struct ChatXAppMain: App {
 
     @MainActor
     private func refreshAuthenticatedServices() {
+        // Account services only run signed in; ProactivePreferencesStore
+        // still gets its refresh so its account (and the root UI) tracks
+        // sign-in/sign-out, but it fetches nothing signed out.
+        guard BackendAuth.isSignedIn else {
+            Task { await ProactivePreferencesStore.shared.refresh() }
+            return
+        }
         CompanionMemorySync.shared.retryPending()
         Task {
             let proactive = ProactivePreferencesStore.shared
@@ -248,10 +223,6 @@ struct ChatXAppMain: App {
         switch error {
         case .identityProofRequired:
             accountRecoveryNotice = .identityProofRequired
-        case .accountRecoveryRequired:
-            accountRecoveryNotice = .accountRecoveryRequired
-        case .guestCredentialRequired:
-            accountRecoveryNotice = .guestCredentialRequired
         default:
             return
         }

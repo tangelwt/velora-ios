@@ -106,6 +106,9 @@ final class AppleAuthManager {
         }
     }
 
+    /// Sign-out returns to guest-local mode: no new guest identity is
+    /// minted, guest-local data stays on device, and the real
+    /// account's namespace is left intact for its next sign-in.
     func signOut() {
         BackendSession.shared.clearCredentials()
         ProactivePreferencesStore.shared.updateAccount()
@@ -151,23 +154,48 @@ final class AppleAuthManager {
                 energyBalance: result.energyBalance,
                 trialExpiresAt: result.trialExpiresAt
             )
-            // The server merged the guest row into the real account; the
-            // on-device namespace follows so chat/created/favorites are
-            // visible on the real account, not stranded under the guest
-            // id (owner requirement 2026-12-25).
-            let mergedFrom = result.mergedFromUserId ?? previousAccount
-            if let mergedFrom, mergedFrom != result.userId {
-                AccountLocalCache.migrateAccountNamespace(from: mergedFrom, to: result.userId)
-                migrateMemoryNamespaces(from: mergedFrom, to: result.userId)
+            // Every signed-out namespace merges into the real account:
+            // guest-local assets built up before sign-in, a legacy
+            // guest-row namespace from before the conventional model,
+            // and any identity bootstrap dropped as unmapped. Sources
+            // are removed by the merge, so nothing can merge twice and
+            // chat/created/favorites/memories/avatar follow the account
+            // (owner requirement 2026-12-25).
+            var sources: [String] = [AccountLocalCache.guestLocalID]
+            if let mergedFrom = result.mergedFromUserId { sources.append(mergedFrom) }
+            if let previousAccount { sources.append(previousAccount) }
+            if let pending = BackendSession.pendingLegacyMigrationUserID { sources.append(pending) }
+            for source in sources where source != result.userId {
+                migrateLocalIdentity(from: source, to: result.userId)
             }
+            BackendSession.clearPendingLegacyMigration()
             if result.accountSwitched == true {
                 ProactivePreferencesStore.shared.updateAccount()
             }
             // Complete profile from the sign-in response itself.
             await applyRestoreData(result.restoreData, account: result.userId)
+            // Assets that only existed locally while signed out now
+            // belong to the real account on the server too, and the
+            // transaction identity mapped by link refreshes tier/energy
+            // (signed-out subscription, queued receipts).
+            await syncMergedLocalAssets(account: result.userId)
+            CompanionMemorySync.shared.retryPending()
+            await AppEntitlements.shared.reconcile()
             print("[AppleAuth] Account linked to server")
         } catch {
             print("[AppleAuth] Server link failed: \(error)")
+            // No session was issued, so do not present as signed in:
+            // clearing the local Apple identity brings the sign-in
+            // button back for a retry. Guest-local data is untouched.
+            if BackendAuth.sessionUserID == nil {
+                let defaults = UserDefaults.standard
+                defaults.removeObject(forKey: userIdKey)
+                defaults.removeObject(forKey: displayNameKey)
+                defaults.removeObject(forKey: emailKey)
+                userIdentifier = nil
+                displayName = nil
+                email = nil
+            }
         }
     }
 
@@ -188,11 +216,12 @@ final class AppleAuthManager {
 
     // MARK: - Restore flow
 
-    /// Device-id restore, run at every launch (no Apple login needed). The
-    /// device id is Keychain-stable across reinstall, so this silently brings
-    /// back the user's own created characters + memories after a reinstall.
+    /// Signed-in restore of the real account's own data. Signed out
+    /// this is skipped entirely: guest-local data is already on device
+    /// and the backend holds no guest assets to restore.
     /// Idempotent: restoreCompanions skips ids already present locally.
     func restoreByDeviceId() async {
+        guard AccountLocalCache.accountID != nil else { return }
         // No Pro gate (2026-12-25): the signed-in real account's own
         // creation/favorites/chat/memories must always present, free
         // tier included. Withholding them read as lost data.
@@ -200,9 +229,8 @@ final class AppleAuthManager {
         // into the CURRENT account's namespace, so a switch during the
         // fetch would land this account's cloud data in the next one's
         // cache. Discard the late result instead.
-        let account = AccountLocalCache.accountID
-        let deviceId = PushNotificationManager.userId
-        guard let result = try? await proactiveService.fetchMyData(deviceId: deviceId),
+        guard let account = AccountLocalCache.accountID,
+              let result = try? await proactiveService.fetchMyData(accountId: account),
               let data = result.data,
               AccountLocalCache.isStillCurrent(account) else { return }
         await applyRestoreData(data, account: account)
@@ -226,6 +254,59 @@ final class AppleAuthManager {
         // Local-only chats (never synced before) upload under the real
         // account so the next device sees the same complete account.
         await uploadLocalChatMessages(account: account)
+    }
+
+    /// Full on-device identity merge: defaults/profile file/avatar
+    /// (AccountLocalCache) plus SwiftData memory rows.
+    func migrateLocalIdentity(from source: String, to target: String) {
+        guard source != target, !source.isEmpty, !target.isEmpty else { return }
+        AccountLocalCache.migrateAccountNamespace(from: source, to: target)
+        migrateMemoryNamespaces(from: source, to: target)
+    }
+
+    /// Upgrade path: bootstrap dropped a legacy guest session and
+    /// recorded its namespace. Signed out, that data becomes the
+    /// guest-local data (preserved, not stranded); if an Apple
+    /// identity is present the merge waits for sign-in, which folds it
+    /// into the real account instead. Returns true when a merge ran.
+    @discardableResult
+    func migratePendingLegacyGuestIfNeeded() -> Bool {
+        guard !isLoggedIn, AccountLocalCache.accountID == nil,
+              let pending = BackendSession.pendingLegacyMigrationUserID,
+              pending != AccountLocalCache.guestLocalID else { return false }
+        migrateLocalIdentity(from: pending, to: AccountLocalCache.guestLocalID)
+        BackendSession.clearPendingLegacyMigration()
+        NotificationCenter.default.post(name: .didEnterGuestLocal, object: nil)
+        return true
+    }
+
+    /// Uploads what signed-out use created locally — created
+    /// companions and favorites — under the real account, so the
+    /// account is complete on the server and on the next device.
+    /// Chat history uploads inside applyRestoreData; memories sync
+    /// through CompanionMemorySync's staged queue.
+    private func syncMergedLocalAssets(account: String) async {
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        let created = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
+        for profile in created {
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            await PushNotificationManager.shared.syncCompanion(
+                id: profile.id,
+                name: profile.displayName,
+                personality: profile.systemPromptProfile,
+                voiceId: profile.voiceId,
+                avatarUrl: profile.remoteAvatarURL ?? "",
+                visibility: profile.isPubliclyVisible ? "public" : "private",
+                expectedAccount: account
+            )
+        }
+        let favorites = AccountLocalCache.stringArray(forLegacyKey: "velora.savedCompanionIDs") ?? []
+        for companionId in favorites {
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            try? await proactiveService.setCompanionLiked(
+                userId: account, companionId: companionId, liked: true
+            )
+        }
     }
 
     private func migrateMemoryNamespaces(from source: String, to target: String) {
@@ -527,6 +608,9 @@ extension Notification.Name {
     static let didRestoreCompanions = Notification.Name("didRestoreCompanions")
     static let didRestoreFavorites = Notification.Name("didRestoreFavorites")
     static let didSignOutAccount = Notification.Name("didSignOutAccount")
+    /// Legacy guest session cleaned up into guest-local mode; root
+    /// reloads lists under the guest-local namespace.
+    static let didEnterGuestLocal = Notification.Name("didEnterGuestLocal")
 }
 
 enum AdminAccess {

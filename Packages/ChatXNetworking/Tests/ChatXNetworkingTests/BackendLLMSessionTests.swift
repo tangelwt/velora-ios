@@ -76,66 +76,65 @@ final class BackendLLMSessionTests: XCTestCase {
         XCTAssertEqual(script.authorizations, ["Bearer stale"])
     }
 
-    func testAppleRecoveryExchangesProofForBoundCredential() async throws {
-        let installation = UUID()
-        let installationID = installation.uuidString.lowercased()
-        let user = UUID().uuidString.lowercased()
-        let script = Script([
-            .init(status: 200, body: """
-                {"code":0,"data":{"user_id":"\(user)","installation_id":"\(installationID)",
-                "guest_credential":"vgc_owned","guest_credential_bound":true}}
-                """)
-        ])
+    func testBootstrapGuestLocalStoresNoSession() async throws {
+        BackendSession.shared.clearCredentials()
+        BackendSession.clearPendingLegacyMigration()
+        let script = Script([.init(status: 200, body: """
+            {"code":0,"data":{"mode":"guest_local"}}
+            """)])
         let (url, session) = makeSession(script: script)
 
-        let migration = try await BackendSession.requestGuestCredential(
-            installationID: installation, identityToken: "apple-proof", baseURL: url, session: session
+        let result = try await BackendSession.shared.bootstrap(
+            installationID: UUID(), signedAppTransaction: "jws",
+            appTransactionID: "app-txn", baseURL: url, session: session
         )
 
-        XCTAssertEqual(migration.userID, user)
-        XCTAssertEqual(migration.credential, "vgc_owned")
-        XCTAssertEqual(script.paths, ["/v1/auth/guest-credential/migrate"])
-        XCTAssertEqual(script.authorizations, [nil])
-    }
-
-    func testAppleRecoverySurfacesRejectedProof() async throws {
-        let script = Script([.init(status: 401, body: """
-            {"code":401,"error_code":"GUEST_MIGRATION_PROOF_REQUIRED","message":"Verified proof required."}
-            """)])
-        let (url, session) = makeSession(script: script)
-
-        do {
-            _ = try await BackendSession.requestGuestCredential(
-                installationID: UUID(), identityToken: "unmatched-proof", baseURL: url, session: session
-            )
-            XCTFail("Expected the server to refuse recovery")
-        } catch BackendSessionError.identityProofRequired {
-            // Expected.
-        }
-
-        XCTAssertEqual(script.paths, ["/v1/auth/guest-credential/migrate"])
-    }
-
-    func testBoundCredentialSessionRejectsNewlyCreatedGuest() async throws {
-        let installation = UUID()
-        let installationID = installation.uuidString.lowercased()
-        let script = Script([.init(status: 200, body: """
-            {"code":0,"data":{"user_id":"\(installationID)","installation_id":"\(installationID)",
-            "session_token":"new-guest","tier":"free","energy_balance":0,
-            "guest_credential_bound":true,"guest_credential":"vgc_new"}}
-            """)])
-        let (url, session) = makeSession(script: script)
-
-        do {
-            _ = try await BackendSession.requestBoundGuestSession(
-                installationID: installation, guestCredential: "vgc_existing", baseURL: url, session: session
-            )
-            XCTFail("Expected recovery to refuse a fresh guest session")
-        } catch BackendSessionError.identityProofRequired {
-            // Expected.
-        }
-
+        XCTAssertEqual(result, .guestLocal(previousUserID: nil))
+        XCTAssertNil(BackendAuth.sessionUserID)
         XCTAssertEqual(script.paths, ["/v1/auth/session"])
+    }
+
+    func testBootstrapLegacyGuestRefusalEntersGuestLocal() async throws {
+        BackendSession.shared.clearCredentials()
+        BackendSession.clearPendingLegacyMigration()
+        let script = Script([.init(status: 401, body: """
+            {"code":401,"error_code":"guest_not_supported","message":"Guest sessions are no longer supported."}
+            """)])
+        let (url, session) = makeSession(script: script)
+
+        let result = try await BackendSession.shared.bootstrap(
+            installationID: UUID(), signedAppTransaction: "jws",
+            appTransactionID: "app-txn", baseURL: url, session: session
+        )
+
+        XCTAssertEqual(result, .guestLocal(previousUserID: nil))
+        XCTAssertNil(BackendAuth.sessionUserID)
+    }
+
+    func testBootstrapRealAccountStoresSession() async throws {
+        BackendSession.shared.clearCredentials()
+        let installation = UUID()
+        let user = UUID().uuidString.lowercased()
+        let script = Script([.init(status: 200, body: """
+            {"code":0,"data":{"mode":"account","user_id":"\(user)",
+            "installation_id":"\(installation.uuidString.lowercased())",
+            "session_token":"real-token","tier":"pro","energy_balance":42}}
+            """)])
+        let (url, session) = makeSession(script: script)
+
+        let result = try await BackendSession.shared.bootstrap(
+            installationID: installation, signedAppTransaction: "jws",
+            appTransactionID: "app-txn", baseURL: url, session: session
+        )
+
+        guard case .account(let snapshot) = result else {
+            XCTFail("Expected a real account snapshot")
+            return
+        }
+        XCTAssertEqual(snapshot.userId, user)
+        XCTAssertEqual(snapshot.energyBalance, 42)
+        XCTAssertEqual(BackendAuth.sessionUserID, user)
+        BackendSession.shared.clearCredentials()
     }
 
     private static let chat = ChatStreamRequest(

@@ -30,12 +30,13 @@ struct ReturnPathTask: Decodable, Equatable {
 
 enum ReturnPathClient {
     static func fetch() async -> ReturnPathPerson? {
+        // Return path is computed from the real account's history;
+        // signed out there is no account to compute it for.
+        guard let header = BackendAuth.authorizationHeader else { return nil }
         let url = GatewayBaseURL.current.appendingPathComponent("v2/return-path")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        if let header = BackendAuth.authorizationHeader {
-            request.setValue(header, forHTTPHeaderField: "Authorization")
-        }
+        request.setValue(header, forHTTPHeaderField: "Authorization")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }

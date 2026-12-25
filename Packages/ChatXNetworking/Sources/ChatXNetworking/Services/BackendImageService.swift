@@ -42,7 +42,10 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
         if let httpResponse = response as? HTTPURLResponse,
            httpResponse.statusCode == 401,
            canRefreshSession {
-            _ = try await BackendSession.shared.refresh(baseURL: baseURL, session: session)
+            let result = try await BackendSession.shared.refresh(baseURL: baseURL, session: session)
+            // Energy generation is account-only; signed out this is a
+            // sign-in prompt upstream, never a guest generation.
+            if case .guestLocal = result { throw ImageError.insufficientEnergy }
             return try await generate(request, canRefreshSession: false)
         }
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {

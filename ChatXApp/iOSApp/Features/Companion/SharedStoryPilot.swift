@@ -165,7 +165,8 @@ final class SharedStoryPilot {
     }
 
     func storyMemoryIDs(companion: CompanionProfile) -> Set<UUID> {
-        guard let role = companion.flagship, let account = AccountLocalCache.accountID else { return [] }
+        guard let role = companion.flagship else { return [] }
+        let account = AccountLocalCache.localNamespaceID
         return state(for: account, role: role).story.memoryIDs
             .union(newStory(account: account, role: role).memoryIDs)
     }

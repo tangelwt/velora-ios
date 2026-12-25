@@ -96,13 +96,35 @@ final class AppEntitlements {
     @discardableResult
     func reconcile() async -> Bool {
         guard let iapService else { return false }
-        // Balance/tier write-backs bind to the starting account; a switch
-        // mid-reconcile must not let the old account's snapshot overwrite
-        // the new account's UI. Nil capture = session not bootstrapped
-        // yet (launch), accept the account it resolves to.
+        // Balance/tier write-backs bind to the starting identity; a
+        // sign-in/sign-out/switch mid-reconcile must not let the old
+        // identity's snapshot overwrite the new one's UI. Nil is the
+        // signed-out guest identity, compared exactly like an account.
         let startAccount = BackendAuth.sessionUserID
         func stillCurrent() -> Bool {
-            startAccount == nil || BackendAuth.sessionUserID == startAccount
+            BackendAuth.sessionUserID == startAccount
+        }
+        if billingService != nil, startAccount == nil {
+            // Signed out: subscription state comes from StoreKit alone
+            // (subscribing without an account is supported; the
+            // transaction identity owns it until sign-in maps it).
+            // Energy belongs to the real account, so it reads 0 and no
+            // wallet call is made. Transaction sync is still attempted
+            // so the backend can record the purchase against the
+            // transaction identity; failures queue for sign-in replay.
+            var didReconcile = true
+            for transaction in await iapService.currentTransactions() {
+                if !(await sync(transaction: transaction)) {
+                    didReconcile = false
+                }
+            }
+            let local = await iapService.entitlements()
+            guard stillCurrent() else { return false }
+            tier = local.tier
+            trialExpiresAt = nil
+            energyBalance = 0
+            firstPurchaseEligible = await iapService.isFirstPurchaseEligible()
+            return didReconcile
         }
         if let billingService {
             var didReconcile = await drainDeferredSyncs()
@@ -209,7 +231,7 @@ final class AppEntitlements {
         }
         do {
             let snapshot = try await billingService.sync(signedTransaction: transaction.jws)
-            if BackendAuth.sessionUserID == account { apply(snapshot) }
+            if BackendAuth.sessionUserID == account { apply(snapshot, signedOut: account == nil) }
             await iapService.finish(transactionId: transaction.transactionId)
             return true
         } catch {
@@ -390,10 +412,12 @@ final class AppEntitlements {
         return allDelivered
     }
 
-    private func apply(_ account: BackendAccountSnapshot) {
+    private func apply(_ account: BackendAccountSnapshot, signedOut: Bool = false) {
         tier = Tier.fromServer(account.tier)
-        energyBalance = account.energyBalance
-        trialExpiresAt = Self.parseServerDate(account.trialExpiresAt)
+        // Signed out there is no wallet: a transaction-sync snapshot
+        // must never surface an Energy balance for guest-local mode.
+        energyBalance = signedOut ? 0 : account.energyBalance
+        trialExpiresAt = signedOut ? nil : Self.parseServerDate(account.trialExpiresAt)
     }
 
     private static func parseServerDate(_ value: String?) -> Date? {

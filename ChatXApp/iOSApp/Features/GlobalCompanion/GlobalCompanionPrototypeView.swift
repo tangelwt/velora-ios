@@ -152,7 +152,7 @@ struct GlobalCompanionPrototypeRootView: View {
     private func conversationRequest(ids: [String]) -> ConversationIndex.Request? {
         guard showTabBar || screen == .live else { return nil }
         return ConversationIndex.Request(
-            account: AccountLocalCache.accountID,
+            account: AccountLocalCache.localNamespaceID,
             ids: ids,
             historyRevision: runtime.historyRevision,
             inboxRevision: proactiveInbox.revision
@@ -416,6 +416,9 @@ struct GlobalCompanionPrototypeRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
             handleAccountChange()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .didEnterGuestLocal)) { _ in
+            handleAccountChange()
+        }
         .onChange(of: screen) { _, screen in
             if screen != .chatconvo { proactiveExplanationCompanionID = nil }
             if let tab = VeloraTab(screen: screen), tab != .live {
@@ -460,14 +463,22 @@ struct GlobalCompanionPrototypeRootView: View {
                 goTo(.paywall)
             }
         }
+        // Energy/account features signed out prompt sign-in, never a
+        // top-up the guest wallet cannot hold.
+        .alert("Sign in required", isPresented: Binding(
+            get: { runtime.signInPromptPresented },
+            set: { runtime.signInPromptPresented = $0 }
+        )) {
+            Button("Sign in with Apple") { goTo(.me) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Energy, voice and photos belong to your Velora account. Sign in with Apple to use them — your chats and characters on this device come with you.")
+        }
     }
 
     private func refreshConversations(_ request: ConversationIndex.Request) async {
-        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(request.account) else { return }
-        guard let account = request.account else {
-            conversationIndex = ConversationIndex()
-            return
-        }
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(request.account),
+              let account = request.account else { return }
         let legacy = AccountLocalCache.claimLegacyOwnerIfNeeded()
         guard AccountLocalCache.isStillCurrent(account) else { return }
         let updated = await ConversationIndex.read(request, includeLegacy: legacy)
@@ -646,8 +657,8 @@ struct GlobalCompanionPrototypeRootView: View {
                         OfficialOverrideStore.saveOverride(updated)
                         loadUserCreatedCompanions()
                         selectedCompanion = updated
-                        if let b64 = veloraAvatarUploadB64(updated.avatarSource) {
-                            let account = AccountLocalCache.accountID
+                        if let b64 = veloraAvatarUploadB64(updated.avatarSource),
+                           let account = AccountLocalCache.accountID {
                             Task {
                                 do {
                                     let uploaded = try await ProactiveService().uploadAvatarWithAssetID(
@@ -882,6 +893,12 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private func goTo(_ next: VeloraScreen) {
+        // Energy packs credit the real account's wallet; signed out
+        // there is nothing to top up, so prompt sign-in instead.
+        if next == .creditsStore && AccountLocalCache.isGuestLocal {
+            runtime.presentSignInPrompt()
+            return
+        }
         if next != .chatconvo && next != .detail {
             discoverAttribution = nil
         }
@@ -1110,8 +1127,8 @@ private extension GlobalCompanionPrototypeRootView {
     /// account's namespace. Rows already scoped to another account are
     /// never touched.
     func migrateLegacyPrivateDataIfNeeded() {
-        guard let account = AccountLocalCache.accountID,
-              AccountLocalCache.claimLegacyOwnerIfNeeded() else { return }
+        let account = AccountLocalCache.localNamespaceID
+        guard AccountLocalCache.claimLegacyOwnerIfNeeded() else { return }
         var changed = false
         let memories = (try? modelContext.fetch(FetchDescriptor<StoredMemoryItem>())) ?? []
         for item in memories where item.namespace.hasPrefix("velora.companion.") {
@@ -1176,7 +1193,9 @@ private extension GlobalCompanionPrototypeRootView {
         VeloraAnalytics.companionCreated(id: profile.id, name: profile.displayName)
         VeloraAnalytics.setCompanionCount(companions.count)
 
-        let account = AccountLocalCache.accountID
+        // Signed out the creation is device-local only; sign-in syncs
+        // it under the real account (see syncMergedLocalAssets).
+        guard let account = AccountLocalCache.accountID else { return }
         Task {
             await PushNotificationManager.shared.syncCompanion(
                 id: profile.id,
@@ -1245,11 +1264,40 @@ private final class VeloraRuntimeState {
     /// the space covers the root). Set by every Energy-blocked action so
     /// none of them fail silently.
     var outOfEnergyAlertPresented = false
+    /// Signed-out Energy/account action: root presents the sign-in
+    /// alert. Never route a guest to the Energy store — there is no
+    /// guest wallet to top up.
+    var signInPromptPresented = false
+
+    func presentSignInPrompt() {
+        statusMessage = String(localized: "Sign in with Apple to use Energy, voice and photos.")
+        signInPromptPresented = true
+    }
+
+    /// Energy belongs to the real account. Signed out, every Energy
+    /// action stops here with a sign-in prompt instead of a paywall or
+    /// a fake top-up. `prompt: false` for autoplay paths that must not
+    /// throw an alert over the story space.
+    func requireSignedInForEnergy(prompt: Bool = true) -> Bool {
+        guard AccountLocalCache.isGuestLocal else { return true }
+        if prompt {
+            presentSignInPrompt()
+        } else {
+            statusMessage = String(localized: "Sign in with Apple to use Energy, voice and photos.")
+        }
+        return false
+    }
     /// True while the story space is on screen; the host presents the
     /// alert there and the root must not also try behind the cover.
     var outOfEnergyAlertInSpace = false
 
     func presentOutOfEnergyAlert() {
+        // A backend Energy rejection signed out means sign-in, not a
+        // top-up: guest-local has no wallet.
+        guard !AccountLocalCache.isGuestLocal else {
+            presentSignInPrompt()
+            return
+        }
         statusMessage = String(localized: "Not enough Energy.")
         topUpPromptCount += 1
         outOfEnergyAlertPresented = true
@@ -1258,6 +1306,9 @@ private final class VeloraRuntimeState {
     /// Backend Energy rejections that arrive as errors rather than a
     /// pre-flight balance check (stale balance, server-side charge).
     func isInsufficientEnergyError(_ error: Error) -> Bool {
+        // Backend Energy rejection signed out routes through the same
+        // alert path, which converts it to the sign-in prompt.
+        if case BackendSessionError.guestNotSupported = error { return true }
         if case ImageError.insufficientEnergy = error { return true }
         if case TTSError.httpError(402) = error { return true }
         if case LLMError.httpError(402) = error { return true }
@@ -1380,16 +1431,30 @@ private final class VeloraRuntimeState {
 
     func refresh() async {
         guard let container else { return }
-        // Bind the refresh to the account that started it: a balance/tier
-        // response for account A must never overwrite account B's UI after
-        // a switch. A nil capture means the session had not bootstrapped
-        // yet (launch), so the account it resolves to is accepted.
+        // Bind the refresh to the identity that started it: a balance/tier
+        // response for account A must never overwrite account B's (or
+        // guest-local's) UI after a switch. Nil is the guest identity.
         let startAccount = AccountLocalCache.accountID
         func stillCurrent() -> Bool {
-            startAccount == nil || AccountLocalCache.isStillCurrent(startAccount)
+            AccountLocalCache.accountID == startAccount
         }
         await loadStoreProductsIfNeeded()
         guard stillCurrent() else { return }
+        if startAccount == nil, container.billingService != nil {
+            // Signed out: tier from StoreKit (a signed-out subscription
+            // is real), Energy 0, no wallet/quota calls, no trial.
+            let ents = await container.iapService.entitlements()
+            guard stillCurrent() else { return }
+            tier = ents.tier
+            hasLoadedEntitlements = true
+            isTrialPro = false
+            trialExpiresAt = nil
+            subscriptionExpiresAt = ents.renewalDate
+            coinBalance = 0
+            serverQuota = nil
+            VeloraAnalytics.setUserTier(tier.rawValue)
+            return
+        }
         if let billing = container.billingService {
             do {
                 let account = try await Self.withSessionRetry {
@@ -1435,7 +1500,7 @@ private final class VeloraRuntimeState {
         // 「仅付费」规则）。启动时的找回在 App 入口调；这里兜住"用着用着
         // 变成 Pro"的当场找回，不用重启。restoreByDeviceId 内部有闸门 +
         // 幂等去重，多喊一次无害。
-        if tier == .pro && !paidRestoreTriggered {
+        if tier == .pro && !paidRestoreTriggered && AccountLocalCache.accountID != nil {
             paidRestoreTriggered = true
             Task { await AppleAuthManager.shared.restoreByDeviceId() }
         }
@@ -1451,7 +1516,7 @@ private final class VeloraRuntimeState {
             // Intro-offer eligibility is per Apple Account: products loaded
             // for the previous identity must not repopulate the cache that
             // accountDidChange just cleared for the new one.
-            guard account == nil || AccountLocalCache.isStillCurrent(account) else { return }
+            guard AccountLocalCache.isStillCurrent(account) else { return }
             guard !products.isEmpty else {
                 print("[IAP] App Store returned no configured products.")
                 return
@@ -1472,7 +1537,10 @@ private final class VeloraRuntimeState {
             return try await work()
         } catch {
             guard let installationID = UUID(uuidString: PushNotificationManager.userId) else { throw error }
-            _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            let result = try await BackendSession.shared.bootstrap(installationID: installationID)
+            // Signed out there is no session to establish; the account
+            // call that failed stays failed as guestNotSupported.
+            if case .guestLocal = result { throw BackendSessionError.guestNotSupported }
             return try await work()
         }
     }
@@ -1517,6 +1585,16 @@ private final class VeloraRuntimeState {
     func purchase(productId: String) async -> Bool {
         guard let container else { return false }
         let account = AccountLocalCache.accountID
+        // Subscriptions may be bought signed out (transaction identity
+        // owns them until sign-in). Energy packs credit a wallet that
+        // only exists on the real account, so they prompt sign-in
+        // instead of selling balance the guest cannot see or spend.
+        let isSubscription = productId == IAPProductCatalog.proMonthly
+            || productId == IAPProductCatalog.proYearly
+        if account == nil && !isSubscription {
+            presentSignInPrompt()
+            return false
+        }
         if !isStoreProductAvailable(productId) {
             await loadStoreProductsIfNeeded()
         }
@@ -1624,6 +1702,9 @@ private final class VeloraRuntimeState {
     /// like COUNT is still only shown for officials (user-created counts stay
     /// hidden), but the row must exist so the favorite can be restored.
     private func reportLike(companion: CompanionProfile, liked: Bool) {
+        // Signed out the favorite is device-local only; sign-in uploads
+        // the merged list under the real account.
+        guard let account = AccountLocalCache.accountID else { return }
         if companion.isOfficial {
             let current = companionStats[companion.id]
             // Optimistic local bump so the card updates immediately.
@@ -1635,7 +1716,7 @@ private final class VeloraRuntimeState {
         }
         Task {
             try? await proactiveService.setCompanionLiked(
-                userId: PushNotificationManager.userId,
+                userId: account,
                 companionId: companion.id,
                 liked: liked
             )
@@ -1651,7 +1732,9 @@ private final class VeloraRuntimeState {
     /// skipped — they own it, they aren't "adopting" it.
     private func reportUsageOnce(companion: CompanionProfile) {
         guard companion.isOfficial || companion.id.hasPrefix("pub-") else { return }
-        let account = AccountLocalCache.accountID
+        // Signed out nothing reports, and the companion stays unmarked
+        // so the first signed-in chat reports it under the real account.
+        guard let account = AccountLocalCache.accountID else { return }
         let key = "velora.usageReportedCompanionIds"
         var reported = Set(AccountLocalCache.stringArray(forLegacyKey: key) ?? [])
         guard !reported.contains(companion.id) else { return }
@@ -1660,7 +1743,7 @@ private final class VeloraRuntimeState {
         Task {
             do {
                 try await proactiveService.reportCompanionUsed(
-                    userId: PushNotificationManager.userId,
+                    userId: account,
                     companionId: companion.id
                 )
                 await loadCompanionStats()
@@ -1696,7 +1779,7 @@ private final class VeloraRuntimeState {
                 try await service.initialDiscoverPage(limit: PublicCompanionCache.pageSize)
             }
             guard publicFeedRequest == request, !Task.isCancelled,
-                  account == nil || AccountLocalCache.isStillCurrent(account) else { return }
+                  AccountLocalCache.isStillCurrent(account) else { return }
             legacyFeedUnavailable = false
             fetchedPublicCompanions = []
             switch page {
@@ -1775,14 +1858,14 @@ private final class VeloraRuntimeState {
                     try await service.discoverFeedPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
                 }
                 guard publicFeedRequest == request, !Task.isCancelled,
-                      account == nil || AccountLocalCache.isStillCurrent(account),
+                      AccountLocalCache.isStillCurrent(account),
                       var snapshot = discoverFeed else { return }
                 try snapshot.append(page, after: cursor)
                 applyDiscoverSnapshot(snapshot)
             } else {
                 let page = try await service.rankingPage(limit: PublicCompanionCache.pageSize, cursor: cursor)
                 guard publicFeedRequest == request, !Task.isCancelled,
-                      account == nil || AccountLocalCache.isStillCurrent(account) else { return }
+                      AccountLocalCache.isStillCurrent(account) else { return }
                 guard page.nextCursor != cursor else { throw CreatorCompanionError.invalidResponse }
                 applyPublicPage(page)
             }
@@ -1814,7 +1897,10 @@ private final class VeloraRuntimeState {
             guard let installationID = UUID(uuidString: PushNotificationManager.userId) else {
                 throw CreatorCompanionError.httpError(401)
             }
-            _ = try await BackendSession.shared.bootstrap(installationID: installationID)
+            let result = try await BackendSession.shared.bootstrap(installationID: installationID)
+            // Guest-local has no session to retry with; the public
+            // catalog remains the signed-out discovery surface.
+            if case .guestLocal = result { throw CreatorCompanionError.httpError(401) }
             return try await load()
         }
     }
@@ -1949,7 +2035,12 @@ private final class VeloraRuntimeState {
 
     func submitForPublication(_ companion: CompanionProfile, acceptance: PublicationAcceptance) async {
         guard acceptance.isCurrent, let container else { return }
-        let account = AccountLocalCache.accountID
+        // Publishing is an account action; signed out the creation
+        // stays local until sign-in.
+        guard let account = AccountLocalCache.accountID else {
+            presentSignInPrompt()
+            return
+        }
         publicationReviewErrors[companion.id] = nil
         // asset:// and local:// only resolve on THIS device — publishing one
         // gives every other device an avatar link that can never load (owner
@@ -1973,7 +2064,7 @@ private final class VeloraRuntimeState {
                 voiceId: companion.voiceId,
                 creatorDisplayName: "Velora Creator",
                 sourceId: companion.id,
-                userId: PushNotificationManager.userId,
+                userId: account,
                 licenseAcceptedAt: acceptance.date
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return }
@@ -2013,10 +2104,13 @@ private final class VeloraRuntimeState {
         guard let container else { return }
         let account = AccountLocalCache.accountID
         publicationReviewErrors[companion.id] = nil
+        // Signed out there is no server record to delist; the local
+        // flip below is the whole action.
+        if let account {
         do {
             try await container.creatorCompanionService.unpublish(CompanionUnpublishRequest(
                 sourceId: companion.id,
-                userId: PushNotificationManager.userId,
+                userId: account,
                 visibility: "private"
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return }
@@ -2029,6 +2123,7 @@ private final class VeloraRuntimeState {
             // A record the server never had (legacy local-only "published"
             // state) should still be flippable to private locally.
             print("[Creator] unpublish server call failed: \(error)")
+        }
         }
         guard AccountLocalCache.isStillCurrent(account) else { return }
         updateStoredPublishState(companion, to: .privateOnly)
@@ -2110,6 +2205,10 @@ private final class VeloraRuntimeState {
         publicCompanions.removeAll { $0.id == companion.id }
         discoverFeed?.remove(companionID: companion.id)
         PublicCompanionCache.save(publicCompanions)
+        guard account != nil else {
+            statusMessage = String(localized: "Report submitted.")
+            return
+        }
         do {
             try await container.creatorCompanionService.report(CompanionReportRequest(
                 companionId: companion.id,
@@ -2128,6 +2227,15 @@ private final class VeloraRuntimeState {
     func blockPublicCreator(_ companion: PublicCompanionDTO) async {
         guard let container else { return }
         let account = AccountLocalCache.accountID
+        // Signed out the block is device-local only.
+        guard account != nil else {
+            BlockedCreatorStore.block(companion.creatorId)
+            catalogFilterRevision += 1
+            publicCompanions = BlockedCreatorStore.filtered(publicCompanions)
+            PublicCompanionCache.save(publicCompanions)
+            statusMessage = String(localized: "Creator blocked.")
+            return
+        }
         do {
             try await container.creatorCompanionService.blockCreator(
                 creatorId: companion.creatorId,
@@ -2153,6 +2261,7 @@ private final class VeloraRuntimeState {
     }
 
     func consumeCoinsIfNeeded(cost: Int) async -> Bool {
+        guard requireSignedInForEnergy() else { return false }
         guard let container else { return false }
         let startAccount = AccountLocalCache.accountID
         await refresh()
@@ -2185,6 +2294,7 @@ private final class VeloraRuntimeState {
     }
 
     private func confirmServerCharge(cost: Int) async -> Bool {
+        guard requireSignedInForEnergy() else { return false }
         await refresh()
         guard coinBalance >= cost else {
             presentOutOfEnergyAlert()
@@ -2261,6 +2371,14 @@ private final class VeloraRuntimeState {
             return true
         } catch is CancellationError {
             if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
+            return false
+        } catch BackendSessionError.freeChatLimitReached {
+            // Backend allowance (app_transaction_id counter) exhausted:
+            // prompt sign-in/subscribe, never fail silently.
+            if AccountLocalCache.isStillCurrent(account) {
+                statusMessage = String(localized: "Free daily chat limit reached. Sign in or subscribe to keep chatting.")
+                upgradePromptCount += 1
+            }
             return false
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
@@ -2442,6 +2560,7 @@ private final class VeloraRuntimeState {
     /// auto-greeting that can't be voiced leaves a status line, while a reply
     /// the user asked for presents the upgrade screen.
     func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true, spaceAutoplay: Bool = false) async {
+        guard requireSignedInForEnergy(prompt: userInitiated) else { return }
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
@@ -2482,6 +2601,7 @@ private final class VeloraRuntimeState {
     }
 
     func previewVoice(_ voiceType: String, text: String) async {
+        guard requireSignedInForEnergy() else { return }
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
@@ -2598,12 +2718,10 @@ private final class VeloraRuntimeState {
     /// delete must keep the local conversation and ask for a retry
     /// instead of silently pretending it worked.
     func deleteConversation(for companion: CompanionProfile) async {
-        if let service = container?.creatorCompanionService {
-            let account = BackendAuth.sessionUserID
-            guard let account else {
-                statusMessage = String(localized: "Couldn't delete this conversation. Check your connection and try again.")
-                return
-            }
+        // Signed out the conversation exists only on this device, so
+        // local deletion is the whole deletion.
+        if let service = container?.creatorCompanionService,
+           let account = BackendAuth.sessionUserID {
             do {
                 try await service.deleteChattedCompanion(companionId: companion.id)
             } catch {
@@ -2719,6 +2837,7 @@ private final class VeloraRuntimeState {
     }
 
     func generateCompanionImage(for companion: CompanionProfile, quality: ImageGenerateRequest.Quality = .standard) async {
+        guard requireSignedInForEnergy() else { return }
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let imageTier: ImageQualityTier = quality == .hd ? .premium : .standard
@@ -2884,6 +3003,7 @@ private final class VeloraRuntimeState {
     /// would let this capture the NEW account and send the old account's
     /// reference photo under the new session.
     func generateChatPhoto(for companion: CompanionProfile, description: String, expectedAccount: String?? = nil) async -> String? {
+        guard requireSignedInForEnergy() else { return nil }
         guard let container else { return nil }
         let account: String?
         if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
@@ -2978,6 +3098,7 @@ private final class VeloraRuntimeState {
     /// switch plays no audio, so it must not touch the 240-reply pool).
     /// Free users still have no voice editing at all.
     func chargeVoiceSwitch() async -> Bool {
+        guard requireSignedInForEnergy() else { return false }
         guard tier != .free else {
             statusMessage = String(localized: "Voice editing requires Pro.")
             upgradePromptCount += 1
@@ -2996,6 +3117,7 @@ private final class VeloraRuntimeState {
     /// would capture the new account here and send the old reference
     /// under the new session.
     func regenerateAvatar(for companion: CompanionProfile, referenceB64: String? = nil, faceLockAuthorized: Bool = false, referenceAssetID: String? = nil, expectedAccount: String?? = nil) async -> (source: CompanionAvatarSource, referenceAssetID: String?)? {
+        guard requireSignedInForEnergy() else { return nil }
         guard let container else { return nil }
         let account: String?
         if let expectedAccount { account = expectedAccount } else { account = AccountLocalCache.accountID }
@@ -3065,6 +3187,7 @@ private final class VeloraRuntimeState {
     }
 
     func submitVideo(for companion: CompanionProfile, durationSeconds: Int = 5) async {
+        guard requireSignedInForEnergy() else { return }
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
@@ -3241,12 +3364,33 @@ private final class VeloraRuntimeState {
         AccountLocalCache.set(Array(savedCompanionIDs).sorted(), forLegacyKey: "velora.savedCompanionIDs")
     }
 
+    /// Free daily allowance counter (15/day), stored in the current
+    /// namespace so guest-local counting carries into the real account
+    /// at sign-in. The effective day never moves backwards: winding
+    /// the device clock back keeps counting against the latest day
+    /// seen instead of minting a fresh allowance. (The backend also
+    /// counts by app_transaction_id; this is the on-device gate.)
+    private func dailyChatDay() -> Int {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+        let today = (components.year ?? 0) * 10_000 + (components.month ?? 0) * 100 + (components.day ?? 0)
+        let lastSeen = AccountLocalCache.integer(forLegacyKey: "velora.dailyChat.lastDay")
+        return max(today, lastSeen)
+    }
+
+    /// Same key shape as the pre-existing dated counter, so an upgrade
+    /// mid-day keeps today's count instead of resetting it.
+    private func dailyChatKey(day: Int) -> String {
+        "velora.dailyChat.\(day / 10_000).\((day / 100) % 100).\(day % 100)"
+    }
+
     private func dailyChatCount() -> Int {
-        AccountLocalCache.integer(forLegacyKey: datedKey("velora.dailyChat"))
+        AccountLocalCache.integer(forLegacyKey: dailyChatKey(day: dailyChatDay()))
     }
 
     private func incrementDailyChatCount() {
-        let key = datedKey("velora.dailyChat")
+        let day = dailyChatDay()
+        AccountLocalCache.set(day, forLegacyKey: "velora.dailyChat.lastDay")
+        let key = dailyChatKey(day: day)
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
 
@@ -3306,11 +3450,6 @@ private final class VeloraRuntimeState {
         if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
         let key = monthlyKey("velora.images.\(quality.rawValue)")
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
-    }
-
-    private func datedKey(_ prefix: String) -> String {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-        return "\(prefix).\(components.year ?? 0).\(components.month ?? 0).\(components.day ?? 0)"
     }
 
     private func monthlyKey(_ prefix: String) -> String {
@@ -6873,7 +7012,8 @@ private struct CharacterDetailScreen: View {
 
             statsRow.padding(.bottom, 24)
             actionButtons.padding(.bottom, 16)
-            if let role = companion.flagship, let account = proactive.account, storyPilot.canPlay(companion, account: account) {
+            if let role = companion.flagship, storyPilot.canPlay(companion, account: AccountLocalCache.localNamespaceID) {
+                let account = AccountLocalCache.localNamespaceID
                 Button {
                     // Finished story still re-enters her space (owner 2026-12-25).
                     storyPilot.open(companion, account: account, entry: .profile)
@@ -8907,6 +9047,13 @@ private struct CreateCompanionScreen: View {
     @MainActor
     private func generateAvatars(regenerate: Bool) async {
         let account = AccountLocalCache.accountID
+        // Signed out, creation is local: uploaded/system avatars work,
+        // generated avatars (Energy) prompt sign-in instead of failing
+        // against a guest wallet that does not exist.
+        guard account != nil else {
+            avatarGenerationError = .retry(String(localized: "Sign in with Apple to generate avatars. You can still create with your own photo."))
+            return
+        }
         if regenerate {
             avatarRegenerateCount += 1
         }
@@ -9704,6 +9851,8 @@ private struct ConversationIndex: Sendable {
     var isLoading = false
 
     static func read(_ request: Request, includeLegacy: Bool) async -> ConversationIndex {
+        // request.account is the local namespace (real account or
+        // guest-local), so signed-out chats list exactly like signed-in.
         guard let account = request.account else { return ConversationIndex() }
         let work = Task.detached(priority: .userInitiated) {
             let prefix = "velora.account.\(account).chatHistory."
@@ -10304,7 +10453,7 @@ private struct ChatConvoScreen: View {
                 loadedCompanionId = companion.id
             }
             if allowsChat {
-                storyPilot.observe(companion, account: AccountLocalCache.accountID)
+                storyPilot.observe(companion, account: AccountLocalCache.localNamespaceID)
                 CompanionMemorySync.shared.refresh(companion.id)
             }
             VeloraAnalytics.companionChatStarted(id: companion.id, name: companion.name)
@@ -10316,7 +10465,7 @@ private struct ChatConvoScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 if allowsChat {
-                    storyPilot.observe(companion, account: AccountLocalCache.accountID)
+                    storyPilot.observe(companion, account: AccountLocalCache.localNamespaceID)
                     CompanionMemorySync.shared.refresh(companion.id)
                 }
                 ProactiveInbox.shared.markOpened(companion.id)
@@ -10529,7 +10678,10 @@ private struct ChatConvoScreen: View {
 
     @ViewBuilder
     private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
-        if allowsChat, let role = companion.flagship, let account = AccountLocalCache.accountID, storyPilot.canPlay(companion, account: account),
+        // Story state is local (guest-local signed out, merged at
+        // sign-in), so the invitation does not require an account.
+        let account = AccountLocalCache.localNamespaceID
+        if allowsChat, let role = companion.flagship, storyPilot.canPlay(companion, account: account),
            entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
             Button {
                 isMessageFieldFocused = false
@@ -15592,16 +15744,17 @@ private struct ProfileScreen: View {
             _ = try? CompanionAvatarStore().saveAvatarData(jpegData, id: avatarID)
         }
         avatarImage = image
-        // Upload + record the URL against the account so a reinstall can
-        // restore it (same chain the Me page used before editing moved
-        // here, owner 2026-12-25).
+        // Signed out the avatar is device-local (guest-local file,
+        // merged at sign-in). Signed in, upload + record the URL
+        // against the account so a reinstall can restore it.
+        guard let account else { return }
         Task {
             let service = ProactiveService()
             do {
                 let url = try await service.uploadAvatar(imageB64: jpegData.base64EncodedString())
                 guard AccountLocalCache.isStillCurrent(account) else { return }
                 try await service.setProfileAvatar(
-                    userId: PushNotificationManager.userId,
+                    userId: account,
                     avatarURL: url
                 )
             } catch {
@@ -15623,15 +15776,20 @@ private struct ProfileScreen: View {
         let ownedOverrides = Array(OfficialOverrideStore.overrides().values)
         let ownsLegacy = AccountLocalCache.ownsLegacyData
         let profileAvatarID = AccountLocalCache.profileAvatarID()
+        guard let account else {
+            // Signed out there is no server account to delete.
+            runtime.statusMessage = String(localized: "Sign in with Apple to manage your account.")
+            return
+        }
         do {
-            try await ProactiveService().deleteAccount(userId: PushNotificationManager.userId)
+            try await ProactiveService().deleteAccount(userId: account)
         } catch {
             runtime.statusMessage = String(localized: "Account deletion failed: \(error.localizedDescription)")
             return
         }
         // Server data is gone — wipe this account's data on this device too,
         // so a later identity cannot read it or re-sync it to the server.
-        if let account {
+        do {
             AccountLocalCache.purgeDefaults(account: account)
             profileStore.removeAll()
             ProactivePreferencesStore.shared.purge(account: account)
@@ -16439,9 +16597,13 @@ private struct AddCreationCard: View {
 
 /// Namespaces every piece of private on-device data (chat history, created
 /// companions, favourites, nicknames, memories, blocklist, usage counters)
-/// by the signed-in server account. Switching identity on one device must
-/// never surface the previous account's private data, and signing out (no
-/// account) reads and writes nothing private at all.
+/// by identity. Signed in, the namespace is the real Apple-linked account
+/// and follows it across sign-out/sign-in. Signed out, the namespace is
+/// the fixed device-local `guest-local` identity (owner decision
+/// 2026-12-25): chat, creations, favourites and memories live only on
+/// this device, sync nothing to the backend, and merge into the real
+/// account at sign-in. Switching identity must never surface another
+/// identity's private data.
 ///
 /// Data written before this isolation existed lives under unscoped legacy
 /// keys with no recorded owner. The first account to run after the update
@@ -16453,45 +16615,59 @@ private struct AddCreationCard: View {
 enum AccountLocalCache {
     private static let legacyOwnerKey = "velora.localCache.legacyOwner"
 
+    /// Fixed signed-out namespace. Not an account: never sent to the
+    /// backend as a user id, never owns a session or a wallet.
+    static let guestLocalID = "guest-local"
+
+    /// The real signed-in account, or nil signed out. This is the
+    /// server-sync gate: anything that uploads, registers, or spends
+    /// Energy requires a non-nil accountID.
     static var accountID: String? {
         let id = BackendAuth.sessionUserID
         return (id?.isEmpty == false) ? id : nil
     }
 
-    /// Late-result guard for async work: capture `accountID` when a request
-    /// starts and re-check before writing its result into cache or UI. An
-    /// account switch / sign-out / deletion in between makes the captured
-    /// account stale, and the result must be discarded instead of landing
-    /// in the next account's namespace.
+    static var isGuestLocal: Bool { accountID == nil }
+
+    /// Namespace all local private data reads/writes under right now:
+    /// the real account signed in, `guest-local` signed out.
+    static var localNamespaceID: String { accountID ?? guestLocalID }
+
+    /// Late-result guard for async work: capture the identity when a
+    /// request starts and re-check before writing its result into cache
+    /// or UI. A sign-in / sign-out / account switch in between makes
+    /// the captured identity stale, and the result must be discarded
+    /// instead of landing in the next namespace. A nil capture means
+    /// the work started signed out (guest-local).
     static func isStillCurrent(_ capturedAccountID: String?) -> Bool {
-        capturedAccountID == accountID
+        (capturedAccountID ?? guestLocalID) == localNamespaceID
     }
 
-    /// True when the current account owns the pre-isolation legacy data,
-    /// claiming it first if nobody has yet.
+    /// True when the current identity owns the pre-isolation legacy
+    /// data, claiming it first if nobody has yet. The claim follows
+    /// the data through the guest-local → real-account merge.
     @discardableResult
     static func claimLegacyOwnerIfNeeded() -> Bool {
-        guard let accountID else { return false }
+        let owner = localNamespaceID
         let defaults = UserDefaults.standard
         if defaults.string(forKey: legacyOwnerKey) == nil {
-            defaults.set(accountID, forKey: legacyOwnerKey)
+            defaults.set(owner, forKey: legacyOwnerKey)
         }
-        return defaults.string(forKey: legacyOwnerKey) == accountID
+        return defaults.string(forKey: legacyOwnerKey) == owner
     }
 
     static var ownsLegacyData: Bool {
-        guard let accountID else { return false }
-        return UserDefaults.standard.string(forKey: legacyOwnerKey) == accountID
+        UserDefaults.standard.string(forKey: legacyOwnerKey) == localNamespaceID
     }
 
-    /// "velora.chatHistory.x" -> "velora.account.<id>.chatHistory.x".
-    /// Nil when signed out: private data is neither read nor written then.
+    /// "velora.chatHistory.x" -> "velora.account.<id>.chatHistory.x",
+    /// where <id> is the real account signed in and `guest-local`
+    /// signed out. Always resolvable: local data works in both modes.
     static func scopedKey(forLegacyKey legacyKey: String) -> String? {
-        guard let accountID else { return nil }
         let suffix = legacyKey.hasPrefix("velora.")
             ? String(legacyKey.dropFirst("velora.".count))
             : legacyKey
-        return "velora.account.\(accountID).\(suffix)"
+        return "velora.account.\(localNamespaceID).\(suffix)"
     }
 
     static func object(forLegacyKey legacyKey: String) -> Any? {
@@ -16535,40 +16711,39 @@ enum AccountLocalCache {
         set(nil, forLegacyKey: legacyKey)
     }
 
-    /// Created-companion store for the current account (disabled signed out).
+    /// Created-companion store for the current identity: the real
+    /// account signed in, the guest-local file signed out.
     static func profileStore() -> CompanionProfileStore {
         CompanionProfileStore(
-            accountID: accountID,
+            accountID: localNamespaceID,
             migrateLegacy: claimLegacyOwnerIfNeeded()
         )
     }
 
-    /// Memory namespace for a companion under the current account, or nil
-    /// when signed out. Legacy rows used "velora.companion.<id>"; scoped
-    /// rows use "velora.account.<id>.companion.<id>" and legacy rows are
-    /// rewritten into the claiming account's namespace at launch.
+    /// Memory namespace for a companion under the current identity
+    /// (guest-local signed out — memories stay on device until
+    /// sign-in merges them). Legacy rows used "velora.companion.<id>";
+    /// scoped rows use "velora.account.<id>.companion.<id>" and legacy
+    /// rows are rewritten into the claiming identity's namespace.
     static func memoryNamespace(for companion: CompanionProfile) -> String? {
-        guard let accountID else { return nil }
         let suffix = companion.memoryNamespace.hasPrefix("velora.")
             ? String(companion.memoryNamespace.dropFirst("velora.".count))
             : companion.memoryNamespace
-        return "velora.account.\(accountID).\(suffix)"
+        return "velora.account.\(localNamespaceID).\(suffix)"
     }
 
     static func memoryNamespace(companionID: String) -> String? {
-        guard let accountID else { return nil }
-        return "velora.account.\(accountID).companion.\(companionID.lowercased())"
+        "velora.account.\(localNamespaceID).companion.\(companionID.lowercased())"
     }
 
     static var memoryNamespacePrefix: String? {
-        accountID.map { "velora.account.\($0).companion." }
+        "velora.account.\(localNamespaceID).companion."
     }
 
-    /// Profile-avatar file id for the current account; migrates the legacy
-    /// shared "me_avatar.jpg" into the claiming account's file.
+    /// Profile-avatar file id for the current identity; migrates the
+    /// legacy shared "me_avatar.jpg" into the claiming identity's file.
     static func profileAvatarID() -> String? {
-        guard let accountID else { return nil }
-        let safe = accountID.map { character -> Character in
+        let safe = localNamespaceID.map { character -> Character in
             character.isLetter || character.isNumber || character == "-" || character == "_"
                 ? character
                 : "_"
@@ -16615,15 +16790,17 @@ enum AccountLocalCache {
         defaults.removeObject(forKey: legacyOwnerKey)
     }
 
-    /// Apple sign-in merged the guest row into the real account on the
-    /// server; the on-device namespace must follow, or chat history,
-    /// created companions and favorites stay invisible under the guest
-    /// id while the session sits on the real account (owner bug
-    /// 2026-12-25: energy appeared, creation/favorites/chat did not).
-    /// Merges every `velora.account.<from>.*` default into the target
-    /// namespace, the created-companion profile file, and the profile
-    /// avatar file. The source namespace is removed afterwards so the
-    /// guest id owns nothing locally either.
+    /// Identity merge on device: guest-local (or a legacy guest-row
+    /// namespace) into the real account at sign-in, or a legacy guest
+    /// namespace into guest-local on upgrade. Chat history, created
+    /// companions and favorites must follow, or they stay invisible
+    /// under the old id while the session sits on the new identity
+    /// (owner bug 2026-12-25: energy appeared, creation/favorites/chat
+    /// did not). Merges every `velora.account.<from>.*` default into
+    /// the target namespace, the created-companion profile file, and
+    /// the profile avatar file. The source namespace is removed
+    /// afterwards, so re-running the merge is a no-op and guest assets
+    /// can never merge twice.
     static func migrateAccountNamespace(from source: String, to target: String) {
         guard source != target, !source.isEmpty, !target.isEmpty else { return }
         let defaults = UserDefaults.standard

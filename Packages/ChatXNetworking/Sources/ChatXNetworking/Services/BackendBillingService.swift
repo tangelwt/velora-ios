@@ -41,21 +41,30 @@ public final class BackendBillingService: BillingService, Sendable {
     }
 
     public func account() async throws -> BackendAccountSnapshot {
-        try await request(path: "v1/wallet", method: "GET", body: nil)
+        // Energy/wallet belongs to the real account only; signed out
+        // there is no wallet to read (balance displays as 0).
+        guard BackendAuth.isSignedIn else { throw BackendSessionError.guestNotSupported }
+        return try await request(path: "v1/wallet", method: "GET", body: nil)
     }
 
     public func quota() async throws -> BackendQuotaSnapshot {
-        try await request(path: "v1/quota", method: "GET", body: nil)
+        guard BackendAuth.isSignedIn else { throw BackendSessionError.guestNotSupported }
+        return try await request(path: "v1/quota", method: "GET", body: nil)
     }
 
     public func sync(signedTransaction: String) async throws -> BackendAccountSnapshot {
-        try await request(path: "v1/iap/sync", method: "POST", body: [
-            "signed_transaction": signedTransaction
-        ])
+        // Subscribing signed out is supported: the transaction identity
+        // is the owner until sign-in maps it onto the real account.
+        var body: [String: Any] = ["signed_transaction": signedTransaction]
+        if let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
+            body["app_transaction_id"] = appTransactionID
+        }
+        return try await request(path: "v1/iap/sync", method: "POST", body: body)
     }
 
     public func debit(amount: Int, reason: String, referenceID: String) async throws -> BackendAccountSnapshot {
-        try await request(path: "v1/wallet/debit", method: "POST", body: [
+        guard BackendAuth.isSignedIn else { throw BackendSessionError.guestNotSupported }
+        return try await request(path: "v1/wallet/debit", method: "POST", body: [
             "amount": amount,
             "reason": reason,
             "reference_id": referenceID
@@ -80,7 +89,12 @@ public final class BackendBillingService: BillingService, Sendable {
             throw BackendSessionError.invalidResponse
         }
         if http.statusCode == 401, canRefreshSession {
-            _ = try await BackendSession.shared.refresh(baseURL: baseURL, session: session)
+            let result = try await BackendSession.shared.refresh(baseURL: baseURL, session: session)
+            if case .guestLocal = result {
+                // No real account to refresh into; account-only billing
+                // calls fail as guestNotSupported, never as a fake wallet.
+                throw BackendSessionError.guestNotSupported
+            }
             return try await request(path: path, method: method, body: body, canRefreshSession: false)
         }
         guard (200...299).contains(http.statusCode) else {

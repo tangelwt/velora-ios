@@ -79,7 +79,6 @@ final class CompanionMemorySync {
     private func reconcile(id: String, account: String, scope: String) async throws {
         let query = FetchDescriptor<StoredMemoryItem>(predicate: #Predicate { $0.namespace == scope })
         let rows = try context.fetch(query)
-        let device = PushNotificationManager.userId
         let initialRevision = revision(scope)
         let deleting = rows.contains { $0.pendingDeletion }
         var sent: [UUID: UUID] = [:]
@@ -88,7 +87,7 @@ final class CompanionMemorySync {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             sent[item.id] = item.pendingRevision
             if item.pendingDeletion {
-                try await service.deleteMemory(userId: device, companionId: id,
+                try await service.deleteMemory(userId: account, companionId: id,
                                                memoryId: item.id.uuidString, expectedAccount: account)
             } else {
                 let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -98,10 +97,10 @@ final class CompanionMemorySync {
         }
         guard AccountLocalCache.isStillCurrent(account) else { return }
         if !writes.isEmpty {
-            try await service.syncMemories(userId: device, companionId: id, memories: writes, expectedAccount: account)
+            try await service.syncMemories(userId: account, companionId: id, memories: writes, expectedAccount: account)
         }
         guard AccountLocalCache.isStillCurrent(account) else { return }
-        let snapshot = try await service.fetchMemories(userId: device, companionId: id, expectedAccount: account)
+        let snapshot = try await service.fetchMemories(userId: account, companionId: id, expectedAccount: account)
         guard AccountLocalCache.isStillCurrent(account) else { return }
         var remote: [UUID: ServerMemory] = [:]
         for row in snapshot {
