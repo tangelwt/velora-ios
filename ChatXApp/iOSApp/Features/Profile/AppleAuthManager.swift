@@ -196,8 +196,8 @@ final class AppleAuthManager {
                 defaults.removeObject(forKey: displayNameKey)
                 defaults.removeObject(forKey: emailKey)
                 userIdentifier = nil
-                displayName = nil
-                email = nil
+                self.displayName = nil
+                self.email = nil
             }
         }
     }

@@ -5925,10 +5925,10 @@ private struct StorySpaceHost: View {
            let initial = pilot.currentNode(in: act, account: account, role: role) {
             SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role),
                             stayedInitially: ["今晚别走", "Stay tonight."].contains(pilot.signal(for: account, companion: companion)?.value ?? ""),
-                            callPresented: $showVoiceCall) { option, text, custom in
+                            commit: { option, text, custom in
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
-            } advanceScene: { node, chinese in
+            }, advanceScene: { node, chinese in
                 try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
                     let meaning = pilot.signal(for: account, companion: companion)?.value
                     let stayedNow = meaning == "今晚别走" || meaning == "Stay tonight."
@@ -5943,12 +5943,12 @@ private struct StorySpaceHost: View {
                                                     companion: companion, account: account)
                 }
                 if node.stage == .ending { onContinue() }
-            } reply: { text, history, scene, shots in
+            }, reply: { text, history, scene, shots in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)
-            } speak: { text in
+            }, speak: { text in
                 await runtime.speak(text, companion: companion, userInitiated: false, spaceAutoplay: true)
-            }
+            }, callPresented: $showVoiceCall)
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear { runtime.outOfEnergyAlertInSpace = false }
