@@ -440,14 +440,20 @@ struct GlobalCompanionPrototypeRootView: View {
         // Any upgrade-gated action a free user hits presents the paywall
         // directly, instead of only leaving a status-text hint.
         // Out of Energy is a different problem from being on the wrong plan —
-        // the user already has the right tier and only needs to top up. It is
-        // NOT routed automatically: yanking someone out of a live call to a
-        // store screen would be worse than the silence it replaces. The call
-        // screens show a tappable notice instead; elsewhere the store opens
-        // directly since there is nothing to interrupt.
-        .onChange(of: runtime.topUpPromptCount) { _, _ in
-            guard screen != .creditsStore, screen != .live, screen != .voiceCall else { return }
-            goTo(.creditsStore)
+        // the user already has the right tier and only needs to top up. It
+        // used to route straight to the store, which was invisible while the
+        // story space covered this root view: the voice simply never played
+        // and no prompt ever appeared (owner report 2026-12-25). Now it is
+        // an alert with a top-up action and a cancel that keeps text chat
+        // going; StorySpaceHost presents the same alert over the space.
+        .alert("Not enough Energy", isPresented: Binding(
+            get: { runtime.outOfEnergyAlertPresented && !runtime.outOfEnergyAlertInSpace && screen != .creditsStore },
+            set: { runtime.outOfEnergyAlertPresented = $0 }
+        )) {
+            Button("Top up Energy") { goTo(.creditsStore) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Top up Energy to keep using voice and photos. You can keep chatting in text without it.")
         }
         .onChange(of: runtime.upgradePromptCount) { _, _ in
             if screen != .paywall {
@@ -1232,6 +1238,29 @@ private final class VeloraRuntimeState {
     /// string "Not enough Energy." with no way to act on it (owner report
     /// 2026-07-28).
     var topUpPromptCount = 0
+    /// Drives the out-of-Energy alert (root view, or StorySpaceHost while
+    /// the space covers the root). Set by every Energy-blocked action so
+    /// none of them fail silently.
+    var outOfEnergyAlertPresented = false
+    /// True while the story space is on screen; the host presents the
+    /// alert there and the root must not also try behind the cover.
+    var outOfEnergyAlertInSpace = false
+
+    func presentOutOfEnergyAlert() {
+        statusMessage = String(localized: "Not enough Energy.")
+        topUpPromptCount += 1
+        outOfEnergyAlertPresented = true
+    }
+
+    /// Backend Energy rejections that arrive as errors rather than a
+    /// pre-flight balance check (stale balance, server-side charge).
+    func isInsufficientEnergyError(_ error: Error) -> Bool {
+        if case ImageError.insufficientEnergy = error { return true }
+        if case TTSError.httpError(402) = error { return true }
+        if case LLMError.httpError(402) = error { return true }
+        if case VideoError.httpError(402) = error { return true }
+        return false
+    }
     /// True while the tier is .pro only because of the new-user free trial
     /// (no paid subscription) — upsell entries stay visible for these users.
     var isTrialPro = false
@@ -2117,7 +2146,7 @@ private final class VeloraRuntimeState {
         await refresh()
         guard AccountLocalCache.isStillCurrent(startAccount) else { return false }
         guard coinBalance >= cost else {
-            statusMessage = String(localized: "Not enough Energy.")
+            presentOutOfEnergyAlert()
             return false
         }
         if let billing = container.billingService {
@@ -2146,8 +2175,7 @@ private final class VeloraRuntimeState {
     private func confirmServerCharge(cost: Int) async -> Bool {
         await refresh()
         guard coinBalance >= cost else {
-            statusMessage = String(localized: "Not enough Energy. Top up Energy or subscribe to Pro to continue.")
-            topUpPromptCount += 1
+            presentOutOfEnergyAlert()
             return false
         }
         return true
@@ -2405,9 +2433,14 @@ private final class VeloraRuntimeState {
         guard let container else { return }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        // Story-space replies always voice (owner decision 2026-12-25): the
-        // entitlement gate silently swallowed them for non-Pro accounts.
-        switch spaceAutoplay ? .allowed : policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
+        // Story-space replies auto-voice after a choice (owner decision
+        // 2026-12-25), but autoplay must not bypass the Energy check: with
+        // an empty wallet the backend rejected synthesis and the reply
+        // silently never played, with no top-up prompt (owner report
+        // 2026-12-25). The normal decision applies — allowance first, then
+        // Energy, and an empty wallet raises the out-of-Energy alert.
+        _ = spaceAutoplay
+        switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
             break
         case .requiresCoins(let cost):
@@ -2426,7 +2459,13 @@ private final class VeloraRuntimeState {
             incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
         } catch {
-            if AccountLocalCache.isStillCurrent(account) { statusMessage = String(localized: "TTS failed: \(error.localizedDescription)") }
+            if AccountLocalCache.isStillCurrent(account) {
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -2455,7 +2494,13 @@ private final class VeloraRuntimeState {
             incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
         } catch {
-            if AccountLocalCache.isStillCurrent(account) { statusMessage = String(localized: "TTS failed: \(error.localizedDescription)") }
+            if AccountLocalCache.isStillCurrent(account) {
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -2723,7 +2768,11 @@ private final class VeloraRuntimeState {
             await refresh()
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -2887,7 +2936,11 @@ private final class VeloraRuntimeState {
             return response.url.absoluteString
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "Image failed: \(error.localizedDescription)")
+                }
             }
             return nil
         }
@@ -2989,7 +3042,11 @@ private final class VeloraRuntimeState {
             )
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "Avatar generation failed: \(userFacingErrorMessage(error))")
+                }
             }
             return nil
         }
@@ -3039,7 +3096,11 @@ private final class VeloraRuntimeState {
             await refresh()
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Video failed: \(error.localizedDescription)")
+                if isInsufficientEnergyError(error) {
+                    presentOutOfEnergyAlert()
+                } else {
+                    statusMessage = String(localized: "Video failed: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -5692,6 +5753,7 @@ private struct StorySpaceHost: View {
     @Environment(\.catalogAvatarFiles) private var files
     @Environment(\.dismiss) private var dismiss
     @State private var pilot = SharedStoryPilot.shared
+    @State private var showEnergyStore = false
 
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
@@ -5723,6 +5785,31 @@ private struct StorySpaceHost: View {
                 await runtime.speak(text, companion: companion, userInitiated: false, spaceAutoplay: true)
             }
             .id([account, role.storyID])
+            .onAppear { runtime.outOfEnergyAlertInSpace = true }
+            .onDisappear { runtime.outOfEnergyAlertInSpace = false }
+            // The space covers the root view, so the out-of-Energy alert
+            // must be presented here or an empty wallet fails silently:
+            // no voice, no photo, no prompt (owner report 2026-12-25).
+            // Cancel keeps the space open for text chat.
+            .alert("Not enough Energy", isPresented: Binding(
+                get: { runtime.outOfEnergyAlertPresented },
+                set: { runtime.outOfEnergyAlertPresented = $0 }
+            )) {
+                Button("Top up Energy") {
+                    // Let the alert finish dismissing before the sheet
+                    // presents, or SwiftUI drops the sheet.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        showEnergyStore = true
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Top up Energy to keep using voice and photos. You can keep chatting in text without it.")
+            }
+            .sheet(isPresented: $showEnergyStore) {
+                CreditsStoreScreen(runtime: runtime, onBack: { showEnergyStore = false })
+            }
             .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
             .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
                 if !AccountLocalCache.isStillCurrent(account) { dismiss() }
@@ -11829,10 +11916,9 @@ private struct LiveRoomScreen: View {
 
     private func handleGift(_ gift: LiveGift) {
         Task {
-            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else {
-                onNavigate(.paywall)
-                return
-            }
+            // Insufficient Energy raises the out-of-Energy alert; do not
+            // also yank the user to the paywall behind it.
+            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else { return }
             sentGift = gift
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
                 sentGift = nil

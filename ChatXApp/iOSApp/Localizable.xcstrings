@@ -16086,6 +16086,86 @@
         }
       }
     },
+    "Not enough Energy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Energía insuficiente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エナジーが足りません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에너지가 부족해요"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Energia insuficiente"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量不足"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量不足"
+          }
+        }
+      }
+    },
+    "Top up Energy to keep using voice and photos. You can keep chatting in text without it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recarga Energía para seguir usando la voz y las fotos. Sin Energía puedes seguir chateando por texto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音声や写真を使い続けるにはエナジーをチャージしてください。エナジーがなくてもテキストで会話できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음성과 사진을 계속 사용하려면 에너지를 충전하세요. 에너지가 없어도 텍스트 채팅은 계속할 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recarregue Energia para continuar usando voz e fotos. Sem Energia, você ainda pode conversar por texto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充值能量后可继续使用语音和照片。没有能量也可以继续文字聊天。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲值能量後可繼續使用語音和照片。沒有能量也可以繼續文字聊天。"
+          }
+        }
+      }
+    },
     "Not enough Energy." : {
       "extractionState" : "stale",
       "localizations" : {
