@@ -518,9 +518,12 @@ struct SharedStoryView: View {
     /// A hung reply/TTS must never wedge the space (owner: 卡死嫌疑).
     /// Race the work against a deadline and always hand control back.
     private func replyWithTimeout(_ text: String, _ history: [StoryLine]) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask { @MainActor in
-                await reply(text, history, node.scene.text(chinese: zh), allowedShots)
+        let reply = self.reply
+        let scene = node.scene.text(chinese: zh)
+        let shots = allowedShots
+        return await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                await reply(text, history, scene, shots)
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(35))
@@ -537,8 +540,9 @@ struct SharedStoryView: View {
         guard !line.isEmpty, phase == .active else { return }
         speaking = true
         media.duckForVoice(true)
+        let speak = self.speak
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in await speak(line) }
+            group.addTask { await speak(line) }
             group.addTask { try? await Task.sleep(for: .seconds(25)) }
             _ = await group.next()
             group.cancelAll()
