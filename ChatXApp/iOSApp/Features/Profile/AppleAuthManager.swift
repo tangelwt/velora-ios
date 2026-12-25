@@ -128,11 +128,32 @@ final class AppleAuthManager {
 
     private func linkToServer(identityToken: String, displayName: String?, email: String?) async {
         do {
-            try await proactiveService.linkAppleAccount(
+            let result = try await proactiveService.linkAppleAccount(
                 identityToken: identityToken,
                 displayName: displayName,
                 email: email
             )
+            // Adopt the returned session before anything else runs: on an
+            // account switch it is the only credential for the wallet
+            // account, and the old guest token must not be presented
+            // again (owner bug 2026-12-25: link switched server-side,
+            // client discarded the response, energy vanished).
+            if let token = result.sessionToken, !token.isEmpty,
+               let installationId = result.installationId, !installationId.isEmpty {
+                let adopted = await BackendSession.shared.adoptLinkedSession(
+                    token: token, userId: result.userId, installationId: installationId
+                )
+                print("[AppleAuth] Link session adopted: \(adopted), switched: \(result.accountSwitched == true)")
+            }
+            AppEntitlements.shared.applyLinkedAccount(
+                tier: result.tier,
+                energyBalance: result.energyBalance,
+                trialExpiresAt: result.trialExpiresAt
+            )
+            if result.accountSwitched == true {
+                ProactivePreferencesStore.shared.updateAccount()
+                NotificationCenter.default.post(name: .didRestoreFavorites, object: nil)
+            }
             print("[AppleAuth] Account linked to server")
         } catch {
             print("[AppleAuth] Server link failed: \(error)")

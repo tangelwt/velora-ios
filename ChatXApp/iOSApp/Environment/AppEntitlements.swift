@@ -407,6 +407,15 @@ final class AppEntitlements {
     /// deliberately kept, each entry tagged with its account so it only
     /// replays under its owner's session (paid receipts must survive
     /// identity changes without being credited to the wrong wallet).
+    /// Applies the tier/energy snapshot returned by /v1/auth/link so an
+    /// account switch shows the switched-to wallet immediately instead
+    /// of waiting for the next reconcile (owner bug 2026-12-25).
+    func applyLinkedAccount(tier serverTier: String?, energyBalance: Int?, trialExpiresAt: String?) {
+        if let serverTier { tier = Tier.fromServer(serverTier) }
+        if let energyBalance { self.energyBalance = energyBalance }
+        self.trialExpiresAt = Self.parseServerDate(trialExpiresAt)
+    }
+
     func resetCachedAccountState() {
         tier = .free
         energyBalance = 0

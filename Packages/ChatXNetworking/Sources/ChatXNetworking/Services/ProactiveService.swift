@@ -169,13 +169,25 @@ public final class ProactiveService: Sendable {
 
     // MARK: - Auth
 
-    public func linkAppleAccount(identityToken: String, displayName: String?, email: String?) async throws {
+    /// Links this installation to the Apple identity. The response MUST
+    /// be adopted by the caller: when the identity already owns another
+    /// account the server switches this installation to it and returns a
+    /// fresh session for that account (`account_switched`). Discarding
+    /// the response stranded the wallet on the old guest session and the
+    /// next bootstrap failed mismatch (owner bug 2026-12-25).
+    @discardableResult
+    public func linkAppleAccount(identityToken: String, displayName: String?, email: String?) async throws -> AppleLinkResult {
         var body: [String: String] = [
             "identity_token": identityToken
         ]
         if let displayName { body["display_name"] = displayName }
         if let email { body["email"] = email }
-        try await post(path: "v1/auth/link", body: body)
+        let data = try await postData(path: "v1/auth/link", body: body)
+        let decoded = try JSONDecoder().decode(AppleLinkEnvelope.self, from: data)
+        guard decoded.code == 0, let result = decoded.data else {
+            throw ProactiveError.serverError(decoded.code)
+        }
+        return result
     }
 
     /// Permanently wipes every server-side row for this user id
@@ -659,3 +671,33 @@ private struct MemoriesData: Codable {
     let total: Int?
 }
 
+
+
+/// `POST /v1/auth/link` payload: the session this device must use from
+/// now on, plus the account snapshot for immediate UI refresh.
+public struct AppleLinkResult: Decodable, Sendable {
+    public let sessionToken: String?
+    public let userId: String
+    public let installationId: String?
+    public let outcome: String?
+    public let accountSwitched: Bool?
+    public let tier: String?
+    public let energyBalance: Int?
+    public let trialExpiresAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionToken = "session_token"
+        case userId = "user_id"
+        case installationId = "installation_id"
+        case outcome
+        case accountSwitched = "account_switched"
+        case tier
+        case energyBalance = "energy_balance"
+        case trialExpiresAt = "trial_expires_at"
+    }
+}
+
+struct AppleLinkEnvelope: Decodable {
+    let code: Int
+    let data: AppleLinkResult?
+}

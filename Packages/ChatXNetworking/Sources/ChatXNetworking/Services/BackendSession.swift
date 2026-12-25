@@ -328,6 +328,23 @@ public actor BackendSession {
         return payload
     }
 
+    /// Adopts the session returned by /v1/auth/link. After an account
+    /// switch the stored token/user/installation must point at the
+    /// switched-to account immediately, or every following request (and
+    /// the next bootstrap) keeps presenting the abandoned guest identity.
+    public func adoptLinkedSession(
+        token: String, userId: String, installationId: String
+    ) -> Bool {
+        let generation = BackendCredentialStore.generation
+        rememberedInstallation = UUID(uuidString: installationId).map { ($0, generation) }
+        return BackendCredentialStore.save(
+            token: token, userID: userId,
+            installationID: installationId,
+            sessionInstallationID: installationId,
+            generation: generation
+        )
+    }
+
     public nonisolated func clearCredentials() {
         BackendCredentialStore.clear()
     }
