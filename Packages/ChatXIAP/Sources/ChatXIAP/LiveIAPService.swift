@@ -101,6 +101,7 @@ public final actor LiveIAPService: IAPService {
                 id: product.id,
                 displayName: product.displayName,
                 displayPrice: product.displayPrice,
+                price: product.price,
                 introductoryDisplayPrice: eligibleForIntroOffer
                     ? product.subscription?.introductoryOffer?.displayPrice
                     : nil,

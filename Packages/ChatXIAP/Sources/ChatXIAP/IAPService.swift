@@ -99,6 +99,10 @@ public struct IAPProduct: Sendable, Equatable {
     public let id: String
     public let displayName: String
     public let displayPrice: String           // localized via StoreKit
+    /// Numeric StoreKit price (same currency for all products in a
+    /// storefront), for honest derived figures like yearly-vs-monthly
+    /// savings. Nil for mocks that only carry display strings.
+    public let price: Decimal?
     public let introductoryDisplayPrice: String?
     /// Free-trial length of the product's introductory offer, e.g. "7 days",
     /// present only when StoreKit reports this Apple Account eligible for
@@ -118,6 +122,7 @@ public struct IAPProduct: Sendable, Equatable {
         id: String,
         displayName: String,
         displayPrice: String,
+        price: Decimal? = nil,
         introductoryDisplayPrice: String? = nil,
         introductoryTrialPeriod: String? = nil,
         kind: Kind
@@ -125,6 +130,7 @@ public struct IAPProduct: Sendable, Equatable {
         self.id = id
         self.displayName = displayName
         self.displayPrice = displayPrice
+        self.price = price
         self.introductoryDisplayPrice = introductoryDisplayPrice
         self.introductoryTrialPeriod = introductoryTrialPeriod
         self.kind = kind

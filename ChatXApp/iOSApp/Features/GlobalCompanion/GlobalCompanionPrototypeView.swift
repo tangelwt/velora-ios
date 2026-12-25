@@ -1492,6 +1492,10 @@ private final class VeloraRuntimeState {
         storeProducts[productId]?.displayPrice
     }
 
+    func priceValue(for productId: String) -> Decimal? {
+        storeProducts[productId]?.price
+    }
+
     func isStoreProductAvailable(_ productId: String) -> Bool {
         storeProducts[productId] != nil
     }
@@ -15831,19 +15835,38 @@ private struct MeProCard: View {
         .accessibilityHint("Opens Velora Pro")
     }
 
+    /// Yearly saving vs paying monthly for a year, from real StoreKit
+    /// prices. Nil when prices have not loaded or yearly is not cheaper,
+    /// so the badge never states a figure we cannot back.
+    private var yearlySavePercent: Int? {
+        guard let monthly = runtime.priceValue(for: IAPProductCatalog.proMonthly),
+              let yearly = runtime.priceValue(for: IAPProductCatalog.proYearly),
+              monthly > 0 else { return nil }
+        let fullYear = monthly * 12
+        guard yearly < fullYear else { return nil }
+        let percent = (1 - yearly / fullYear) * 100
+        return Int(NSDecimalNumber(decimal: percent).doubleValue.rounded())
+    }
+
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x3D2708))
+                    .padding(.top, 5)
+                    .accessibilityHidden(true)
                 Text("VELORA PRO")
                     .font(VeloraRedesign.display(28, .semibold))
-                    .tracking(4.76)
+                    .tracking(3.4)
                     .foregroundStyle(Color(hex: 0x3D2708))
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x5C3D10))
+                Spacer(minLength: 0)
+                Image(systemName: "crown")
+                    .font(.system(size: 46, weight: .thin))
+                    .foregroundStyle(Color(hex: 0x8A5E14).opacity(0.55))
+                    .rotationEffect(.degrees(6))
                     .accessibilityHidden(true)
             }
             if runtime.tier == .pro && !runtime.isTrialPro {
@@ -15852,16 +15875,19 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                Text("Her voice and photos, she messages first, deeper story spaces.")
+                // No "unlimited": Pro is 80 turns/day, so the line promises
+                // more conversation, not endless conversation.
+                Text("More conversation, dedicated companions and premium energy →")
                     .font(VeloraRedesign.sans(13.5, .semibold))
                     .foregroundStyle(Color(hex: 0x5C3D10))
-                    .lineSpacing(4)
-                    .padding(.top, 9)
-                HStack(spacing: 10) {
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.top, 6)
+                HStack(spacing: 0) {
                     priceOption(price: monthlyPrice, note: "per month", isYearly: false)
                     priceOption(price: yearlyPrice, note: "per year", isYearly: true)
                 }
-                .padding(.top, 12)
+                .padding(.top, 14)
             }
         }
     }
@@ -15900,29 +15926,48 @@ private struct MeProCard: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(price)
-                    .font(VeloraRedesign.sans(19, .bold))
+                    .font(VeloraRedesign.display(26, .semibold))
                     .foregroundStyle(Color(hex: 0x3D2708))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text(note)
-                    .font(VeloraRedesign.sans(11.5, .bold))
+                    .font(VeloraRedesign.sans(12, .medium))
                     .foregroundStyle(Color(hex: 0x6D4A14))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
-            .background(
-                LinearGradient(
-                    colors: [.white.opacity(0.62), .white.opacity(0.28)],
-                    startPoint: .top, endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 19, style: .continuous)
-            )
-            .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(VeloraRedesign.topGloss))
-            .overlay(
-                RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(
-                    isSelected ? AnyShapeStyle(Color(hex: 0x7A5210)) : AnyShapeStyle(Color.white.opacity(0.75)),
-                    lineWidth: isSelected ? 2.5 : 1
-                )
-            )
-            .shadow(color: Color(hex: 0x82550F).opacity(0.3), radius: 24, x: 0, y: 12)
+            .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            .background {
+                // Owner reference: monthly sits on a pale block, yearly
+                // sits directly on the gold with the save badge above it.
+                if !isYearly {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(LinearGradient(
+                            colors: [.white.opacity(0.62), .white.opacity(0.28)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
+                                isSelected ? Color(hex: 0x7A5210) : Color.white.opacity(0.75),
+                                lineWidth: isSelected ? 2.5 : 1
+                            )
+                        )
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color(hex: 0x7A5210), lineWidth: 2.5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isYearly, let percent = yearlySavePercent, percent > 0 {
+                    Text(String(format: String(localized: "Save %lld%%"), percent))
+                        .font(VeloraRedesign.sans(11, .bold))
+                        .foregroundStyle(Color(hex: 0xF3D9A4))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.88), in: Capsule())
+                        .offset(x: -6, y: -11)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .buttonStyle(.plain)
     }
