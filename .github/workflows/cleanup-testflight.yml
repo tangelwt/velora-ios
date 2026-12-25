@@ -1,0 +1,25 @@
+name: Cleanup TestFlight old builds
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [list, expire]
+        default: list
+      keep_from:
+        type: string
+        default: '34'
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: node ci/cleanup-testflight.mjs
+        env:
+          MODE: ${{ inputs.mode }}
+          KEEP_FROM: ${{ inputs.keep_from }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
