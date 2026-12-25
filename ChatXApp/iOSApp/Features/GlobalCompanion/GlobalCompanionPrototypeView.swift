@@ -4900,9 +4900,21 @@ private actor PublicAvatarFiles {
         return thumbnail
     }
 
-    func readPortrait(_ url: URL) -> CGImage? {
-        guard let data = read(url) else { return nil }
-        return Self.decode(data, maxPixels: 1_600)
+    func readPortrait(_ url: URL) async -> CGImage? {
+        if let data = read(url), let portrait = Self.decode(data, maxPixels: 1_600) {
+            return portrait
+        }
+        // No disk copy (legacy files discarded): download the original and
+        // decode at portrait size directly. Returning nil here left callers
+        // with the 512px thumbnail stretched over full cards — the blurred
+        // story-space pictures (owner 2026-12-25).
+        guard !url.isFileURL, let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= Self.maxImageBytes,
+              CompanionCatalogClient.acceptsImage(data, mimeType: response.mimeType),
+              let portrait = Self.decode(data, maxPixels: 1_600) else { return nil }
+        write(data, for: url)
+        return portrait
     }
 
     func read(_ url: URL) -> Data? {

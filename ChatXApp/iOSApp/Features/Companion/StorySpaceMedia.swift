@@ -46,19 +46,35 @@ final class StorySpaceMedia: ObservableObject {
     private var knockPlayer: AVAudioPlayer?
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
+    private var startGeneration = 0
+    private var setupTask: Task<Void, Never>?
 
     func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil) {
         stop()
         self.mix = mix
-        // Playback category so BGM/voice ignore the silent switch and coexist;
-        // ducking is handled by volume, not by interrupting each other.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        tapPlayer = Self.player("space-tap")
-        choicePlayer = Self.player("space-choice")
-        knockPlayer = Self.player("space-knock")
-        enterPlayer = Self.player("space-enter")
-        replay(enterPlayer)
+        startGeneration += 1
+        let generation = startGeneration
+        // Audio-session activation and player preparation can block; doing
+        // them synchronously on entry froze/crashed the space sometimes
+        // (owner 2026-12-25). Build off-main, adopt only if still current.
+        setupTask = Task.detached(priority: .userInitiated) { [weak self] in
+            // Playback category so BGM/voice ignore the silent switch and
+            // coexist; ducking is handled by volume, not interruption.
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            let tap = Self.player("space-tap")
+            let choice = Self.player("space-choice")
+            let knock = Self.player("space-knock")
+            let enter = Self.player("space-enter")
+            await MainActor.run { [weak self] in
+                guard let self, self.startGeneration == generation else { return }
+                self.tapPlayer = tap
+                self.choicePlayer = choice
+                self.knockPlayer = knock
+                self.enterPlayer = enter
+                self.replay(enter)
+            }
+        }
         guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self else { return }
@@ -119,6 +135,9 @@ final class StorySpaceMedia: ObservableObject {
     }
 
     func stop() {
+        startGeneration += 1
+        setupTask?.cancel()
+        setupTask = nil
         musicLoad?.cancel()
         musicLoad = nil
         stopNode()
@@ -157,7 +176,7 @@ final class StorySpaceMedia: ObservableObject {
         player.play()
     }
 
-    private static func player(_ name: String) -> AVAudioPlayer? {
+    private nonisolated static func player(_ name: String) -> AVAudioPlayer? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "m4a") else { return nil }
         let player = try? AVAudioPlayer(contentsOf: url)
         player?.prepareToPlay()
@@ -171,6 +190,8 @@ struct StoryCardPortrait: View {
     let reference: String?
     let fallbackAsset: String?
     let art: StoryArtwork
+    /// Card = full portrait decode. Blurred backdrop = thumbnail only.
+    var detail = true
     @State private var image: UIImage?
 
     var body: some View {
@@ -184,19 +205,25 @@ struct StoryCardPortrait: View {
                 }
             }
         }
-        .task(id: reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") {
-            if let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
+        .task(id: (reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") + (detail ? "#detail" : "#backdrop")) {
+            if detail, let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
             let url = art.imageURL(reference) ?? art.avatar
-            if let url, let loaded = await load(url), !Task.isCancelled { image = loaded }
+            if let url, let loaded = await load(url), !Task.isCancelled,
+               loaded.size.width > 0, loaded.size.height > 0 { image = loaded }
         }
     }
 
     private func load(_ url: URL) async -> UIImage? {
         let cache = PublicAvatarImageCache.shared
+        if !detail { return await cache.image(for: url) }
         if let cached = cache.cachedPortrait(url) { return cached }
         if url.isFileURL { return await cache.portrait(for: url) ?? UIImage(contentsOfFile: url.path) }
-        guard let fallback = await cache.image(for: url) else { return nil }
-        return await cache.portrait(for: url) ?? fallback
+        // Sharp first: portrait() now downloads and decodes at 1600px.
+        // The old order fell back to the 512px thumbnail whenever the
+        // legacy disk cache was off, which blurred every remote scene
+        // picture (Sua/Odette middle nodes; owner 2026-12-25).
+        if let portrait = await cache.portrait(for: url) { return portrait }
+        return await cache.image(for: url)
     }
 }
 

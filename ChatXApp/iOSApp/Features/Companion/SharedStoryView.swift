@@ -95,7 +95,9 @@ struct SharedStoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             ZStack {
-                StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork)
+                // Backdrop is blurred anyway: thumbnail decode only, so entry
+                // does not decode the full portrait twice (memory/jank).
+                StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork, detail: false)
                     .blur(radius: 46)
                 Color(red: 0.07, green: 0.04, blue: 0.12).opacity(0.62)
             }
@@ -103,6 +105,12 @@ struct SharedStoryView: View {
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(zh ? "完成" : "Done") { focused = false }
+            }
+        }
         .accessibilityIdentifier(role.screenID + ".story")
         .task(id: node.id) { await present(node) }
         .task(id: timedSceneID) {
@@ -164,9 +172,8 @@ struct SharedStoryView: View {
                 }
                 Text(place).font(.caption).foregroundStyle(.white.opacity(0.72))
                 if !quote.isEmpty {
-                    Text("“\(quote)”")
-                        .font(.subheadline)
-                        .lineLimit(3)
+                    StoryFlowingQuote(text: quote, reduced: reduced || voiceOver)
+                        .id(quote)
                         .padding(.leading, 10)
                         .overlay(alignment: .leading) {
                             Rectangle().fill(Color.white.opacity(0.55)).frame(width: 2)
@@ -179,6 +186,11 @@ struct SharedStoryView: View {
         .frame(minHeight: 380, idealHeight: 560, maxHeight: .infinity)
         .layoutPriority(1)
         .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
+        .onTapGesture { if focused { focused = false } }
+        .gesture(DragGesture(minimumDistance: 36).onEnded { value in
+            if value.translation.height > 56 { focused = false }
+        })
         .overlay { PurpleLiquidGlassFrame(cornerRadius: 42) }
         .shadow(color: Color(red: 0.62, green: 0.36, blue: 1).opacity(0.35), radius: 24, y: 8)
     }
@@ -249,7 +261,9 @@ struct SharedStoryView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: 60)
             .offset(x: nudgeOffset)
-            .onChange(of: choiceIndex) { _, _ in
+            .onChange(of: choiceIndex) { _, index in
+                let count = node.options.isEmpty ? freeOptions.count : node.options.count
+                if index < 0 || index >= count { choiceIndex = 0; return }
                 selectionHaptic.selectionChanged()
                 if hintVisible {
                     withAnimation(.easeOut(duration: 0.4)) { hintVisible = false }
@@ -436,7 +450,7 @@ struct SharedStoryView: View {
 
     private func answerChoice(_ choice: String) async {
         let history = Array(bubbles.suffix(12))
-        let raw = await reply(choice, history, node.scene.text(chinese: zh), allowedShots)
+        let raw = await replyWithTimeout(choice, history)
         guard !Task.isCancelled else { return }
         let parsed = StoryShot.parse(raw ?? "")
         guard !parsed.text.isEmpty else {
@@ -476,7 +490,7 @@ struct SharedStoryView: View {
 
     private func respond(to sent: StoryLine) async {
         let history = Array(bubbles.dropLast().suffix(12))
-        let raw = await reply(sent.text, history, node.scene.text(chinese: zh), allowedShots)
+        let raw = await replyWithTimeout(sent.text, history)
         guard !Task.isCancelled, pending?.id == sent.id else { return }
         pending = nil
         let parsed = StoryShot.parse(raw ?? "")
@@ -501,14 +515,70 @@ struct SharedStoryView: View {
         ready = true
     }
 
+    /// A hung reply/TTS must never wedge the space (owner: 卡死嫌疑).
+    /// Race the work against a deadline and always hand control back.
+    private func replyWithTimeout(_ text: String, _ history: [StoryLine]) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask { @MainActor in
+                await reply(text, history, node.scene.text(chinese: zh), allowedShots)
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(35))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
     private func voice(_ text: String) async {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, phase == .active else { return }
         speaking = true
         media.duckForVoice(true)
-        await speak(line)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in await speak(line) }
+            group.addTask { try? await Task.sleep(for: .seconds(25)) }
+            _ = await group.next()
+            group.cancelAll()
+        }
         media.duckForVoice(false)
         speaking = false
+    }
+}
+
+/// Her line flows in left-to-right like speech, sliding up as a new line
+/// replaces the old one, instead of popping in a whole line at a time
+/// (owner 2026-12-25). Height is reserved by the invisible full text so
+/// the card never jumps while characters arrive.
+struct StoryFlowingQuote: View {
+    let text: String
+    let reduced: Bool
+    @State private var shown = 0
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text("“\(text)”").opacity(0)
+            Text("“\(String(text.prefix(shown)))”")
+        }
+        .font(.subheadline)
+        .lineLimit(3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .task(id: text) {
+            let total = text.count
+            if reduced || total == 0 { shown = total; return }
+            shown = 0
+            // Whole line lands in ~0.7-2.2s regardless of length.
+            let step = max(1, total / 48)
+            while shown < total {
+                do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+                if Task.isCancelled { return }
+                shown = min(total, shown + step)
+            }
+        }
+        .accessibilityLabel(text)
     }
 }
 
