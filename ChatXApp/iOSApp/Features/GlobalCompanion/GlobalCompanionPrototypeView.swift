@@ -13512,6 +13512,7 @@ private struct PaywallScreen: View {
     }
 
     private let proBenefits: [String] = [
+        "Unlock her bolder, more intimate side. She takes the lead with Pro.",
         "Unlimited messages",
         "240 voice replies a month",
         "60 images a month",
