@@ -20,7 +20,8 @@ struct SharedStoryView: View {
     let commit: (Option, String, Bool) throws -> Void
     let advanceScene: (Node, Bool) throws -> Void
     let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
-    let speak: @MainActor (String) async -> Void
+    var speak: @MainActor (String) async -> Bool = { _ in false }
+    var prefetch: @MainActor (String) async -> Void = { _ in }
     @Binding var callPresented: Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +35,10 @@ struct SharedStoryView: View {
     /// What the card text box shows right now: the node's question lines,
     /// replaced (not appended to) by her reply when it arrives.
     @State private var shownLines: [String] = []
-    @State private var quoteHeight: CGFloat = 44
+    @State private var quoteHeight: CGFloat = 0
+    /// Fixed reply chosen on the previous node. Shown alone, and its voice
+    /// was prepared in the background while the choices were on screen.
+    @State private var fixedReply: String?
     @State private var upcoming: [String]?
     @State private var ready = false
     @State private var draft = ""
@@ -70,6 +74,11 @@ struct SharedStoryView: View {
         return node.lines.map { $0.text(chinese: zh) }.joined(separator: "\n")
     }
 
+    private var quoteEstimate: CGFloat {
+        let lines = max(quote.split(separator: "\n", omittingEmptySubsequences: false).count, 1)
+        return CGFloat(lines) * 20
+    }
+
     /// Replace the card text with her reply alone. Returns false when the
     /// reply is the same line already on screen (repeated fallback), so
     /// callers do not append a duplicate to the history.
@@ -80,6 +89,36 @@ struct SharedStoryView: View {
         let duplicate = shownLines == [line]
         withAnimation(animation) { shownLines = [line] }
         return !duplicate
+    }
+
+    /// A choice with written lines is a fixed reply. Free chat and typed
+    /// messages have no script, so those replies come from the model.
+    private func scriptedReply(for option: Option, custom: String?, target: Node, signal: String?) -> String? {
+        guard custom == nil else { return nil }
+        if let reply = option.reply?.text(chinese: zh), !reply.isEmpty { return reply }
+        let lines = target.spokenLines(chinese: zh, immediateSignal: signal)
+        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
+    }
+
+    private func prefetchFixedVoices() {
+        var lines = node.lines.map { $0.text(chinese: zh) }
+        for option in node.options {
+            if let next = act.node(option.next),
+               let reply = scriptedReply(for: option, custom: nil, target: next, signal: nil) {
+                lines.append(reply)
+            }
+        }
+        if stayed, node.stage == .ending {
+            lines.append(role == .vivienne
+                ? (zh ? "上来吧。灯我留着。\n今晚不用再隔着吧台说话。" : "Come up. I left the lamp on.\nNo more talking across the bar tonight.")
+                : (zh ? "门锁了。秒表在你手里。\n这一分钟，你说了算。" : "Door's locked. The watch is in your hand.\nThis minute, you call it."))
+        }
+        let unique = Array(Set(lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        let prefetch = self.prefetch
+        Task { @MainActor in
+            for line in unique { await prefetch(line) }
+        }
     }
     private var place: String {
         if stayed, node.stage == .ending, role == .vivienne {
@@ -131,7 +170,10 @@ struct SharedStoryView: View {
             }
         }
         .accessibilityIdentifier(role.screenID + ".story")
-        .task(id: node.id) { await present(node) }
+        .task(id: node.id) {
+            prefetchFixedVoices()
+            await present(node)
+        }
         .task(id: timedSceneID) {
             guard let id = timedSceneID else { return }
             do { try await Task.sleep(for: .milliseconds(node.stage == .ending ? 2700 : 2050)) }
@@ -181,6 +223,16 @@ struct SharedStoryView: View {
         .buttonStyle(.plain)
     }
 
+    private var quoteText: some View {
+        Text(quote)
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: QuoteHeightKey.self, value: proxy.size.height)
+            })
+    }
+
     private var card: some View {
         ZStack(alignment: .bottom) {
             StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork)
@@ -201,18 +253,19 @@ struct SharedStoryView: View {
                     // words, scrolls only past the cap. A bare ScrollView
                     // always stretched to the cap, leaving a tall empty box
                     // under a two-line question (owner 2026-12-26).
-                    ScrollView(.vertical, showsIndicators: false) {
-                        Text(quote)
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(GeometryReader { proxy in
-                                Color.clear.preference(key: QuoteHeightKey.self,
-                                                       value: proxy.size.height)
-                            })
+                    // Hug the words. Measure the text itself: a ScrollView
+                    // stretches to its cap and leaves an empty tall box.
+                    let textHeight = quoteHeight > 0 ? quoteHeight : quoteEstimate
+                    Group {
+                        if textHeight > 168 {
+                            ScrollView(.vertical, showsIndicators: false) { quoteText }
+                        } else {
+                            quoteText
+                        }
                     }
-                    .frame(height: min(max(quoteHeight, 44), 168))
+                    .frame(height: min(max(textHeight, quoteEstimate), 168), alignment: .top)
                     .onPreferenceChange(QuoteHeightKey.self) { quoteHeight = $0 }
+                    .onChange(of: quote) { _, _ in quoteHeight = 0 }
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -446,13 +499,18 @@ struct SharedStoryView: View {
         draft = ""
         ready = false
         let signal = node.isSignal ? text : nil
-        let scripted = custom == nil ? option.reply?.text(chinese: zh) : nil
+        let scripted = scriptedReply(for: option, custom: custom, target: target, signal: signal)
         var lines = target.spokenLines(chinese: zh, immediateSignal: signal)
-        if let scripted { lines.insert(scripted, at: signal == nil ? 0 : min(1, lines.count)) }
+        if let reply = option.reply?.text(chinese: zh), custom == nil {
+            lines.insert(reply, at: signal == nil ? 0 : min(1, lines.count))
+        }
         upcoming = lines
+        // A written choice reply is fixed, so the model is not asked again.
+        // Custom typed signals and later free chat still go to the model.
+        fixedReply = scripted
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
-            shownLines = []
+            shownLines = scripted.map { [$0] } ?? []
             selected = target
             shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
         }
@@ -460,7 +518,7 @@ struct SharedStoryView: View {
             media.enter(target, playVoice: true)
             if target.id == "knocks" || node.isSignal { media.playKnock() }
         }
-        choiceToAnswer = text
+        choiceToAnswer = scripted == nil ? text : nil
     }
 
     private func present(_ scene: Node) async {
@@ -476,6 +534,9 @@ struct SharedStoryView: View {
                 ? ["门锁了。秒表在你手里。", "这一分钟，你说了算。"]
                 : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
         }
+        if stayed, scene.stage == .ending {
+            fixedReply = lines.joined(separator: "\n")
+        }
         upcoming = nil
         guard scene.id == node.id else { return }
         // All lines at once (owner 2026-12-26), and choices unlock before
@@ -483,15 +544,24 @@ struct SharedStoryView: View {
         // plus reply (up to 35s) is what made the choice box vanish.
         withAnimation(animation) {
             for line in lines { bubbles.append(StoryLine(user: false, text: line)) }
-            // The question alone in the box until her reply replaces it.
-            shownLines = lines
             ready = true
         }
-        if let choice = choiceToAnswer {
+        if let fixed = fixedReply {
+            fixedReply = nil
             choiceToAnswer = nil
+            // Fixed reply clears the question and stands alone. Its audio
+            // was synthesized in the background while the choices were up.
+            _ = showReply(fixed)
+            await voice(fixed, sceneID: scene.id, live: false)
+        } else if let choice = choiceToAnswer {
+            choiceToAnswer = nil
+            shownLines = lines
             await answerChoice(choice, sceneID: scene.id)
-        } else if let last = lines.last {
-            await voice(last, sceneID: scene.id)
+        } else {
+            shownLines = lines
+            if let last = lines.last {
+                await voice(last, sceneID: scene.id, live: false)
+            }
         }
     }
 
@@ -503,7 +573,7 @@ struct SharedStoryView: View {
         guard !Task.isCancelled, node.id == sceneID else { return }
         let parsed = StoryShot.parse(raw ?? "")
         guard !parsed.text.isEmpty else {
-            if let last = bubbles.last(where: { !$0.user })?.text { await voice(last, sceneID: sceneID) }
+            if let last = bubbles.last(where: { !$0.user })?.text { await voice(last, sceneID: sceneID, live: false) }
             return
         }
         if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
@@ -519,7 +589,8 @@ struct SharedStoryView: View {
                 }
             }
         }
-        await voice(parsed.text, sceneID: sceneID)
+        // Model replies change every time, so this one is synthesized live.
+        await voice(parsed.text, sceneID: sceneID, live: true)
     }
 
     private func send() {
@@ -568,7 +639,8 @@ struct SharedStoryView: View {
             withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
         }
         ready = true
-        await voice(spoken, sceneID: node.id)
+        // Model replies change every time, so this one is synthesized live.
+        await voice(spoken, sceneID: node.id, live: true)
     }
 
     /// A hung reply/TTS must never wedge the space (owner: 卡死嫌疑).
@@ -591,20 +663,33 @@ struct SharedStoryView: View {
         }
     }
 
-    private func voice(_ text: String, sceneID: String) async {
+    private func voice(_ text: String, sceneID: String, live: Bool) async {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, phase == .active, node.id == sceneID else { return }
         speaking = true
         media.duckForVoice(true)
         let speak = self.speak
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await speak(line) }
-            group.addTask { try? await Task.sleep(for: .seconds(25)) }
-            _ = await group.next()
+        let prefetch = self.prefetch
+        var played = false
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                // Fixed lines should already be in the background cache.
+                // A miss, and every model reply, synthesizes now.
+                if !live { await prefetch(line) }
+                return await speak(line)
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(25))
+                return false
+            }
+            played = await group.next() ?? false
             group.cancelAll()
         }
         media.duckForVoice(false)
         speaking = false
+        if !played, notice == nil {
+            notice = zh ? "这句暂时没有声音，文字还在。" : "No voice for that line. The text is still here."
+        }
     }
 }
 

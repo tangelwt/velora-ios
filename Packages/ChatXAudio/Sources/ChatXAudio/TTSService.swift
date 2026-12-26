@@ -591,6 +591,10 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
             }.value
             let player = box.player
             audioPlayer = player
+            #if os(iOS)
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            #endif
             let started = player.play()
             Self.log("播放: started=\(started) duration=\(String(format: "%.1f", player.duration))s volume=\(currentVolume)")
 

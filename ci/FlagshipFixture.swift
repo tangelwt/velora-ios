@@ -49,7 +49,10 @@ struct FlagshipFixture: App {
                       let initial = act.resume(story, position: nil) {
                 SharedStoryView(role: role, act: act, initial: initial,
                                 artwork: StoryArtwork(seed: "velora_" + role.rawValue),
-                                commit: { _, _, _ in }, advanceScene: { _, _ in }, reply: { _, _, _ in nil })
+                                stayedInitially: false,
+                                commit: { _, _, _ in }, advanceScene: { _, _ in }, reply: { _, _, _ in nil },
+                                speak: { _ in true },
+                                callPresented: .constant(false))
             }
         }
         .modelContainer(store)

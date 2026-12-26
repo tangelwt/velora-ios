@@ -2568,9 +2568,29 @@ private final class VeloraRuntimeState {
     /// `userInitiated` gates the paywall, not the entitlement check: an
     /// auto-greeting that can't be voiced leaves a status line, while a reply
     /// the user asked for presents the upgrade screen.
-    func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true, spaceAutoplay: Bool = false) async {
-        guard requireSignedInForEnergy(prompt: userInitiated) else { return }
-        guard let container else { return }
+    @discardableResult
+    func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true, spaceAutoplay: Bool = false) async -> Bool {
+        guard let audio = await synthesizeVoice(text, companion: companion, userInitiated: userInitiated, quiet: false) else {
+            return false
+        }
+        _ = spaceAutoplay
+        return await playVoice(audio)
+    }
+
+    /// Space background prep for a fixed line. Failure stays quiet: the
+    /// later playback retries live and then tells the user.
+    func prepareSpaceVoice(_ text: String, companion: CompanionProfile) async -> Data? {
+        await synthesizeVoice(text, companion: companion, userInitiated: false, quiet: true)
+    }
+
+    @discardableResult
+    func playSpaceVoice(_ data: Data) async -> Bool {
+        await playVoice(data)
+    }
+
+    private func synthesizeVoice(_ text: String, companion: CompanionProfile, userInitiated: Bool, quiet: Bool) async -> Data? {
+        guard requireSignedInForEnergy(prompt: userInitiated) else { return nil }
+        guard let container else { return nil }
         let account = AccountLocalCache.accountID
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         // Story-space replies auto-voice after a choice (owner decision
@@ -2579,33 +2599,50 @@ private final class VeloraRuntimeState {
         // silently never played, with no top-up prompt (owner report
         // 2026-12-25). The normal decision applies — allowance first, then
         // Energy, and an empty wallet raises the out-of-Energy alert.
-        _ = spaceAutoplay
         switch policy.ttsDecision(messagesUsedThisMonth: monthlyTTSMessagesUsed()) {
         case .allowed:
             break
         case .requiresCoins(let cost):
-            guard await confirmServerCharge(cost: cost) else { return }
+            if quiet {
+                guard coinBalance >= cost else { return nil }
+            } else {
+                guard await confirmServerCharge(cost: cost) else { return nil }
+            }
         case .requiresUpgrade:
-            statusMessage = String(localized: "Voice requires Pro.")
-            if userInitiated { upgradePromptCount += 1 }
-            return
+            if !quiet {
+                statusMessage = String(localized: "Voice requires Pro.")
+                if userInitiated { upgradePromptCount += 1 }
+            }
+            return nil
         }
 
-        // Pre-send account check (see generateCompanionImage).
-        guard AccountLocalCache.isStillCurrent(account) else { return }
+        guard AccountLocalCache.isStillCurrent(account) else { return nil }
         do {
             container.ttsService.setVoice(companion.voiceId)
-            try await container.ttsService.speak(text: text)
+            let audio = try await container.ttsService.synthesize(text: text)
             incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
+            return audio
         } catch {
-            if AccountLocalCache.isStillCurrent(account) {
+            if !quiet, AccountLocalCache.isStillCurrent(account) {
                 if isInsufficientEnergyError(error) {
                     presentOutOfEnergyAlert()
                 } else {
                     statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
                 }
             }
+            return nil
+        }
+    }
+
+    private func playVoice(_ data: Data) async -> Bool {
+        guard let container else { return false }
+        do {
+            try await container.ttsService.playAudio(data: data)
+            return true
+        } catch {
+            statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -5916,6 +5953,47 @@ private struct DiscoverScreen: View {
 
 }
 
+/// Fixed space lines are synthesized once and replayed from memory.
+/// Model replies miss the cache and synthesize when the text arrives.
+@MainActor
+private final class SpaceVoiceCache {
+    private var audio: [String: Data] = [:]
+    private var pending: [String: Task<Data?, Never>] = [:]
+
+    func prefetch(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async {
+        _ = await load(text, companion: companion, runtime: runtime, quiet: true)
+    }
+
+    func speak(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Bool {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return false }
+        if let cached = audio[line] { return await runtime.playSpaceVoice(cached) }
+        if let pending = pending[line], let cached = await pending.value, !cached.isEmpty {
+            audio[line] = cached
+            return await runtime.playSpaceVoice(cached)
+        }
+        // Cache miss: synthesize and play now. Model replies always take this path
+        // the first time, because their text was not known in advance.
+        return await runtime.speak(line, companion: companion, userInitiated: false, spaceAutoplay: true)
+    }
+
+    private func load(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState, quiet: Bool) async -> Data? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        if let cached = audio[line] { return cached }
+        if let pending = pending[line] { return await pending.value }
+        let task = Task { @MainActor in
+            await runtime.prepareSpaceVoice(line, companion: companion)
+        }
+        pending[line] = task
+        let data = await task.value
+        pending[line] = nil
+        if let data, !data.isEmpty { audio[line] = data }
+        _ = quiet
+        return data
+    }
+}
+
 /// All three entry points share the same story, identity checks and image sources.
 private struct StorySpaceHost: View {
     let account: String
@@ -5927,6 +6005,7 @@ private struct StorySpaceHost: View {
     @State private var pilot = SharedStoryPilot.shared
     @State private var showEnergyStore = false
     @State private var showVoiceCall = false
+    @State private var voiceCache = SpaceVoiceCache()
 
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
@@ -5956,7 +6035,9 @@ private struct StorySpaceHost: View {
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)
             }, speak: { text in
-                await runtime.speak(text, companion: companion, userInitiated: false, spaceAutoplay: true)
+                await voiceCache.speak(text, companion: companion, runtime: runtime)
+            }, prefetch: { text in
+                await voiceCache.prefetch(text, companion: companion, runtime: runtime)
             }, callPresented: $showVoiceCall)
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
@@ -6026,9 +6107,11 @@ private extension VeloraRuntimeState {
             FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
         }
         let shotList = shots.isEmpty ? "none" : shots.joined(separator: ", ")
+        let chinese = text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
         let instruction = """
         Current scene: \(scene). Stay in character. Answer the user in their language in one or two \
-        short spoken lines. Keep the scene here. Leave decisions to the user. \
+        short spoken lines. \(chinese ? "The user wrote Chinese. Reply only in Chinese." : "") \
+        Keep the scene here. Leave decisions to the user. \
         End with exactly one tag from this list: \(shotList). Use the form [shot:name]. \
         Pick the picture that matches this reply. Do not mention the tag in the spoken line.
         """
@@ -6037,7 +6120,12 @@ private extension VeloraRuntimeState {
                                      sceneInstruction: instruction) { result += $0 }
         guard sent, !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return nil }
         let parsed = StoryShot.parse(result)
-        let spoken = EmotionTags.strip(parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        var spoken = EmotionTags.strip(parsed.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Older gateways answered a short space turn with this English safety
+        // line. Keep the space in the user's language until that host is updated.
+        if chinese, spoken.contains("I can't go there"), spoken.contains("right here with you") {
+            spoken = "这句我接不住。我还在这儿。今晚你真正想说的，告诉我。"
+        }
         guard !spoken.isEmpty else { return nil }
         if let shot = parsed.shot { return spoken + " [shot:\(shot)]" }
         return spoken
