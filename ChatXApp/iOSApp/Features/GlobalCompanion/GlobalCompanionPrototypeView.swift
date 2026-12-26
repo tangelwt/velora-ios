@@ -97,7 +97,9 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private var companions: [CompanionProfile] {
         if let serverCatalogProfiles {
-            return serverCatalogProfiles + localCompanions.filter { $0.isUserCreated && !$0.isPubliclyVisible }
+            return serverCatalogProfiles + localCompanions.filter {
+                $0.isUserCreated && !$0.isPubliclyVisible && !$0.id.hasPrefix("pub-")
+            }
         }
         // An owned creation already has a local card. Match its published ID;
         // unrelated public profiles may legitimately have the same name.
@@ -182,7 +184,9 @@ struct GlobalCompanionPrototypeRootView: View {
         let displayLocal = localCompanionsForDisplay
         let all: [CompanionProfile]
         if let serverProfiles {
-            all = serverProfiles + localCompanions.filter { $0.isUserCreated && !$0.isPubliclyVisible }
+            all = serverProfiles + localCompanions.filter {
+                $0.isUserCreated && !$0.isPubliclyVisible && !$0.id.hasPrefix("pub-")
+            }
         } else {
             let localPublicIDs = Set((localCompanions + CompanionProfile.officialDiscover).compactMap { companion -> String? in
                 guard case let .published(_, publicID, _) = companion.publishState else { return nil }
@@ -213,7 +217,9 @@ struct GlobalCompanionPrototypeRootView: View {
         let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
         let host = CompanionProfile.liveHost.id
         let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
-        let chat = (chatProfiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+        let chat = Self.uniqueChatCompanions(
+            (chatProfiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+        )
         let avatarFiles = (roles ?? []).reduce(into: [String: CatalogAvatarFile]()) { files, role in
             let avatar = CatalogAvatarFile(url: role.avatarHash.flatMap { runtime.catalogSnapshot?.avatarFiles[$0] })
             files[role.companion.id] = avatar
@@ -830,7 +836,16 @@ struct GlobalCompanionPrototypeRootView: View {
         // The dedicated Live room keeps its own history, including legacy aliases.
         let host = CompanionProfile.liveHost.id
         let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
-        return (profiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+        return Self.uniqueChatCompanions(
+            (profiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+        )
+    }
+
+    /// One row per chat id. A catalog profile keeps the real name when a
+    /// restored stub reused the same public id with the id as its name.
+    private static func uniqueChatCompanions(_ companions: [CompanionProfile]) -> [CompanionProfile] {
+        var seen = Set<String>()
+        return companions.filter { seen.insert($0.id).inserted }
     }
 
     private var chatProfileCompanions: [CompanionProfile] {
@@ -1160,7 +1175,14 @@ private extension GlobalCompanionPrototypeRootView {
 
     func loadUserCreatedCompanions() {
         let userCreated = (try? AccountLocalCache.profileStore().loadUserCreatedProfiles()) ?? []
-        localCompanions = OfficialOverrideStore.officialRoster() + userCreated
+        // Drop catalog characters that an earlier restore saved as private
+        // creations. Their id is the public pub- slug, and the stub name was
+        // that same slug, which showed up as a second Odette or Emmeline.
+        let kept = userCreated.filter { !$0.id.hasPrefix("pub-") }
+        if kept.count != userCreated.count {
+            try? AccountLocalCache.profileStore().saveUserCreatedProfiles(kept)
+        }
+        localCompanions = OfficialOverrideStore.officialRoster() + kept
     }
 
     func saveCreatedCompanion(_ draft: CompanionProfileDraft, acceptance: PublicationAcceptance?) {

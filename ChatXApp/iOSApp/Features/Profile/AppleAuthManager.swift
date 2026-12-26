@@ -435,7 +435,12 @@ final class AppleAuthManager {
         .union(["nyx", "celeste", CompanionProfile.liveHost.id])
 
     private func restoreCompanions(_ companions: [RestoredCompanion]) -> Int {
-        let userCreated = companions.filter { !Self.officialIds.contains($0.id) }
+        // pub- ids are catalog characters, including Odette and Emmeline.
+        // Chat sync used to stub those rows with the id as the name, and
+        // restoring them as private creations put a second copy in Chats.
+        let userCreated = companions.filter {
+            !Self.officialIds.contains($0.id) && !$0.id.hasPrefix("pub-")
+        }
         guard !userCreated.isEmpty else { return 0 }
 
         let store = AccountLocalCache.profileStore()
