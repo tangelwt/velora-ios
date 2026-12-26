@@ -51,7 +51,7 @@ struct FlagshipFixture: App {
                                 artwork: StoryArtwork(seed: "velora_" + role.rawValue),
                                 stayedInitially: false,
                                 commit: { _, _, _ in }, advanceScene: { _, _ in }, reply: { _, _, _ in nil },
-                                speak: { _ in true },
+                                speak: { _, _ in true },
                                 callPresented: .constant(false))
             }
         }

@@ -2577,10 +2577,11 @@ private final class VeloraRuntimeState {
         return await playVoice(audio)
     }
 
-    /// Space background prep for a fixed line. Failure stays quiet: the
-    /// later playback retries live and then tells the user.
-    func prepareSpaceVoice(_ text: String, companion: CompanionProfile) async -> Data? {
-        await synthesizeVoice(text, companion: companion, userInitiated: false, quiet: true)
+    /// Fixed story lines are served from audio prepared ahead of time.
+    /// A miss stays quiet here; playback reports that the line has no voice.
+    func preparedSpaceVoice(_ text: String, companion: CompanionProfile) async -> Data? {
+        guard let role = companion.flagship?.rawValue else { return nil }
+        return await StorySpaceVoice.fetch(role: role, text: text)
     }
 
     @discardableResult
@@ -5953,7 +5954,30 @@ private struct DiscoverScreen: View {
 
 }
 
-/// Fixed space lines are synthesized once and replayed from memory.
+/// Fetches a fixed story line that was synthesized ahead of time.
+/// This request does not spend Energy.
+private enum StorySpaceVoice {
+    static func fetch(role: String, text: String) async -> Data? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        var request = URLRequest(url: GatewayBaseURL.current.appendingPathComponent("v1/story-voice"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let authorization = BackendAuth.authorizationHeader {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["role": role, "text": line])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count > 100 else { return nil }
+            return data
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// Fixed space lines are downloaded once and replayed from memory.
 /// Model replies miss the cache and synthesize when the text arrives.
 @MainActor
 private final class SpaceVoiceCache {
@@ -5961,10 +5985,10 @@ private final class SpaceVoiceCache {
     private var pending: [String: Task<Data?, Never>] = [:]
 
     func prefetch(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async {
-        _ = await load(text, companion: companion, runtime: runtime, quiet: true)
+        _ = await loadPrepared(text, companion: companion, runtime: runtime)
     }
 
-    func speak(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Bool {
+    func speak(_ text: String, live: Bool, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Bool {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return false }
         if let cached = audio[line] { return await runtime.playSpaceVoice(cached) }
@@ -5972,24 +5996,29 @@ private final class SpaceVoiceCache {
             audio[line] = cached
             return await runtime.playSpaceVoice(cached)
         }
-        // Cache miss: synthesize and play now. Model replies always take this path
-        // the first time, because their text was not known in advance.
+        if !live {
+            // Fixed story lines are already synthesized on the server.
+            // Playing them does not spend Energy.
+            guard let prepared = await loadPrepared(line, companion: companion, runtime: runtime) else { return false }
+            return await runtime.playSpaceVoice(prepared)
+        }
+        // Model replies change every time, so they are synthesized now and billed
+        // under the existing voice rules.
         return await runtime.speak(line, companion: companion, userInitiated: false, spaceAutoplay: true)
     }
 
-    private func load(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState, quiet: Bool) async -> Data? {
+    private func loadPrepared(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Data? {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return nil }
         if let cached = audio[line] { return cached }
         if let pending = pending[line] { return await pending.value }
         let task = Task { @MainActor in
-            await runtime.prepareSpaceVoice(line, companion: companion)
+            await runtime.preparedSpaceVoice(line, companion: companion)
         }
         pending[line] = task
         let data = await task.value
         pending[line] = nil
         if let data, !data.isEmpty { audio[line] = data }
-        _ = quiet
         return data
     }
 }
@@ -6034,8 +6063,8 @@ private struct StorySpaceHost: View {
             }, reply: { text, history, scene, shots in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)
-            }, speak: { text in
-                await voiceCache.speak(text, companion: companion, runtime: runtime)
+            }, speak: { text, live in
+                await voiceCache.speak(text, live: live, companion: companion, runtime: runtime)
             }, prefetch: { text in
                 await voiceCache.prefetch(text, companion: companion, runtime: runtime)
             }, callPresented: $showVoiceCall)

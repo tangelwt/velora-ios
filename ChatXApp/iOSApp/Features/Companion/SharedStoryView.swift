@@ -20,7 +20,7 @@ struct SharedStoryView: View {
     let commit: (Option, String, Bool) throws -> Void
     let advanceScene: (Node, Bool) throws -> Void
     let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
-    var speak: @MainActor (String) async -> Bool = { _ in false }
+    var speak: @MainActor (String, Bool) async -> Bool = { _, _ in false }
     var prefetch: @MainActor (String) async -> Void = { _ in }
     @Binding var callPresented: Bool
 
@@ -676,7 +676,7 @@ struct SharedStoryView: View {
                 // Fixed lines should already be in the background cache.
                 // A miss, and every model reply, synthesizes now.
                 if !live { await prefetch(line) }
-                return await speak(line)
+                return await speak(line, live)
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(25))
