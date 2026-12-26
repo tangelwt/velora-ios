@@ -16066,9 +16066,7 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                // No "unlimited": Pro is 80 turns/day, so the line promises
-                // more conversation, not endless conversation.
-                Text("More conversation, dedicated companions and premium energy →")
+                Text("Unlock unlimited conversation, dedicated companions and premium energy")
                     .font(VeloraRedesign.sans(13.5, .semibold))
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .lineLimit(1)
@@ -16180,13 +16178,13 @@ private struct MeScreen: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
-                accountCard
+                accountHeader
                 MeProCard(runtime: runtime, onNavigate: onNavigate)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 14)
                 meMenuList
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 16)
                 if let status = runtime.statusMessage {
                     Text(status)
                         .font(.system(size: 11))
@@ -16210,6 +16208,9 @@ private struct MeScreen: View {
         }
         .onAppear {
             loadSavedAvatar()
+        }
+        .task {
+            await proactive.refresh()
         }
         .onChange(of: proactive.account) { _, _ in
             avatarImage = nil
@@ -16253,15 +16254,14 @@ private struct MeScreen: View {
         return "ID " + String(digits.prefix(8))
     }
 
-    // MARK: - Account card (owner 2026-12-25)
+    // MARK: - Account header
 
-    /// Top account card: avatar, name, energy and Pro status in one row.
-    /// Tapping the avatar or name opens Profile (edit name / avatar /
-    /// preferences). Signed out, the card is the sign-in entry itself —
-    /// one tap on the Apple button signs back in, no separate window.
+    /// Top identity row: circular avatar, name, plan line, and Edit
+    /// Profile. The old top-right gear is gone; Account Settings stays
+    /// in the menu below. Signed out, Apple sign-in sits under the row.
     @ViewBuilder
-    private var accountCard: some View {
-        VStack(spacing: 12) {
+    private var accountHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 Button {
                     if auth.isLoggedIn { onNavigate(.profile) }
@@ -16272,50 +16272,36 @@ private struct MeScreen: View {
                 .disabled(!auth.isLoggedIn)
                 .accessibilityLabel("Profile")
                 VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        if auth.isLoggedIn { onNavigate(.profile) }
-                    } label: {
+                    Text(auth.isLoggedIn
+                        ? (auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
+                        : String(localized: "Not signed in"))
+                        .font(VeloraRedesign.display(28, .semibold))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.64)
+                    Text(planLine)
+                        .font(VeloraRedesign.sans(13, .medium))
+                        .foregroundStyle(VeloraRedesign.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 8)
+                if auth.isLoggedIn {
+                    Button { onNavigate(.profile) } label: {
                         HStack(spacing: 5) {
-                            Text(auth.isLoggedIn
-                                ? (auth.displayLabel.isEmpty ? anonymousHandle : auth.displayLabel)
-                                : String(localized: "Not signed in"))
-                                .font(VeloraRedesign.display(24, .semibold))
-                                .foregroundStyle(VeloraRedesign.text)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.64)
-                            if auth.isLoggedIn {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(VeloraRedesign.textMuted)
-                            }
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Edit Profile")
+                                .font(VeloraRedesign.sans(13, .semibold))
                         }
+                        .foregroundStyle(VeloraRedesign.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .disabled(!auth.isLoggedIn)
-                    HStack(spacing: 8) {
-                        Button { onNavigate(.creditsStore) } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("\(VeloraRedesign.thousands(runtime.coinBalance))")
-                                    .font(VeloraRedesign.sans(13, .bold))
-                                    .monospacedDigit()
-                                Text("Energy")
-                                    .font(VeloraRedesign.sans(12, .semibold))
-                            }
-                            .foregroundStyle(Color(hex: 0xF0C98D))
-                        }
-                        .buttonStyle(.plain)
-                        Text(runtime.tier == .pro
-                            ? String(localized: "Pro plan")
-                            : String(localized: "Free plan"))
-                            .font(VeloraRedesign.sans(12.5, .semibold))
-                            .foregroundStyle(VeloraRedesign.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
                 }
-                Spacer(minLength: 0)
             }
             if !auth.isLoggedIn {
                 SignInWithAppleButton(.signIn,
@@ -16327,12 +16313,16 @@ private struct MeScreen: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             }
         }
-        .padding(16)
-        .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+    }
+
+    private var planLine: String {
+        if runtime.tier == .pro {
+            return String(localized: "Pro plan")
+        }
+        return String(localized: "Free plan · 10–15 min a day")
     }
 
     private var accountAvatar: some View {
@@ -16344,43 +16334,43 @@ private struct MeScreen: View {
                     .scaledToFill()
             } else {
                 Image(systemName: "person")
-                    .font(.system(size: 26))
+                    .font(.system(size: 28))
                     .foregroundStyle(VeloraRedesign.textMuted)
             }
         }
-        .frame(width: 64, height: 64)
-        .clipped()
-        .contentShape(Rectangle())
-        .veloraAvatar(size: 68)
+        .frame(width: 72, height: 72)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color(hex: 0xE9C27E).opacity(0.85), lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.35), radius: 10, x: 0, y: 6)
+        .contentShape(Circle())
     }
 
-    /// First-level menu, exactly five rows (owner design 2026-12-25):
-    /// Account Settings, My Subscription, Notifications, Privacy
-    /// Policy, Terms of Service. My Subscription shows status; the
-    /// gold card above is the purchase entry. Restore Purchases and
-    /// Sign Out live one level down
-    /// (account settings / profile) — never on this page. Profile is
-    /// reached only by tapping the avatar or name above.
+    /// First-level menu matching the Me reference: Energy, Notifications,
+    /// Account Settings, Profile, Privacy Policy, Terms of Service.
+    /// The gold card remains the Pro purchase entry.
     private var meMenuList: some View {
         VStack(spacing: 0) {
-            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2)) {
-                onNavigate(.accountSettings)
+            accountMenuRow("Energy", icon: "bolt.fill", tint: Color(hex: 0xF0C98D),
+                           value: VeloraRedesign.thousands(runtime.coinBalance)) {
+                onNavigate(.creditsStore)
             }
             menuDivider
-            accountMenuRow("My Subscription", icon: "crown.fill", tint: Color(hex: 0xE9C27E),
-                           value: runtime.tier == .pro
-                               ? String(localized: "Pro plan")
-                               : String(localized: "Free plan")) {
-                onNavigate(.subscription)
-            }
-            menuDivider
-            accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xF2A7C3),
+            accountMenuRow("Notifications", icon: "bell.fill", tint: Color(hex: 0xC9A6F2),
                            value: unreadCount > 0 ? String(localized: "\(unreadCount) new") : nil,
                            highlighted: unreadCount > 0) {
                 onNavigate(.notifications)
             }
             menuDivider
-            accountMenuRow("Privacy Policy", icon: "lock.fill", tint: Color(hex: 0xE9D3AE)) {
+            accountMenuRow("Account Settings", icon: "gearshape.fill", tint: Color(hex: 0xC9A6F2),
+                           value: proactiveStatusText) {
+                onNavigate(.accountSettings)
+            }
+            menuDivider
+            accountMenuRow("Profile", icon: "person.fill", tint: Color(hex: 0xC9A6F2)) {
+                if auth.isLoggedIn { onNavigate(.profile) }
+            }
+            menuDivider
+            accountMenuRow("Privacy Policy", icon: "heart", tint: Color(hex: 0xC9A6F2)) {
                 openLegalPage("https://www.velora.black/privacy.html")
             }
             menuDivider
@@ -16390,6 +16380,13 @@ private struct MeScreen: View {
         }
         .veloraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.32), radius: 36, x: 0, y: 18)
+    }
+
+    private var proactiveStatusText: String? {
+        guard auth.isLoggedIn, let preferences = proactive.preferences else { return nil }
+        return preferences.masterIsOn
+            ? String(localized: "Proactive on")
+            : String(localized: "Proactive off")
     }
 
     private func openLegalPage(_ address: String) {
@@ -16412,10 +16409,10 @@ private struct MeScreen: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(width: 32, height: 32)
-                    .veloraPanel(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(Color.white.opacity(0.06), in: Circle())
                     .overlay(alignment: .topTrailing) {
                         if highlighted {
                             Circle()
@@ -16458,96 +16455,100 @@ private struct MeScreen: View {
 
     // MARK: - Stat clusters
 
+    /// Four shortcut tiles in one row: conversations, energy, creations, favorites.
     private var clusters: some View {
-        VStack(spacing: 14) {
-            clusterGroup(label: "Activity", tiles: [
-                ("\(conversationCount)", "Conversations", { onNavigate(.chatlist) }),
-                ("\(runtime.coinBalance)", "Energy", { onNavigate(.creditsStore) })
-            ])
-            clusterGroup(label: "Creations", tiles: [
-                ("\(createdCount)", "Created", { onNavigate(.myCreations) }),
-                ("\(savedCount)", "Saved", { onNavigate(.savedCompanions) })
-            ])
+        HStack(spacing: 10) {
+            statTile(icon: "bubble.left", value: "\(conversationCount)", label: "Conversations") {
+                onNavigate(.chatlist)
+            }
+            statTile(icon: "bolt.fill", value: VeloraRedesign.thousands(runtime.coinBalance), label: "Energy") {
+                onNavigate(.creditsStore)
+            }
+            statTile(icon: "square.and.pencil", value: "\(createdCount)", label: "Me Created") {
+                onNavigate(.myCreations)
+            }
+            statTile(icon: "bookmark", value: "\(savedCount)", label: "Me Saved") {
+                onNavigate(.savedCompanions)
+            }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 18)
         .padding(.bottom, 6)
     }
 
-    /// Stat tiles double as shortcuts (owner-approved 2026-07-17):
-    /// Conversations → chat list, Energy → store, Saved → favorites list.
-    private func clusterGroup(label: String, tiles: [(String, String, (() -> Void)?)]) -> some View {
-        VStack(spacing: 8) {
-            Text(LocalizedStringKey(label))
-                .textCase(.uppercase)
-                .font(.system(size: 10.5, weight: .bold))
-                .tracking(1.1)
-                .foregroundStyle(VeloraRedesign.textMuted)
-            HStack(spacing: 10) {
-                ForEach(tiles, id: \.1) { tile in
-                    Button {
-                        tile.2?()
-                    } label: {
-                        // Detail stat tile (checklist §1.6/§6.3): Cormorant
-                        // number, small-caps label, card bg + border.
-                        VStack(spacing: 4) {
-                            Text(tile.0)
-                                .font(VeloraRedesign.display(23, .semibold))
-                                .foregroundStyle(VeloraRedesign.text)
-                            Text(LocalizedStringKey(tile.1))
-                                .font(VeloraRedesign.sans(11, .bold))
-                                .tracking(1.1)
-                                .textCase(.uppercase)
-                                .foregroundStyle(VeloraRedesign.textMuted)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .padding(.horizontal, 8)
-                        // Flat black-transparent, same as the account
-                        // menu above (owner 2026-12-13) — no topGloss.
-                        .veloraGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 12, x: 0, y: 4)
-                    }
-                    .buttonStyle(VeloraPressButtonStyle())
-                    .disabled(tile.2 == nil)
-                }
+    private func statTile(icon: String, value: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(VeloraRedesign.textSecondary)
+                Text(value)
+                    .font(VeloraRedesign.display(22, .semibold))
+                    .foregroundStyle(VeloraRedesign.text)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(LocalizedStringKey(label))
+                    .font(VeloraRedesign.sans(11, .medium))
+                    .foregroundStyle(VeloraRedesign.textMuted)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 4)
+            .veloraGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .buttonStyle(VeloraPressButtonStyle())
     }
 
     // MARK: - My Creations
 
-    /// Saved characters strip — before this the only way to see your
-    /// favorites was a row buried in Settings.
+    /// Saved characters as a circular avatar strip, with See all on the right.
     @ViewBuilder
     private var favoritesSection: some View {
         let saved = runtime.savedCompanions(from: companions)
         if !saved.isEmpty {
-            VStack(spacing: 14) {
-                Text("MY FAVORITES")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .tracking(1.2)
-                    .foregroundStyle(VeloraRedesign.textMuted)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("My Favorites")
+                        .font(VeloraRedesign.sans(16, .semibold))
+                        .foregroundStyle(VeloraRedesign.text)
+                    Spacer()
+                    Button { onNavigate(.savedCompanions) } label: {
+                        HStack(spacing: 2) {
+                            Text("See all")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(VeloraRedesign.sans(13, .medium))
+                        .foregroundStyle(VeloraRedesign.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(saved) { companion in
+                    HStack(spacing: 12) {
+                        ForEach(saved.prefix(6)) { companion in
                             Button {
                                 onSelectCompanion(companion)
                                 onNavigate(.detail)
                             } label: {
-                                VStack(spacing: 6) {
-                                    CompanionImage(companion: companion)
-                                        .frame(width: 86, height: 110)
-                                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(VeloraRedesign.border))
-                                        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.25), radius: 10, x: 0, y: 4)
-                                    Text(companion.callName)
-                                        .font(VeloraRedesign.sans(11.5, .semibold))
-                                        .foregroundStyle(VeloraRedesign.textSecondary)
-                                        .lineLimit(1)
-                                }
-                                .frame(width: 86)
+                                CompanionImage(companion: companion)
+                                    .frame(width: 58, height: 58)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 1))
                             }
                             .buttonStyle(VeloraPressButtonStyle())
+                            .accessibilityLabel(companion.callName)
+                        }
+                        if saved.count > 6 {
+                            Button { onNavigate(.savedCompanions) } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(VeloraRedesign.textSecondary)
+                                    .frame(width: 58, height: 58)
+                                    .background(Color.white.opacity(0.06), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("See all")
                         }
                     }
                     .padding(.horizontal, 20)
