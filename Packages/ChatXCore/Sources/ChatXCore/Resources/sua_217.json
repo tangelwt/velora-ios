@@ -60,8 +60,47 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": [],
-      "autoNext": "close"
+      "options": [
+        {
+          "id": "arrive1",
+          "text": {
+            "en": "I came. Quietly.",
+            "zh": "我来了，没出声。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "Shh… you really came.",
+            "zh": "嘘……你真的来了。"
+          }
+        },
+        {
+          "id": "arrive2",
+          "text": {
+            "en": "Get under the umbrella.",
+            "zh": "先进伞里。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "Your umbrella's tiny. Move closer.",
+            "zh": "你的伞好小，再靠近点。"
+          }
+        },
+        {
+          "id": "arrive3",
+          "text": {
+            "en": "No one will see us.",
+            "zh": "没人会看见。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "Don't look at me like that…",
+            "zh": "别这样看我……"
+          }
+        }
+      ]
     },
     {
       "id": "close",
@@ -114,6 +153,19 @@
           "text": {
             "en": "I'll walk you back. Slowly.",
             "zh": "我送你回去，慢慢走。"
+          },
+          "action": "say",
+          "next": "trust",
+          "reply": {
+            "en": "Slowly is good. Wait, sit with me a second.",
+            "zh": "慢慢走好。等一下，先陪我站会儿。"
+          }
+        },
+        {
+          "id": "close3",
+          "text": {
+            "en": "The rain is still heavy. Stay.",
+            "zh": "雨还大，先别走。"
           },
           "action": "say",
           "next": "trust",
@@ -182,6 +234,19 @@
             "en": "Three taps? Like this?",
             "zh": "三下？像这样吗？"
           }
+        },
+        {
+          "id": "trust3",
+          "text": {
+            "en": "I'll be watching you.",
+            "zh": "我会一直看着你。"
+          },
+          "action": "say",
+          "next": "meaning",
+          "reply": {
+            "en": "Then I know where to look first.",
+            "zh": "那我就知道第一眼往哪儿看了。"
+          }
         }
       ]
     },
@@ -221,7 +286,11 @@
             "zh": "我还在。"
           },
           "action": "miss",
-          "next": "answer"
+          "next": "tomorrow",
+          "reply": {
+            "en": "Tap, tap, tap… “I’m still here.”",
+            "zh": "嗒、嗒、嗒……「我还在。」"
+          }
         },
         {
           "id": "preset2",
@@ -230,7 +299,11 @@
             "zh": "别走。"
           },
           "action": "stay",
-          "next": "answer"
+          "next": "tomorrow",
+          "reply": {
+            "en": "Tap, tap, tap… “Don’t go.”",
+            "zh": "嗒、嗒、嗒……「别走。」"
+          }
         },
         {
           "id": "preset3",
@@ -239,36 +312,13 @@
             "zh": "明天见。"
           },
           "action": "tomorrow",
-          "next": "answer"
+          "next": "tomorrow",
+          "reply": {
+            "en": "Tap, tap, tap… “See you tomorrow.”",
+            "zh": "嗒、嗒、嗒……「明天见。」"
+          }
         }
       ]
-    },
-    {
-      "id": "answer",
-      "stage": "echo",
-      "scene": {
-        "en": "Three taps · A whisper by your ear",
-        "zh": "发夹轻敲三下 · 她贴近你耳边"
-      },
-      "shotNote": "伞下侧脸近景，她把发夹别回湿头发上，贴近耳边，耳朵微红。",
-      "lines": [
-        {
-          "en": "I can say that to you even under the stage lights.",
-          "zh": "这样，就算站在台上，也能悄悄说给你听。"
-        }
-      ],
-      "background": "https://www.velora.black/portraits/story/sua-answer.jpg",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "options": [],
-      "autoNext": "tomorrow",
-      "echo": {
-        "en": "Tap, tap, tap… “{signal}”",
-        "zh": "嗒、嗒、嗒……「{signal}」"
-      }
     },
     {
       "id": "tomorrow",

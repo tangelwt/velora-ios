@@ -109,17 +109,28 @@ public struct StorySpaceAct: Codable, Sendable {
 
     public func node(_ id: String) -> Node? { nodes.first { $0.id == id } }
 
-    /// Never replay an immediate signal on resume. A partly committed save
-    /// can recover at the echo without needing a second copy of its text.
+    /// Old saves can still point at the removed auto scenes. Map those
+    /// onto the question that follows, so reopening never lands on a
+    /// missing node and flash-closes the space.
     public func resume(_ story: SharedStory, position: String?) -> Node? {
-        let saved = position.flatMap { node($0) }
+        let saved = playableNode(position)
         if story.completedAt != nil { return nodes.first { $0.stage == .ending } }
         if story.signalChosenAt != nil {
-            if let saved, saved.stage == .ending || saved.stage == .echo { return saved }
-            return nodes.first { $0.stage == .echo }
+            if let saved, saved.stage == .ending { return saved }
+            return nodes.first { $0.stage == .ending }
         }
-        if let saved, saved.stage != .echo && saved.stage != .ending { return saved }
+        if let saved, saved.stage != .ending { return saved }
         return node(start)
+    }
+
+    private func playableNode(_ position: String?) -> Node? {
+        guard let position else { return nil }
+        if let exact = node(position) { return exact }
+        switch position {
+        case "knocks": return node("trust")
+        case "answer": return nodes.first { $0.stage == .ending }
+        default: return nil
+        }
     }
 
     public func option(_ id: String, at sourceID: String) -> Option? {
@@ -142,8 +153,9 @@ public struct StorySpaceAct: Codable, Sendable {
 
     private var isValid: Bool {
         guard [title, invitation, hook, signature, callback, choiceSubject].allSatisfy(\.valid),
-              node(start)?.stage == .opening, Set(nodes.map(\.id)).count == nodes.count,
-              nodes.filter({ $0.stage == .ending }).count == 1 else { return false }
+              let first = node(start), first.stage == .opening, Set(nodes.map(\.id)).count == nodes.count,
+              nodes.filter({ $0.stage == .ending }).count == 1,
+              nodes.filter(\.isSignal).count == 1 else { return false }
         var reached: Set<String> = [start]
         var pending = [start]
         while let id = pending.popLast() {
@@ -151,35 +163,26 @@ public struct StorySpaceAct: Codable, Sendable {
                   !source.shotNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   source.lines.allSatisfy(\.valid), source.isSignal == (source.stage == .signal),
                   (source.handoff != nil) == (source.stage == .ending),
-                  (source.echo != nil) == (source.stage == .echo),
+                  source.autoNext == nil, source.echo == nil,
                   Set(source.options.map(\.id)).count == source.options.count else { return false }
-            switch source.stage {
-            case .ending:
-                guard source.handoff?.valid == true, source.autoNext == nil, source.options.isEmpty else { return false }
-            case .opening, .echo, .interlude:
-                guard let next = source.autoNext, let target = node(next), source.options.isEmpty else { return false }
-                if source.stage == .echo {
-                    guard target.stage == .ending, let echo = source.echo, echo.valid,
-                          [echo.en, echo.zh].allSatisfy({ $0.components(separatedBy: "{signal}").count == 2 }) else { return false }
-                } else if target.stage != (source.stage == .opening ? .moment : .confession) { return false }
-                if reached.insert(next).inserted { pending.append(next) }
-            case .moment, .confession, .signal:
-                guard source.autoNext == nil, (2...3).contains(source.options.count) else { return false }
-                if source.isSignal && Set(source.options.map(\.action)) != [.miss, .stay, .tomorrow] { return false }
-                for option in source.options {
-                    guard let target = node(option.next), !option.id.isEmpty, option.text.valid,
-                          option.reply?.valid != false else { return false }
-                    if source.isSignal {
-                        guard target.stage == .echo, option.next == source.options.first?.next,
-                              Self.shortSignal(option.text.en) != nil, Self.shortSignal(option.text.zh) != nil else { return false }
-                    } else {
-                        guard option.action == .say, option.reply != nil else { return false }
-                        if source.stage == .moment {
-                            guard target.stage == .interlude || target.stage == .confession else { return false }
-                        } else if !target.isSignal { return false }
-                    }
-                    if reached.insert(target.id).inserted { pending.append(target.id) }
+            if source.stage == .ending {
+                guard source.handoff?.valid == true, source.options.isEmpty else { return false }
+                continue
+            }
+            // One template for every character: a question and exactly three answers.
+            guard [.opening, .moment, .confession, .signal].contains(source.stage),
+                  source.options.count == 3 else { return false }
+            if source.isSignal && Set(source.options.map(\.action)) != [.miss, .stay, .tomorrow] { return false }
+            for option in source.options {
+                guard let target = node(option.next), !option.id.isEmpty, option.text.valid,
+                      option.reply?.valid == true else { return false }
+                if source.isSignal {
+                    guard target.stage == .ending,
+                          Self.shortSignal(option.text.en) != nil, Self.shortSignal(option.text.zh) != nil else { return false }
+                } else {
+                    guard option.action == .say, target.stage != .ending, target.stage != .opening else { return false }
                 }
+                if reached.insert(target.id).inserted { pending.append(target.id) }
             }
         }
         return reached.count == nodes.count

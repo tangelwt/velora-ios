@@ -60,8 +60,47 @@
       "video": null,
       "camera": true,
       "isSignal": false,
-      "options": [],
-      "autoNext": "close"
+      "options": [
+        {
+          "id": "arrive1",
+          "text": {
+            "en": "I'll keep the time.",
+            "zh": "我来喊停。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "Tonight, you call time.",
+            "zh": "今晚换你喊停。"
+          }
+        },
+        {
+          "id": "arrive2",
+          "text": {
+            "en": "This minute is enough.",
+            "zh": "这一分钟够了。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "Tonight, this last minute is just for you.",
+            "zh": "今晚这最后一分钟，只给你。"
+          }
+        },
+        {
+          "id": "arrive3",
+          "text": {
+            "en": "I'm here. Start when you want.",
+            "zh": "我在，你想开始就说。"
+          },
+          "action": "say",
+          "next": "close",
+          "reply": {
+            "en": "The clock’s stopped. This minute is yours.",
+            "zh": "表停了。这一分钟归你。"
+          }
+        }
+      ]
     },
     {
       "id": "close",
@@ -112,6 +151,19 @@
           "reply": {
             "en": "Good. I’m tired of pretending.",
             "zh": "那就好。我也装累了。"
+          }
+        },
+        {
+          "id": "close3",
+          "text": {
+            "en": "Finish this set. I'm here.",
+            "zh": "这组做完，我在。"
+          },
+          "action": "say",
+          "next": "trust",
+          "reply": {
+            "en": "Just for a second, then.",
+            "zh": "那就……扶一下。"
           }
         }
       ]
@@ -174,6 +226,19 @@
             "en": "All right. A little closer.",
             "zh": "好。那我再靠近一点。"
           }
+        },
+        {
+          "id": "trust3",
+          "text": {
+            "en": "I see it. I'm not leaving.",
+            "zh": "看见了，我也不走。"
+          },
+          "action": "say",
+          "next": "meaning",
+          "reply": {
+            "en": "All right. A little closer.",
+            "zh": "好。那我再靠近一点。"
+          }
         }
       ]
     },
@@ -209,7 +274,7 @@
             "zh": "现在可以放手了。"
           },
           "action": "miss",
-          "next": "answer",
+          "next": "tomorrow",
           "reply": {
             "en": "I can finally unclench my hand.",
             "zh": "那我真的松手了。"
@@ -222,7 +287,7 @@
             "zh": "我来计时。"
           },
           "action": "stay",
-          "next": "answer",
+          "next": "tomorrow",
           "reply": {
             "en": "You count. I’ll breathe.",
             "zh": "你来数，我就只管呼吸。"
@@ -235,40 +300,13 @@
             "zh": "给自己留一分钟。"
           },
           "action": "tomorrow",
-          "next": "answer",
+          "next": "tomorrow",
           "reply": {
             "en": "I’ll take it. Stay close.",
             "zh": "好，我歇一会儿。你别走远。"
           }
         }
       ]
-    },
-    {
-      "id": "answer",
-      "stage": "echo",
-      "scene": {
-        "en": "Two taps · The second hand stops",
-        "zh": "轻碰两下表盘 · 秒针停了"
-      },
-      "shotNote": "她碰两下表盘，肩膀放松，靠在器械上冲你笑，额前碎发被汗水打湿。",
-      "lines": [
-        {
-          "en": "The clock’s stopped. This minute is yours.",
-          "zh": "表停了。这一分钟归你。"
-        }
-      ],
-      "background": "https://www.velora.black/portraits/story/odette-answer.jpg",
-      "layers": null,
-      "voice": null,
-      "video": null,
-      "camera": true,
-      "isSignal": false,
-      "options": [],
-      "autoNext": "tomorrow",
-      "echo": {
-        "en": "Tap, tap. “{signal}”",
-        "zh": "嗒、嗒。「{signal}」"
-      }
     },
     {
       "id": "tomorrow",

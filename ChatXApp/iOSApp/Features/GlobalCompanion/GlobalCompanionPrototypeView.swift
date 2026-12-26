@@ -6061,7 +6061,10 @@ private struct StorySpaceHost: View {
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
            let act = role.spaceAct,
-           let initial = pilot.currentNode(in: act, account: account, role: role) {
+           let initial = {
+               pilot.open(companion, account: account, entry: .profile)
+               return pilot.currentNode(in: act, account: account, role: role)
+           }() {
             SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role),
                             stayedInitially: ["今晚别走", "Stay tonight."].contains(pilot.signal(for: account, companion: companion)?.value ?? ""),
                             commit: { option, text, custom in
@@ -6081,7 +6084,6 @@ private struct StorySpaceHost: View {
                     try runtime.deliverStoryClosing(line, event: act.closingEvent,
                                                     companion: companion, account: account)
                 }
-                if node.stage == .ending { onContinue() }
             }, reply: { text, history, scene, shots in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)
@@ -6126,7 +6128,17 @@ private struct StorySpaceHost: View {
                 if !AccountLocalCache.isStillCurrent(account) { dismiss() }
             }
         } else {
-            Color.black.ignoresSafeArea().onAppear { dismiss() }
+            // A missing save used to flash the space closed. Keep the
+            // screen up and let the person leave with the back button.
+            VStack(spacing: 16) {
+                Text("This scene could not be opened.")
+                    .font(.headline)
+                Button("Close") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.ignoresSafeArea())
         }
     }
 

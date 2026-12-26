@@ -48,7 +48,7 @@ struct SharedStoryView: View {
     @State private var shot: String?
     @State private var stayed = false
     @State private var speaking = false
-    @State private var choiceToAnswer: String?
+    @State private var stepping = false
     @State private var choiceIndex = 0
     @State private var freeRound = 0
     @State private var nudgeOffset: CGFloat = 0
@@ -130,23 +130,16 @@ struct SharedStoryView: View {
         return node.scene.text(chinese: zh)
     }
 
-    private var timedSceneID: String? {
-        guard ready, !voiceOver, !focused, draft.isEmpty, pending == nil, notice == nil,
-              phase == .active, node.options.isEmpty, node.stage != .ending, !speaking else { return nil }
-        return node.id
-    }
-
     var body: some View {
         VStack(spacing: 10) {
             header
             card
-            choices
+            if !node.options.isEmpty { choices }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .modifier(VeloraControlGlass(cornerRadius: 16))
             }
-            composer
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -174,14 +167,6 @@ struct SharedStoryView: View {
             prefetchFixedVoices()
             await present(node)
         }
-        .task(id: timedSceneID) {
-            guard let id = timedSceneID else { return }
-            do { try await Task.sleep(for: .milliseconds(node.stage == .ending ? 2700 : 2050)) }
-            catch { return }
-            guard !Task.isCancelled, timedSceneID == id else { return }
-            followScene()
-        }
-        .task(id: pending?.id) { if let pending { await respond(to: pending) } }
         .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
@@ -335,21 +320,13 @@ struct SharedStoryView: View {
                 get: { min(max(choiceIndex, 0), max(choiceCount - 1, 0)) },
                 set: { choiceIndex = $0 }
             )) {
-                if node.options.isEmpty {
-                    ForEach(Array(freeOptions.enumerated()), id: \.offset) { index, text in
-                        optionRow(tag: toneTag(index), text: text) {
-                            confirmHaptic.impactOccurred(); sendFree(text)
-                        }
-                        .tag(index)
+                ForEach(Array(node.options.enumerated()), id: \.element.id) { index, option in
+                    optionRow(tag: toneTag(index), text: option.text.text(chinese: zh)) {
+                        confirmHaptic.impactOccurred()
+                        Task { await advance(option) }
                     }
-                } else {
-                    ForEach(Array(node.options.enumerated()), id: \.element.id) { index, option in
-                        optionRow(tag: toneTag(index), text: option.text.text(chinese: zh)) {
-                            confirmHaptic.impactOccurred(); advance(option)
-                        }
-                        .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
-                        .tag(index)
-                    }
+                    .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
+                    .tag(index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -410,7 +387,7 @@ struct SharedStoryView: View {
             .overlay { PurpleLiquidGlassFrame(cornerRadius: 27) }
             .padding(.horizontal, 28)
         }
-        .disabled(!ready || pending != nil)
+        .disabled(!ready || stepping || speaking)
     }
 
     private func sendFree(_ text: String) {
@@ -455,75 +432,45 @@ struct SharedStoryView: View {
         .buttonStyle(.plain)
     }
 
-    private func followScene() {
-        guard ready, pending == nil, node.options.isEmpty else { return }
-        let current = node
-        ready = false
-        do { try advanceScene(current, zh) }
-        catch {
-            ready = true
-            notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
-            return
-        }
-        notice = nil
-        guard let next = current.autoNext, let target = act.node(next) else {
-            dismiss()
-            return
-        }
-        withAnimation(animation) {
-            bubbles = []
-            shownLines = []
-            selected = target
-            shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
-        }
-        if phase == .active {
-            media.enter(target, playVoice: true)
-            if target.id == "knocks" || target.stage == .echo { media.playKnock() }
-        }
-    }
-
-    private func advance(_ option: Option, custom: String? = nil) {
-        guard ready, node.options.contains(where: { $0.id == option.id }),
+    /// One step for every character: show her fixed reply, play it, then
+    /// open the next question. The space stays open at the ending.
+    private func advance(_ option: Option) async {
+        guard ready, !stepping, node.options.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
+        stepping = true
         media.playChoice()
-        let text = custom ?? option.text.text(chinese: zh)
-        do { try commit(option, text, custom != nil) }
+        let text = option.text.text(chinese: zh)
+        do { try commit(option, text, false) }
         catch {
+            stepping = false
             notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
             return
         }
         if option.action == .stay || text == "今晚别走" || text == "Stay tonight." { stayed = true }
         focused = false
         notice = nil
-        writingSignal = false
-        draft = ""
-        ready = false
-        let signal = node.isSignal ? text : nil
-        let scripted = scriptedReply(for: option, custom: custom, target: target, signal: signal)
-        var lines = target.spokenLines(chinese: zh, immediateSignal: signal)
-        if let reply = option.reply?.text(chinese: zh), custom == nil {
-            lines.insert(reply, at: signal == nil ? 0 : min(1, lines.count))
-        }
-        upcoming = lines
-        // A written choice reply is fixed, so the model is not asked again.
-        // Custom typed signals and later free chat still go to the model.
-        fixedReply = scripted
+        let reply = option.reply?.text(chinese: zh) ?? ""
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
-            shownLines = scripted.map { [$0] } ?? []
+            shownLines = reply.isEmpty ? [] : [reply]
+        }
+        if !reply.isEmpty {
+            await voice(reply, sceneID: node.id, live: false)
+        }
+        withAnimation(animation) {
+            bubbles = []
+            shownLines = []
             selected = target
             shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
+            choiceIndex = 0
         }
-        if phase == .active {
-            media.enter(target, playVoice: true)
-            if target.id == "knocks" || node.isSignal { media.playKnock() }
-        }
-        choiceToAnswer = scripted == nil ? text : nil
+        if phase == .active { media.enter(target, playVoice: false) }
+        stepping = false
     }
 
     private func present(_ scene: Node) async {
         shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
-        var lines = upcoming ?? scene.spokenLines(chinese: zh)
+        var lines = scene.lines.map { $0.text(chinese: zh) }
         if stayed, scene.stage == .ending, role == .vivienne {
             lines = zh
                 ? ["上来吧。灯我留着。", "今晚不用再隔着吧台说话。"]
@@ -534,34 +481,19 @@ struct SharedStoryView: View {
                 ? ["门锁了。秒表在你手里。", "这一分钟，你说了算。"]
                 : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
         }
-        if stayed, scene.stage == .ending {
-            fixedReply = lines.joined(separator: "\n")
-        }
-        upcoming = nil
         guard scene.id == node.id else { return }
-        // All lines at once (owner 2026-12-26), and choices unlock before
-        // the reply/TTS waits below. Gating `ready` on voice (up to 25s)
-        // plus reply (up to 35s) is what made the choice box vanish.
+        if scene.stage == .ending {
+            do { try advanceScene(scene, zh) }
+            catch {
+                notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
+            }
+        }
         withAnimation(animation) {
-            for line in lines { bubbles.append(StoryLine(user: false, text: line)) }
+            shownLines = lines
             ready = true
         }
-        if let fixed = fixedReply {
-            fixedReply = nil
-            choiceToAnswer = nil
-            // Fixed reply clears the question and stands alone. Its audio
-            // was synthesized in the background while the choices were up.
-            _ = showReply(fixed)
-            await voice(fixed, sceneID: scene.id, live: false)
-        } else if let choice = choiceToAnswer {
-            choiceToAnswer = nil
-            shownLines = lines
-            await answerChoice(choice, sceneID: scene.id)
-        } else {
-            shownLines = lines
-            if let last = lines.last {
-                await voice(last, sceneID: scene.id, live: false)
-            }
+        if let last = lines.last {
+            await voice(last, sceneID: scene.id, live: false)
         }
     }
 
@@ -595,12 +527,7 @@ struct SharedStoryView: View {
 
     private func send() {
         guard ready, pending == nil else { return }
-        if writingSignal {
-            if let text = StorySpaceAct.shortSignal(draft), let option = node.options.first {
-                advance(option, custom: text)
-            }
-            return
-        }
+        if writingSignal { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         notice = nil
