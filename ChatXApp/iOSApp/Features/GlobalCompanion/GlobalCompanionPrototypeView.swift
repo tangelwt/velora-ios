@@ -605,6 +605,9 @@ struct GlobalCompanionPrototypeRootView: View {
             },
             onNavigate: goTo,
             onSelect: { card, destination in
+                // Flagship carousel / today entries return to 今天;
+                // catalog entries return to 伙伴.
+                chatReturnTab = (activeTab == .discover && !showingCompanionCatalog) ? .discover : .companions
                 selectedCompanion = card.profile
                 discoverAttribution = card.attribution
                 if let attribution = card.attribution {
@@ -5490,7 +5493,7 @@ private struct DiscoverScreen: View {
                     let lineup = flagshipCards
                     let showcase = showcaseCards
                     let grid = gridCards(showcase: showcase)
-                    if !lineup.isEmpty {
+                    if isTodayHome, !lineup.isEmpty {
                         FlagshipStoryCarousel(runtime: runtime, cards: lineup, active: trackVisibility && !isSearchExpanded,
                                               onChat: { onSelect($0, .chatconvo) },
                                               isSaved: isSaved, onToggleSaved: onToggleSaved)
@@ -6115,7 +6118,10 @@ private struct FlagshipStoryCarousel: View {
 
     private func enter(_ card: DiscoverCardEntry) {
         let pilot = SharedStoryPilot.shared
-        guard let account = AccountLocalCache.accountID, pilot.canPlay(card.profile, account: account) else {
+        // Signed out the space runs under guest-local (device-local
+        // story state, merged at sign-in) — never drop to plain chat.
+        let account = AccountLocalCache.localNamespaceID
+        guard pilot.canPlay(card.profile, account: account) else {
             onChat(card)
             return
         }
@@ -9866,10 +9872,30 @@ private struct ConversationIndex: Sendable {
             let defaults = UserDefaults.standard
             let decoder = JSONDecoder()
             var result = ConversationIndex(account: account)
+            // Stranded histories: chats written under a previous
+            // namespace on this device (old guest row / real account
+            // before sign-out) must not vanish from 聊过的人. Fall back
+            // to the longest stranded thread and copy it into the
+            // current namespace so opening the chat shows it too.
+            let allKeys = defaults.dictionaryRepresentation().keys
             for id in request.ids {
                 if Task.isCancelled { break }
-                let bytes = defaults.data(forKey: prefix + id)
-                    ?? (includeLegacy ? defaults.data(forKey: "velora.chatHistory." + id) : nil)
+                var bytes = defaults.data(forKey: prefix + id)
+                if bytes == nil {
+                    let suffix = ".chatHistory." + id
+                    var best: Data?
+                    for key in allKeys where key.hasPrefix("velora.account.") && key.hasSuffix(suffix) {
+                        guard let data = defaults.data(forKey: key) else { continue }
+                        if best == nil || data.count > best!.count { best = data }
+                    }
+                    if let best {
+                        bytes = best
+                        defaults.set(best, forKey: prefix + id)
+                    }
+                }
+                if bytes == nil, includeLegacy {
+                    bytes = defaults.data(forKey: "velora.chatHistory." + id)
+                }
                 let messages = bytes.flatMap { try? decoder.decode([FigmaChatMessage].self, from: $0) } ?? []
                 let (last, unread) = ProactiveInbox.listPreview(messages, account: account, companionID: id)
                 guard let last else { continue }
