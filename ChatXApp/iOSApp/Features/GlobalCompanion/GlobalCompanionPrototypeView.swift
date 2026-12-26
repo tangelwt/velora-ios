@@ -16224,12 +16224,18 @@ private struct MeProCard: View {
                     .foregroundStyle(Color(hex: 0x5C3D10))
                     .padding(.top, 9)
             } else {
-                Text("Unlock unlimited conversation, dedicated companions and premium energy")
-                    .font(VeloraRedesign.sans(13.5, .semibold))
-                    .foregroundStyle(Color(hex: 0x5C3D10))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.top, 6)
+                // Two deliberate lines so the full slogan always shows
+                // on the gold card instead of truncating to one line.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Unlock her bolder, more intimate side.")
+                    Text("She takes the lead with Pro.")
+                }
+                .font(VeloraRedesign.sans(13.5, .semibold))
+                .foregroundStyle(Color(hex: 0x5C3D10))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
                 HStack(spacing: 0) {
                     priceOption(price: monthlyPrice, note: "per month", isYearly: false)
                     priceOption(price: yearlyPrice, note: "per year", isYearly: true)
