@@ -31,6 +31,10 @@ struct SharedStoryView: View {
     @StateObject private var media = StorySpaceMedia()
     @State private var selected: Node?
     @State private var bubbles: [StoryLine] = []
+    /// What the card text box shows right now: the node's question lines,
+    /// replaced (not appended to) by her reply when it arrives.
+    @State private var shownLines: [String] = []
+    @State private var quoteHeight: CGFloat = 44
     @State private var upcoming: [String]?
     @State private var ready = false
     @State private var draft = ""
@@ -58,11 +62,24 @@ struct SharedStoryView: View {
         return node.background
     }
     private var quote: String {
-        // Owner 2026-12-26: no flowing text. The whole question/reply is
-        // shown at once in the card text box so it can be read clearly.
-        let spoken = bubbles.filter { !$0.user }.map(\.text)
-        if !spoken.isEmpty { return spoken.joined(separator: "\n") }
+        // Owner 2026-12-26: no flowing text, shown all at once. Only the
+        // current question OR her latest reply — a reply clears the
+        // question instead of stacking under it, and a repeated fallback
+        // line never shows twice.
+        if !shownLines.isEmpty { return shownLines.joined(separator: "\n") }
         return node.lines.map { $0.text(chinese: zh) }.joined(separator: "\n")
+    }
+
+    /// Replace the card text with her reply alone. Returns false when the
+    /// reply is the same line already on screen (repeated fallback), so
+    /// callers do not append a duplicate to the history.
+    @discardableResult
+    private func showReply(_ text: String) -> Bool {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return false }
+        let duplicate = shownLines == [line]
+        withAnimation(animation) { shownLines = [line] }
+        return !duplicate
     }
     private var place: String {
         if stayed, node.stage == .ending, role == .vivienne {
@@ -180,13 +197,22 @@ struct SharedStoryView: View {
                 }
                 Text(place).font(.caption).foregroundStyle(.white.opacity(0.72))
                 if !quote.isEmpty {
+                    // Box hugs the text: two lines at rest, grows with the
+                    // words, scrolls only past the cap. A bare ScrollView
+                    // always stretched to the cap, leaving a tall empty box
+                    // under a two-line question (owner 2026-12-26).
                     ScrollView(.vertical, showsIndicators: false) {
                         Text(quote)
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(GeometryReader { proxy in
+                                Color.clear.preference(key: QuoteHeightKey.self,
+                                                       value: proxy.size.height)
+                            })
                     }
-                    .frame(maxHeight: 168)
+                    .frame(height: min(max(quoteHeight, 44), 168))
+                    .onPreferenceChange(QuoteHeightKey.self) { quoteHeight = $0 }
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -393,6 +419,7 @@ struct SharedStoryView: View {
         }
         withAnimation(animation) {
             bubbles = []
+            shownLines = []
             selected = target
             shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
         }
@@ -425,6 +452,7 @@ struct SharedStoryView: View {
         upcoming = lines
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
+            shownLines = []
             selected = target
             shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
         }
@@ -455,6 +483,8 @@ struct SharedStoryView: View {
         // plus reply (up to 35s) is what made the choice box vanish.
         withAnimation(animation) {
             for line in lines { bubbles.append(StoryLine(user: false, text: line)) }
+            // The question alone in the box until her reply replaces it.
+            shownLines = lines
             ready = true
         }
         if let choice = choiceToAnswer {
@@ -479,11 +509,14 @@ struct SharedStoryView: View {
         if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
             withAnimation(animation) { shot = next }
         }
-        withAnimation(animation) {
-            if let index = bubbles.lastIndex(where: { !$0.user }) {
-                bubbles[index] = StoryLine(user: false, text: parsed.text)
-            } else {
-                bubbles.append(StoryLine(user: false, text: parsed.text))
+        // Reply clears the question and stands alone, then she speaks it.
+        if showReply(parsed.text) {
+            withAnimation(animation) {
+                if let index = bubbles.lastIndex(where: { !$0.user }) {
+                    bubbles[index] = StoryLine(user: false, text: parsed.text)
+                } else {
+                    bubbles.append(StoryLine(user: false, text: parsed.text))
+                }
             }
         }
         await voice(parsed.text, sceneID: sceneID)
@@ -529,7 +562,11 @@ struct SharedStoryView: View {
         if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
             withAnimation(animation) { shot = next }
         }
-        withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
+        // Reply clears the question and stands alone, then she speaks it.
+        // A repeated fallback line is not appended a second time.
+        if showReply(spoken) {
+            withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
+        }
         ready = true
         await voice(spoken, sceneID: node.id)
     }
@@ -568,6 +605,13 @@ struct SharedStoryView: View {
         }
         media.duckForVoice(false)
         speaking = false
+    }
+}
+
+private struct QuoteHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 44
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
