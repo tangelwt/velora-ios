@@ -694,7 +694,7 @@ struct SharedStoryView: View {
 }
 
 private struct QuoteHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 44
+    static let defaultValue: CGFloat = 44
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
