@@ -179,11 +179,12 @@ public actor BackendSession {
                 // stored identity was a legacy guest row (or an account
                 // this device can no longer prove); drop it and record
                 // its namespace for the app layer to merge locally.
-                let previous = Self.enterGuestLocal()
-                BackendCredentialStore.rememberInstallation(
-                    installationID.uuidString.lowercased(),
-                    generation: generation
-                )
+                let previous = BackendCredentialStore.userID
+                guard BackendCredentialStore.clear(
+                    expected: generation, recordLegacy: true, remembering: installationID.uuidString.lowercased()
+                ) else {
+                    throw BackendSessionError.accountChanged
+                }
                 return BackendBootstrapResult.guestLocal(previousUserID: previous)
             case .account(let session):
                 guard BackendCredentialStore.save(
@@ -312,20 +313,18 @@ public actor BackendSession {
         ))
     }
 
+    public nonisolated var credentialGeneration: UUID { BackendCredentialStore.generation }
+
     /// Adopts the session returned by /v1/auth/link. After sign-in the
     /// stored token/user/installation must point at the real account
     /// immediately, or every following request keeps presenting the
     /// signed-out (or abandoned) identity.
-    public func adoptLinkedSession(
-        token: String, userId: String, installationId: String
+    public nonisolated func adoptLinkedSession(
+        token: String, userId: String, installationId: String, expectedGeneration: UUID
     ) -> Bool {
-        let generation = BackendCredentialStore.generation
-        rememberedInstallation = UUID(uuidString: installationId).map { ($0, generation) }
-        return BackendCredentialStore.save(
-            token: token, userID: userId,
-            installationID: installationId,
-            sessionInstallationID: installationId,
-            generation: generation
+        BackendCredentialStore.save(
+            token: token, userID: userId, installationID: installationId,
+            sessionInstallationID: installationId, generation: expectedGeneration, rotate: true
         )
     }
 
@@ -333,19 +332,7 @@ public actor BackendSession {
         BackendCredentialStore.clear()
     }
 
-    /// Drops any stored session and enters signed-out local mode,
-    /// recording the dropped identity for local namespace merging.
-    /// Returns the dropped user id, if there was one.
-    @discardableResult
-    public nonisolated static func enterGuestLocal() -> String? {
-        let previous = BackendCredentialStore.userID
-        if let previous, !previous.isEmpty {
-            UserDefaults.standard.set(previous, forKey: pendingLegacyMigrationKey)
-        }
-        BackendCredentialStore.clear()
-        return previous
-    }
-
+    /// Re-bootstrap the current installation without reviving an earlier session.
     public func refresh(
         baseURL: URL = GatewayBaseURL.current,
         session: URLSession = .shared
@@ -464,31 +451,38 @@ enum BackendCredentialStore {
 
     static func save(
         token: String, userID: String, installationID: String, sessionInstallationID: String,
-        generation: UUID
+        generation: UUID, rotate: Bool = false
     ) -> Bool {
         state.lock.withLock {
             guard state.generation == generation else { return false }
-            write(token, account: tokenAccount)
-            write(userID, account: userAccount)
-            write(installationID, account: installationAccount)
-            write(sessionInstallationID, account: sessionInstallationID)
+            // Invalidate all earlier bootstrap and retry attempts atomically.
+            if rotate { state.generation = UUID() }
+            guard write(installationID, account: installationAccount),
+                  write(sessionInstallationID, account: sessionInstallationAccount),
+                  write(userID, account: userAccount),
+                  write(token, account: tokenAccount) else {
+                // Never present a previous token with a newly written user ID.
+                state.generation = UUID()
+                delete(account: tokenAccount)
+                delete(account: userAccount)
+                delete(account: sessionInstallationAccount)
+                return false
+            }
             // A real session supersedes any legacy guest credential.
             delete(account: guestCredentialAccount)
             return true
         }
     }
 
-    /// Keeps the device installation id. Sign-out and guest-local mode
-    /// still need it for the next Apple login; it is not an account.
-    static func rememberInstallation(_ installationID: String, generation: UUID) {
+    @discardableResult
+    static func clear(expected: UUID? = nil, recordLegacy: Bool = false, remembering installationID: String? = nil) -> Bool {
         state.lock.withLock {
-            guard state.generation == generation else { return }
-            write(installationID, account: installationAccount)
-        }
-    }
-
-    static func clear() {
-        state.lock.withLock {
+            if let expected, state.generation != expected { return false }
+            if let installationID { write(installationID, account: installationAccount) }
+            if recordLegacy {
+                guard let previous = read(account: userAccount), !previous.isEmpty else { return true }
+                UserDefaults.standard.set(previous, forKey: BackendSession.pendingLegacyMigrationKey)
+            }
             state.generation = UUID()
             delete(account: tokenAccount)
             delete(account: userAccount)
@@ -497,6 +491,7 @@ enum BackendCredentialStore {
             // guest-local now, and presenting it again could only
             // resurrect a guest row the backend no longer supports.
             delete(account: guestCredentialAccount)
+            return true
         }
     }
 
@@ -573,7 +568,7 @@ enum GatewayErrorPayload {
         }
 
         var isFreeChatLimit: Bool {
-            if code == 429 { return true }
+            if code == 42910 || code == 429 { return true }
             guard let errorCode = errorCode?.lowercased() else { return false }
             return errorCode.contains("quota") || errorCode.contains("daily_limit")
                 || errorCode.contains("chat_limit") || errorCode.contains("allowance")

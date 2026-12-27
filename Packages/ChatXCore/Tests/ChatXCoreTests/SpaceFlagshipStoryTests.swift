@@ -3,6 +3,37 @@ import XCTest
 @testable import ChatXCore
 
 final class SpaceFlagshipStoryTests: XCTestCase {
+    func testGuestRekeyRetainsProgressAfterCoding() throws {
+        var story = SharedStory()
+        story.start(at: .now)
+        story.chooseSignal(at: .now)
+        XCTAssertTrue(story.finishSpace(at: .now))
+        let account = SharedStory()
+        let before = story.completedAt
+        story.rekeyMemories([story.signalID: account.signalID, story.dateID: account.dateID,
+                             story.choiceID: account.choiceID])
+        let restored = try JSONDecoder().decode(SharedStory.self, from: JSONEncoder().encode(story))
+        XCTAssertEqual(restored.memoryIDs, account.memoryIDs)
+        XCTAssertEqual(restored.completedAt, before)
+    }
+
+    func testEndingActionMigrationAndPreparedVoiceKeys() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            let signal = try XCTUnwrap(act.nodes.first(where: \.isSignal))
+            for choice in signal.options {
+                XCTAssertEqual(act.legacySignalAction(choice.text.zh), choice.action)
+                XCTAssertEqual(act.legacySignalAction(choice.text.en), choice.action)
+            }
+        }
+        XCTAssertEqual(try StorySpaceAct.load(for: .vivienne).legacySignalAction("今晚别走"), .stay)
+        XCTAssertEqual(StorySpaceAct.stayEnding(role: .vivienne, chinese: true)?.joined(separator: "\n"),
+                       "上来吧。灯我留着。\n今晚不用再隔着吧台说话。")
+        XCTAssertEqual(StorySpaceAct.stayEnding(role: .odette, chinese: false)?.joined(separator: "\n"),
+                       "Door's locked. The watch is in your hand.\nThis minute, you call it.")
+        XCTAssertNil(StorySpaceAct.stayEnding(role: .sua, chinese: true))
+    }
+
     func testEveryRouteAndResumeWithoutMedia() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)

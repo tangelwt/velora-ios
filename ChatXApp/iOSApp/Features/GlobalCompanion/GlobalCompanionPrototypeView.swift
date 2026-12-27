@@ -2357,7 +2357,7 @@ private final class VeloraRuntimeState {
 
         isStreaming = true
         defer { isStreaming = false }
-        incrementDailyChatCount()
+        let countsTowardLimit = tier == .free
         reportUsageOnce(companion: companion)
 
         var assistantReply = ""
@@ -2380,6 +2380,8 @@ private final class VeloraRuntimeState {
             for try await event in container.llmService.chatStream(request) {
                 switch event {
                 case .delta(let text):
+                    guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return false }
+                    if countsTowardLimit && assistantReply.isEmpty && !text.isEmpty { incrementDailyChatCount() }
                     assistantReply += text
                     onDelta(text)
                 case .moderationBlock(let message):
@@ -2395,6 +2397,7 @@ private final class VeloraRuntimeState {
                     return true
                 }
             }
+            guard !Task.isCancelled, !assistantReply.isEmpty else { return false }
             if AccountLocalCache.isStillCurrent(account) {
                 await refresh()
                 extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
@@ -2447,7 +2450,7 @@ private final class VeloraRuntimeState {
 
         isStreaming = true
         defer { isStreaming = false }
-        incrementDailyChatCount()
+        let countsTowardLimit = tier == .free
 
         // The companion speaks first here — there's no user text yet to read
         // a language off of, so without this hint the opening line always
@@ -2489,6 +2492,8 @@ private final class VeloraRuntimeState {
             for try await event in container.llmService.chatStream(request) {
                 switch event {
                 case .delta(let text):
+                    guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return false }
+                    if countsTowardLimit && assistantReply.isEmpty && !text.isEmpty { incrementDailyChatCount() }
                     assistantReply += text
                     onDelta(text)
                 case .moderationBlock(let message):
@@ -2739,6 +2744,9 @@ private final class VeloraRuntimeState {
         let trimmed = Array(messages.filter { $0.isProactiveInboxMessage != true }.suffix(80))
         guard let data = try? JSONEncoder().encode(trimmed) else { return }
         AccountLocalCache.set(data, forLegacyKey: chatHistoryKey(for: companion))
+        if let account = AccountLocalCache.accountID, trimmed.last?.syncIncomplete != true {
+            ChatUploadQueue.shared.stage(trimmed, companion: companion.id, account: account)
+        }
         if companion.id != CompanionProfile.liveHost.id { historyRevision &+= 1 }
         if trimmed.contains(where: \.fromUser) {
             var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
@@ -2813,6 +2821,7 @@ private final class VeloraRuntimeState {
                 return
             }
         }
+        ChatUploadQueue.shared.discard(companion: companion.id)
         AccountLocalCache.remove(legacyKey: chatHistoryKey(for: companion))
         historyRevision &+= 1
         var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
@@ -2856,6 +2865,7 @@ private final class VeloraRuntimeState {
             }
         }
         for id in variants {
+            ChatUploadQueue.shared.discard(companion: id)
             AccountLocalCache.remove(legacyKey: "velora.chatHistory.\(id)")
             ProactiveInbox.shared.deleteMessages(for: id)
         }
@@ -6066,14 +6076,13 @@ private struct StorySpaceHost: View {
                return pilot.currentNode(in: act, account: account, role: role)
            }() {
             SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role),
-                            stayedInitially: ["今晚别走", "Stay tonight."].contains(pilot.signal(for: account, companion: companion)?.value ?? ""),
+                            stayedInitially: pilot.stayed(in: act, account: account, companion: companion),
                             commit: { option, text, custom in
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
             }, advanceScene: { node, chinese in
                 try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
-                    let meaning = pilot.signal(for: account, companion: companion)?.value
-                    let stayedNow = meaning == "今晚别走" || meaning == "Stay tonight."
+                    let stayedNow = pilot.stayed(in: act, account: account, companion: companion)
                     let line: String
                     if role == .vivienne, stayedNow {
                         line = chinese ? "灯还亮着。……你还在吗？" : "The light’s still on. …Are you still here?"
@@ -11646,6 +11655,9 @@ private struct ChatConvoScreen: View {
             guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
+                if let index = messages.firstIndex(where: { $0.id == assistantId }) {
+                    messages[index].syncIncomplete = false
+                }
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: replyText, replyToMessageID: replyToMessageID, account: account)
                 if companion.flagship != nil {
                     portraitEmotion = EmotionTags.extractLast(from: rawReply).emotion
@@ -11657,7 +11669,7 @@ private struct ChatConvoScreen: View {
             // completion) — without this, the placeholder bubble is left
             // showing "..." forever since only the failure path replaced it.
             if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
-                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
+                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString(), syncIncomplete: true)
                 runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
             let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text, account: account)
@@ -11732,18 +11744,23 @@ private struct ChatConvoScreen: View {
         runtime.saveChatMessages(messages, for: companion)
         replyTask = Task {
             var rawReply = ""
-            _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: userText) { delta in
+            let delivered = await runtime.streamReply(companion: companion, messages: previousMessages, userText: userText) { delta in
                 rawReply += delta
                 appendAssistantDelta(delta, to: assistantId, account: account)
             }
             guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+            if delivered, let index = messages.firstIndex(where: { $0.id == assistantId }),
+               !messages[index].textContent.isEmpty {
+                messages[index].syncIncomplete = false
+                runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+            }
             _ = await deliverRequestedPhoto(from: rawReply, requestedBy: userText, account: account)
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty
             // completion) — without this, the placeholder bubble is left
             // showing "..." forever since only the failure path replaced it.
             if let index = messages.firstIndex(where: { $0.id == assistantId }), messages[index].textContent.isEmpty {
-                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString())
+                messages[index] = FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(runtime.statusMessage ?? "I couldn't reply just now."), time: FigmaChatMessage.currentTimeString(), syncIncomplete: true)
                 runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
             replyTask = nil
@@ -11754,7 +11771,8 @@ private struct ChatConvoScreen: View {
         guard AccountLocalCache.isStillCurrent(account),
               let index = messages.firstIndex(where: { $0.id == id }) else { return }
         let combined = EmotionTags.strip(messages[index].textContent + delta)
-        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(combined), time: messages[index].time)
+        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(combined), time: messages[index].time,
+                                           syncID: messages[index].syncID, syncIncomplete: true)
         runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
@@ -11860,6 +11878,14 @@ struct FigmaChatMessage: Identifiable, Codable, Sendable {
     var vivienneStoryEvent: String? = nil
     // A spoken closing line remains ordinary assistant context for the user's reply.
     var spaceClosingID: String? = nil
+    // A local display id may be renumbered when two histories merge.
+    var syncID: String? = UUID().uuidString
+    var restoredFromServer: Bool? = nil
+    var syncIncomplete: Bool? = nil
+
+    func uploadID(account: String, companion: String) -> String {
+        syncID ?? "\(account)-\(companion)-\(id)"
+    }
 
     var textContent: String {
         switch kind {
@@ -17081,7 +17107,9 @@ enum AccountLocalCache {
                     didCompleteUserTurn: message.didCompleteUserTurn,
                     isVivienneStoryEcho: message.isVivienneStoryEcho,
                     vivienneStoryEvent: message.vivienneStoryEvent,
-                    spaceClosingID: message.spaceClosingID
+                    spaceClosingID: message.spaceClosingID,
+                    syncID: message.syncID, restoredFromServer: message.restoredFromServer,
+                    syncIncomplete: message.syncIncomplete
                 )
             }
             if let data = try? JSONEncoder().encode(renumbered) { return data }

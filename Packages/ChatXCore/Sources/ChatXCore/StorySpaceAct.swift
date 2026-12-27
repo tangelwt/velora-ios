@@ -137,6 +137,27 @@ public struct StorySpaceAct: Codable, Sendable {
         node(sourceID)?.options.first { $0.id == id }
     }
 
+    /// Migration only. Current saves carry the action, independent of locale or edits.
+    public func legacySignalAction(_ value: String) -> Action? {
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let text = value.trimmingCharacters(in: trim)
+        return nodes.first(where: \.isSignal)?.options.first { option in
+            [option.text.en, option.text.zh].contains { $0.trimmingCharacters(in: trim) == text }
+        }?.action
+    }
+
+    public static func stayEnding(role: FlagshipRole, chinese: Bool) -> [String]? {
+        switch role {
+        case .vivienne:
+            return chinese ? ["上来吧。灯我留着。", "今晚不用再隔着吧台说话。"]
+                : ["Come up. I left the lamp on.", "No more talking across the bar tonight."]
+        case .odette:
+            return chinese ? ["门锁了。秒表在你手里。", "这一分钟，你说了算。"]
+                : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
+        case .sua: return nil
+        }
+    }
+
     public var closingEvent: String { "space.\(storyID).v\(version).closing" }
 
     public static func shortSignal(_ raw: String) -> String? {

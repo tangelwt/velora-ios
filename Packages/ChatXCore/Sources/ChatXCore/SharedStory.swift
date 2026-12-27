@@ -41,9 +41,9 @@ public struct SharedStory: Codable, Equatable, Sendable {
         case callback
     }
 
-    public let signalID: UUID
-    public let choiceID: UUID
-    public let dateID: UUID
+    public private(set) var signalID: UUID
+    public private(set) var choiceID: UUID
+    public private(set) var dateID: UUID
     public private(set) var startedAt: Date?
     public private(set) var signalChosenAt: Date?
     public private(set) var branch: Branch?
@@ -59,6 +59,12 @@ public struct SharedStory: Codable, Equatable, Sendable {
     }
 
     public var memoryIDs: Set<UUID> { [signalID, choiceID, dateID] }
+
+    public mutating func rekeyMemories(_ ids: [UUID: UUID]) {
+        signalID = ids[signalID] ?? signalID
+        choiceID = ids[choiceID] ?? choiceID
+        dateID = ids[dateID] ?? dateID
+    }
 
     public mutating func start(at now: Date) { if startedAt == nil { startedAt = now } }
 

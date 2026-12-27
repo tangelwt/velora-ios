@@ -202,6 +202,10 @@ struct ChatXAppMain: App {
             Task { await ProactivePreferencesStore.shared.refresh() }
             return
         }
+        if let account = AccountLocalCache.accountID {
+            AppleAuthManager.shared.repairGuestStoryIDsIfNeeded(account: account)
+        }
+        ChatUploadQueue.shared.retryPending()
         CompanionMemorySync.shared.retryPending()
         Task {
             let proactive = ProactivePreferencesStore.shared

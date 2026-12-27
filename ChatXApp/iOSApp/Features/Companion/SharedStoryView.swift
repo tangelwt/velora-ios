@@ -46,7 +46,8 @@ struct SharedStoryView: View {
     @State private var pending: StoryLine?
     @State private var notice: String?
     @State private var shot: String?
-    @State private var stayed = false
+    @State private var selectedStay: Bool?
+    private var stayed: Bool { selectedStay ?? stayedInitially }
     @State private var speaking = false
     @State private var stepping = false
     @State private var choiceIndex = 0
@@ -109,10 +110,8 @@ struct SharedStoryView: View {
                 lines.append(reply)
             }
         }
-        if stayed, node.stage == .ending {
-            lines.append(role == .vivienne
-                ? (zh ? "上来吧。灯我留着。\n今晚不用再隔着吧台说话。" : "Come up. I left the lamp on.\nNo more talking across the bar tonight.")
-                : (zh ? "门锁了。秒表在你手里。\n这一分钟，你说了算。" : "Door's locked. The watch is in your hand.\nThis minute, you call it."))
+        if stayed, node.stage == .ending, let ending = StorySpaceAct.stayEnding(role: role, chinese: zh) {
+            lines.append(ending.joined(separator: "\n"))
         }
         let unique = Array(Set(lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
         let prefetch = self.prefetch
@@ -167,7 +166,6 @@ struct SharedStoryView: View {
             prefetchFixedVoices()
             await present(node)
         }
-        .onAppear { stayed = stayedInitially }
         .onChange(of: phase, initial: true) { _, state in
             guard state == .active else { media.stop(); return }
             startMedia()
@@ -446,7 +444,7 @@ struct SharedStoryView: View {
             notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
             return
         }
-        if option.action == .stay || text == "今晚别走" || text == "Stay tonight." { stayed = true }
+        if node.isSignal { selectedStay = option.action == .stay }
         focused = false
         notice = nil
         let reply = option.reply?.text(chinese: zh) ?? ""
@@ -471,16 +469,8 @@ struct SharedStoryView: View {
     private func present(_ scene: Node) async {
         shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
         var lines = scene.lines.map { $0.text(chinese: zh) }
-        if stayed, scene.stage == .ending, role == .vivienne {
-            lines = zh
-                ? ["上来吧。灯我留着。", "今晚不用再隔着吧台说话。"]
-                : ["Come up. I left the lamp on.", "No more talking across the bar tonight."]
-        }
-        if stayed, scene.stage == .ending, role == .odette {
-            lines = zh
-                ? ["门锁了。秒表在你手里。", "这一分钟，你说了算。"]
-                : ["Door's locked. The watch is in your hand.", "This minute, you call it."]
-        }
+        let special = stayed && scene.stage == .ending ? StorySpaceAct.stayEnding(role: role, chinese: zh) : nil
+        if let special { lines = special }
         guard scene.id == node.id else { return }
         if scene.stage == .ending {
             do { try advanceScene(scene, zh) }
@@ -492,8 +482,8 @@ struct SharedStoryView: View {
             shownLines = lines
             ready = true
         }
-        if let last = lines.last {
-            await voice(last, sceneID: scene.id, live: false)
+        if let spoken = special?.joined(separator: "\n") ?? lines.last {
+            await voice(spoken, sceneID: scene.id, live: false)
         }
     }
 

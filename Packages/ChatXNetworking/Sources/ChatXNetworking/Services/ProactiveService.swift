@@ -164,7 +164,7 @@ public final class ProactiveService: Sendable {
             "companion_id": companionId,
             "messages": messages
         ]
-        try await post(path: "v1/chat/sync", body: body)
+        try await acknowledged("v1/chat/sync", body: body, expectedAccount: userId)
     }
 
     // MARK: - Auth
@@ -176,13 +176,13 @@ public final class ProactiveService: Sendable {
     /// real account plus the complete profile. Discarding it stranded
     /// the wallet on the old identity (owner bug 2026-12-25).
     @discardableResult
-    public func linkAppleAccount(identityToken: String, displayName: String?, email: String?) async throws -> AppleLinkResult {
+    public func linkAppleAccount(identityToken: String, displayName: String?, email: String?, deviceID: String? = nil) async throws -> AppleLinkResult {
         var body: [String: String] = [
             "identity_token": identityToken
         ]
         if let displayName { body["display_name"] = displayName }
         if let email { body["email"] = email }
-        let installationID = BackendCredentialStore.installationID
+        let installationID = deviceID ?? BackendCredentialStore.installationID
             ?? BackendCredentialStore.sessionInstallationID
         if let installationID, !installationID.isEmpty {
             body["installation_id"] = installationID
@@ -247,12 +247,11 @@ public final class ProactiveService: Sendable {
     // MARK: - Memories
 
     public func syncMemories(userId: String, companionId: String, memories: [[String: String]], expectedAccount: String? = nil) async throws {
-        let body: [String: Any] = [
-            "user_id": userId,
-            "companion_id": companionId,
-            "memories": memories
-        ]
-        try await acknowledged("v1/memories/sync", body: body, expectedAccount: expectedAccount)
+        for offset in stride(from: 0, to: memories.count, by: 200) {
+            let batch = Array(memories[offset..<min(offset + 200, memories.count)])
+            let body: [String: Any] = ["user_id": userId, "companion_id": companionId, "memories": batch]
+            try await acknowledged("v1/memories/sync", body: body, expectedAccount: expectedAccount)
+        }
     }
 
     public func deleteMemory(userId: String, companionId: String, memoryId: String, expectedAccount: String? = nil) async throws {
@@ -265,20 +264,35 @@ public final class ProactiveService: Sendable {
     }
 
     public func fetchMemories(userId: String, companionId: String, expectedAccount: String? = nil) async throws -> [ServerMemory] {
-        let body: [String: String] = [
-            "user_id": userId,
-            "companion_id": companionId
-        ]
-        let data = try await requestData(path: "v1/memories/fetch", body: body, requiresAuthorization: true, expectedAccount: expectedAccount)
-        let response = try JSONDecoder().decode(MemoriesResponse.self, from: data)
-        guard response.code == 0, let snapshot = response.data, let rows = snapshot.memories,
-              snapshot.has_more != true, snapshot.next_cursor == nil,
-              snapshot.total == nil || snapshot.total == rows.count,
-              rows.allSatisfy({ $0.companion_id == companionId && UUID(uuidString: $0.id) != nil }),
-              Set(rows.compactMap { UUID(uuidString: $0.id) }).count == rows.count else {
-            throw ProactiveError.serverError(response.code ?? -1)
-        }
-        return rows
+        var result: [ServerMemory] = []
+        var ids = Set<UUID>()
+        var cursors = Set<String>()
+        var cursor: String?
+        repeat {
+            var body: [String: Any] = ["user_id": userId, "companion_id": companionId, "paginate": true]
+            if let cursor { body["cursor"] = cursor }
+            let data = try await requestData(path: "v1/memories/fetch", body: body,
+                                             requiresAuthorization: true, expectedAccount: expectedAccount)
+            let response = try JSONDecoder().decode(MemoriesResponse.self, from: data)
+            guard response.code == 0, let snapshot = response.data, let rows = snapshot.memories else {
+                throw ProactiveError.serverError(response.code ?? -1)
+            }
+            for row in rows {
+                guard row.companion_id == companionId, let id = UUID(uuidString: row.id),
+                      ids.insert(id).inserted else { throw ProactiveError.serverError(-1) }
+            }
+            result.append(contentsOf: rows)
+            if snapshot.has_more == true {
+                guard !rows.isEmpty, let next = snapshot.next_cursor, !next.isEmpty,
+                      cursors.insert(next).inserted else { throw ProactiveError.serverError(-1) }
+                cursor = next
+            } else {
+                guard snapshot.next_cursor == nil, snapshot.total == nil || snapshot.total == result.count
+                else { throw ProactiveError.serverError(-1) }
+                cursor = nil
+            }
+        } while cursor != nil
+        return result
     }
 
     // MARK: - Companion stats (social-proof counters, owner request 2026-07-17)

@@ -183,9 +183,16 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
             if authorization == nil,
                let appTransactionID = await AppleTransactionIdentity.appTransactionID() {
-                // Header twin of the body field, so a retry that drops
-                // a stale guest token still carries the identity the
-                // free allowance is counted against.
+                // A retry that dropped an expired session needs the signed
+                // App Transaction in the body, not just the display id.
+                if let data = request.httpBody,
+                   var payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   payload["signed_app_transaction"] == nil,
+                   let proof = await AppleTransactionIdentity.current() {
+                    payload["app_transaction_id"] = proof.appTransactionID
+                    payload["signed_app_transaction"] = proof.signedAppTransaction
+                    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                }
                 request.setValue(appTransactionID, forHTTPHeaderField: "X-Velora-App-Transaction-Id")
             }
             let (bytes, response) = try await session.bytes(for: request)
@@ -204,7 +211,9 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                 // bootstrap cleaned it up. Drop it and retry once as a
                 // signed-out guest; the turn itself was refused, so
                 // replaying cannot double-charge the allowance.
-                _ = BackendSession.enterGuestLocal()
+                guard BackendCredentialStore.clear(expected: rejected.generation, recordLegacy: true) else {
+                    throw BackendSessionError.accountChanged
+                }
                 authorization = nil
                 canRetry = false
                 continue

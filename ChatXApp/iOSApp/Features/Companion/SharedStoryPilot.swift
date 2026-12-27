@@ -16,6 +16,7 @@ final class SharedStoryPilot {
         var spaceVersion: Int?
         var replyID: String?
         var replyChinese: Bool?
+        var signalAction: StorySpaceAct.Action?
     }
 
     enum Entry: String {
@@ -100,6 +101,7 @@ final class SharedStoryPilot {
                                              value: Self.day(current.story.startedAt ?? .now)) else { throw SaveError.unavailable }
             try storeMemories([(current.story.choiceID, choice), (current.story.dateID, date),
                                (current.story.signalID, signal)], companion: companion)
+            current.signalAction = actual.action
             current.story.chooseSignal(at: .now)
             VeloraAnalytics.story(role, .signal, ["option": custom ? "custom" : preset.preset])
         } else if node.stage == .confession {
@@ -131,6 +133,14 @@ final class SharedStoryPilot {
         save(current, role: role)
     }
 
+
+    func stayed(in act: StorySpaceAct, account: String, companion: CompanionProfile) -> Bool {
+        guard let role = companion.flagship, canPlay(companion, account: account) else { return false }
+        let state = state(for: account, role: role)
+        if let action = state.signalAction { return action == .stay }
+        guard let old = signal(for: account, companion: companion)?.value else { return false }
+        return act.legacySignalAction(old) == .stay
+    }
 
     func signal(for account: String, companion: CompanionProfile) -> CompanionMemory? {
         guard let role = companion.flagship, canPlay(companion, account: account) else { return nil }
@@ -216,6 +226,45 @@ final class SharedStoryPilot {
         } catch {
             context.rollback()
             throw error
+        }
+    }
+
+    // The guest-local namespace is identical on every phone. Translate both
+    // generations of story IDs before the first upload, including old saves.
+    func guestMemoryMap(target: String) -> [UUID: UUID] {
+        var map: [UUID: UUID] = [:]
+        for role in FlagshipRole.allCases {
+            for version in ["", "space2"] {
+                let old = newStory(account: AccountLocalCache.guestLocalID, role: role, revision: version)
+                let new = newStory(account: target, role: role, revision: version)
+                map[old.signalID] = new.signalID
+                map[old.choiceID] = new.choiceID
+                map[old.dateID] = new.dateID
+            }
+        }
+        return map
+    }
+
+    func rekeySaves(target: String, ids: [UUID: UUID]) {
+        let defaults = UserDefaults.standard
+        let prefix = "velora.account.\(target)."
+        for role in FlagshipRole.allCases {
+            for suffix in ["", ".space2"] {
+                let key = prefix + String(role.cacheKey.dropFirst("velora.".count)) + suffix
+                guard let data = defaults.data(forKey: key),
+                      var save = try? JSONDecoder().decode(State.self, from: data),
+                      save.story.memoryIDs.contains(where: { ids[$0] != nil }) else { continue }
+                save.story.rekeyMemories(ids)
+                if let bytes = try? JSONEncoder().encode(save) {
+                    defaults.set(bytes, forKey: key)
+                    revision += 1
+                }
+            }
+        }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) && key.hasSuffix(".forgotten") {
+            guard let deleted = defaults.stringArray(forKey: key) else { continue }
+            let replacements = deleted.compactMap { UUID(uuidString: $0) }.compactMap { ids[$0]?.uuidString }
+            if !replacements.isEmpty { defaults.set(Array(Set(deleted + replacements)), forKey: key) }
         }
     }
 

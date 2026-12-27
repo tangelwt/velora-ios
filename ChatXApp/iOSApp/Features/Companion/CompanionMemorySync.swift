@@ -103,8 +103,9 @@ final class CompanionMemorySync {
         let snapshot = try await service.fetchMemories(userId: account, companionId: id, expectedAccount: account)
         guard AccountLocalCache.isStillCurrent(account) else { return }
         var remote: [UUID: ServerMemory] = [:]
+        let guestIDs = SharedStoryPilot.shared.guestMemoryMap(target: account)
         for row in snapshot {
-            if let key = UUID(uuidString: row.id) { remote[key] = row }
+            if let key = UUID(uuidString: row.id), guestIDs[key] == nil { remote[key] = row }
         }
 
         var unconfirmed = false
@@ -127,10 +128,9 @@ final class CompanionMemorySync {
                 item.text = server.text
                 item.source = server.source ?? item.source
                 item.updatedAt = updated
-            } else if item.syncCompanionID == id {
-                // Local-only rows from an earlier build have no syncCompanionID.
-                context.delete(item)
             }
+            // Absence is not a delete receipt. Older gateways silently cap
+            // snapshots at 200. Only confirm an explicit pending delete above.
         }
         // A delayed snapshot cannot re-populate a cleared conversation.
         if deleting || revision(scope) != initialRevision { remote.removeAll() }

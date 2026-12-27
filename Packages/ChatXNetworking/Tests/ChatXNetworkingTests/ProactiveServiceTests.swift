@@ -3,6 +3,48 @@ import XCTest
 @testable import ChatXNetworking
 
 final class ProactiveServiceTests: XCTestCase {
+    func testMemoryPagesAndBoundChatUploads() async throws {
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        let service = service { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), "me")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            if request.url?.path == "/v1/chat/sync" {
+                return try Self.response(request, json: #"{"code":0}"#)
+            }
+            XCTAssertEqual(body["paginate"] as? Bool, true)
+            let next = body["cursor"] as? String
+            if let next { XCTAssertEqual(next, first) }
+            let id = next == nil ? first : second
+            let page = next == nil ? #""has_more":true,"next_cursor":"\#(first)""# : #""has_more":false"#
+            return try Self.response(request, json: """
+            {"code":0,"data":{"memories":[{"id":"\(id)","companion_id":"sua","text":"hello"}],\(page)}}
+            """)
+        }
+        let result = try await service.fetchMemories(userId: "me", companionId: "sua", expectedAccount: "me")
+        XCTAssertEqual(result.map(\.id), [first, second])
+        try await service.syncChatMessages(userId: "me", companionId: "sua",
+                                           messages: [["id": "1", "role": "user", "content": "hi"]])
+    }
+
+    func testLargeMemoryWriteIsSplit() async throws {
+        actor Recorder {
+            var counts = [Int]()
+            func record(_ count: Int) { counts.append(count) }
+        }
+        let recorder = Recorder()
+        let service = service { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            let rows = try XCTUnwrap(body["memories"] as? [[String: String]])
+            await recorder.record(rows.count)
+            return try Self.response(request, json: #"{"code":0}"#)
+        }
+        let rows = (0..<401).map { ["id": String($0), "text": "hi"] }
+        try await service.syncMemories(userId: "me", companionId: "sua", memories: rows, expectedAccount: "me")
+        let counts = await recorder.counts
+        XCTAssertEqual(counts, [200, 200, 1])
+    }
+
     func testMultiRolePreferencesKeepPausedRolesAndInboxHistoryDistinct() async throws {
         let service = service { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), "account-id")

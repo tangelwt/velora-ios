@@ -4,6 +4,25 @@ import ChatXCore
 @testable import ChatXNetworking
 
 final class BackendLLMSessionTests: XCTestCase {
+    func testLateAppleLinkCannotReinstallSessionAfterSignOut() {
+        let session = BackendSession.shared
+        let generation = session.credentialGeneration
+        session.clearCredentials()
+        XCTAssertFalse(session.adoptLinkedSession(token: "obsolete", userId: UUID().uuidString,
+                                                  installationId: UUID().uuidString, expectedGeneration: generation))
+        XCTAssertNil(BackendAuth.sessionUserID)
+    }
+
+    func testQuotaCodeIsDistinctFromRateLimit() async throws {
+        let script = Script([.init(status: 429, body: #"{"code":42910,"message":"Daily limit"}"#)])
+        let service = makeService(script: script) { _ in throw BackendSessionError.invalidResponse }
+        do {
+            for try await _ in service.chatStream(Self.chat) {}
+            XCTFail("Expected quota exhaustion")
+        } catch BackendSessionError.freeChatLimitReached {}
+        XCTAssertFalse(GatewayErrorPayload.decode(Data(#"{"code":42920}"#.utf8))?.isFreeChatLimit ?? true)
+    }
+
     func testSessionRejectionRetriesOnceWithTheFreshBearer() async throws {
         let script = Script([
             .unauthorized("Session token has expired."),
