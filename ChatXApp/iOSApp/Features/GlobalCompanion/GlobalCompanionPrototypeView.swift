@@ -2601,8 +2601,8 @@ private final class VeloraRuntimeState {
         guard let audio = await synthesizeVoice(text, companion: companion, userInitiated: userInitiated, quiet: false) else {
             return false
         }
-        _ = spaceAutoplay
-        return await playVoice(audio)
+        guard !Task.isCancelled else { return false }
+        return await playVoice(audio, lipSync: !spaceAutoplay)
     }
 
     /// Fixed story lines are served from audio prepared ahead of time.
@@ -2614,7 +2614,8 @@ private final class VeloraRuntimeState {
 
     @discardableResult
     func playSpaceVoice(_ data: Data) async -> Bool {
-        await playVoice(data)
+        guard !Task.isCancelled else { return false }
+        return await playVoice(data, lipSync: false)
     }
 
     private func synthesizeVoice(_ text: String, companion: CompanionProfile, userInitiated: Bool, quiet: Bool) async -> Data? {
@@ -2664,10 +2665,10 @@ private final class VeloraRuntimeState {
         }
     }
 
-    private func playVoice(_ data: Data) async -> Bool {
+    private func playVoice(_ data: Data, lipSync: Bool = true) async -> Bool {
         guard let container else { return false }
         do {
-            try await container.ttsService.playAudio(data: data)
+            try await container.ttsService.playAudio(data: data, lipSync: lipSync)
             return true
         } catch {
             statusMessage = String(localized: "TTS failed: \(error.localizedDescription)")
@@ -6009,6 +6010,7 @@ private enum StorySpaceVoice {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return nil }
         var request = URLRequest(url: GatewayBaseURL.current.appendingPathComponent("v1/story-voice"))
+        request.timeoutInterval = 8
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let authorization = BackendAuth.authorizationHeader {
@@ -6084,16 +6086,48 @@ private struct StorySpaceHost: View {
     @State private var showVoiceCall = false
     @State private var voiceCache = SpaceVoiceCache()
 
+    private struct Entry {
+        let initial: StorySpaceAct.Node
+        let stayed: Bool
+    }
+    @State private var entry: Entry?
+    @State private var loadFailed = false
+
     var body: some View {
         if let role = companion.flagship, pilot.canPlay(companion, account: account),
-           let act = role.spaceAct,
-           let initial = {
-               pilot.open(companion, account: account, entry: .profile)
-               return pilot.currentNode(in: act, account: account, role: role)
-           }() {
-            SharedStoryView(role: role, act: act, initial: initial, artwork: artwork(role),
-                            stayedInitially: pilot.stayed(in: act, account: account, companion: companion),
-                            commit: { option, text, custom in
+           let act = role.spaceAct, !loadFailed {
+            if let entry {
+                space(role, act: act, entry: entry)
+            } else {
+                // Each entry point already opened the save. Read it once,
+                // outside body, so saving a choice cannot replace the scene
+                // under its still-playing reply.
+                ProgressView().task {
+                    guard let initial = pilot.currentNode(in: act, account: account, role: role) else {
+                        loadFailed = true
+                        return
+                    }
+                    entry = Entry(initial: initial, stayed: initial.stage == .ending &&
+                                  pilot.stayed(in: act, account: account, companion: companion))
+                }
+            }
+        } else {
+            VStack(spacing: 16) {
+                Text("This scene could not be opened.")
+                    .font(.headline)
+                Button("Close") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.ignoresSafeArea())
+        }
+    }
+
+    private func space(_ role: FlagshipRole, act: StorySpaceAct, entry: Entry) -> some View {
+        SharedStoryView(role: role, act: act, initial: entry.initial, artwork: artwork(role),
+                        stayedInitially: entry.stayed,
+                        commit: { option, text, custom in
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
             }, advanceScene: { node, chinese in
@@ -6152,19 +6186,6 @@ private struct StorySpaceHost: View {
             .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
                 if !AccountLocalCache.isStillCurrent(account) { dismiss() }
             }
-        } else {
-            // A missing save used to flash the space closed. Keep the
-            // screen up and let the person leave with the back button.
-            VStack(spacing: 16) {
-                Text("This scene could not be opened.")
-                    .font(.headline)
-                Button("Close") { dismiss() }
-                    .buttonStyle(.borderedProminent)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.ignoresSafeArea())
-        }
     }
 
     private func artwork(_ role: FlagshipRole) -> StoryArtwork {

@@ -94,6 +94,44 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         }
     }
 
+    func testSpaceAlwaysOffersThreeRepliesIncludingCompletedSaves() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            var story = SharedStory()
+            story.start(at: .now)
+            for node in act.nodes where node.stage != .ending {
+                let choices = node.choices(chinese: true, round: 1)
+                XCTAssertEqual(choices.count, 3)
+                XCTAssertEqual(choices.compactMap { choice -> String? in
+                    guard case .scripted(let option) = choice else { return nil }
+                    return option.id
+                }, node.options.map(\.id))
+            }
+
+            story.chooseSignal(at: .now)
+            XCTAssertTrue(story.finishSpace(at: .now))
+            let saved = try JSONDecoder().decode(SharedStory.self, from: JSONEncoder().encode(story))
+            for position in [nil, "answer", "tomorrow", "unknown"] {
+                let end = try XCTUnwrap(act.resume(saved, position: position))
+                XCTAssertEqual(end.stage, .ending)
+                for chinese in [true, false] {
+                    var rounds: [[String]] = []
+                    for round in 0...3 {
+                        let replies = end.choices(chinese: chinese, round: round).compactMap { choice -> String? in
+                            guard case .suggestion(let line) = choice else { return nil }
+                            return line
+                        }
+                        XCTAssertEqual(Set(replies).count, 3)
+                        XCTAssertFalse(replies.contains(""))
+                        rounds.append(replies)
+                    }
+                    XCTAssertEqual(Set(rounds).count, 3)
+                    XCTAssertEqual(rounds.first, rounds.last)
+                }
+            }
+        }
+    }
+
     func testFinalCopyAndChatClosings() throws {
         let fixtures: [(FlagshipRole, String, String, [String], String)] = [
             (.sua, "雨天便利店", "傍晚 6:47 · 雨下得正大",
