@@ -38,9 +38,14 @@ device=$(xcrun simctl create VeloraFlagshipCheck "$kind" "$runtime")
 xcrun simctl bootstatus "$device" -b
 app="$temp/derived/Build/Products/Debug-iphonesimulator/Velora.app"
 xcrun simctl install "$device" "$app"
-for screen in VivienneOpening SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
-  xcrun simctl launch --terminate-running-process "$device" black.velora.app \
-    -AppleLanguages '(en)' -AppleLocale en_US "-$screen"
+for screen in VivienneOpening ViviennePublicEnd ViviennePrivateEnd SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
+  launch=$(xcrun simctl launch --terminate-running-process "$device" black.velora.app \
+    -AppleLanguages '(en)' -AppleLocale en_US "-$screen")
   sleep 5
+  # A screenshot of SpringBoard used to count as a successful launch.
+  if ! kill -0 "${launch##*: }" 2>/dev/null; then
+    echo "Velora exited while opening $screen ($launch)" >&2
+    exit 1
+  fi
   xcrun simctl io "$device" screenshot "$out/flagship-$screen.png"
 done

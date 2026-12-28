@@ -560,7 +560,13 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
     }
 
     /// 直接播放已合成的音频（用于预取场景，跳过 HTTP 合成步骤）。
-    public func playAudio(data: Data) async throws {
+    public func playAudio(data: Data, lipSync: Bool = true) async throws {
+        // Story cards are still images. Avoid a second full PCM decode
+        // and the shared lip-sync scratch file on space entry.
+        if !lipSync {
+            await enqueueAndPlay(data, volumes: [])
+            return
+        }
         let volumes = await Task.detached(priority: .userInitiated) { [weak self] in
             self?.computeVolumes(from: data) ?? []
         }.value
@@ -589,6 +595,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
                 player.prepareToPlay()
                 return PreparedPlayer(player: player)
             }.value
+            guard !Task.isCancelled else { return }
             let player = box.player
             audioPlayer = player
             #if os(iOS)
@@ -602,9 +609,14 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
                 // Drive lip sync from pre-computed volume timeline.
                 // currentTime advances at real playback rate — index into volumes[].
                 while player.isPlaying {
-                    let elapsed = Float(player.currentTime)
-                    let idx = Int(elapsed / chunkSec)
-                    currentAmplitude = idx < volumes.count ? volumes[idx] : 0
+                    if Task.isCancelled {
+                        player.stop()
+                        break
+                    }
+                    if !volumes.isEmpty {
+                        let index = Float(player.currentTime) / chunkSec
+                        currentAmplitude = index >= 0 && index < Float(volumes.count) ? volumes[Int(index)] : 0
+                    }
                     try? await Task.sleep(nanoseconds: 20_000_000) // 50 fps
                 }
                 currentAmplitude = 0
