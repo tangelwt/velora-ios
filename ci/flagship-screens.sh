@@ -38,10 +38,23 @@ device=$(xcrun simctl create VeloraFlagshipCheck "$kind" "$runtime")
 xcrun simctl bootstatus "$device" -b
 app="$temp/derived/Build/Products/Debug-iphonesimulator/Velora.app"
 xcrun simctl install "$device" "$app"
-for screen in VivienneOpening ViviennePublicEnd ViviennePrivateEnd SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
+for screen in VivienneRefresh VivienneOpening ViviennePublicEnd ViviennePrivateEnd SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
   launch=$(xcrun simctl launch --terminate-running-process "$device" black.velora.app \
     -AppleLanguages '(en)' -AppleLocale en_US "-$screen")
-  sleep 5
+  if [[ "$screen" == VivienneRefresh ]]; then
+    # A live process may have silently returned to the catalog.
+    data=$(xcrun simctl get_app_container "$device" black.velora.app data)
+    for attempt in {1..15}; do
+      [[ -f "$data/Documents/space-refresh-ok" ]] && break
+      sleep 1
+    done
+    if [[ ! -f "$data/Documents/space-refresh-ok" ]]; then
+      echo "Vivienne did not remain presented after a catalog refresh" >&2
+      exit 1
+    fi
+  else
+    sleep 5
+  fi
   # A screenshot of SpringBoard used to count as a successful launch.
   if ! kill -0 "${launch##*: }" 2>/dev/null; then
     echo "Velora exited while opening $screen ($launch)" >&2

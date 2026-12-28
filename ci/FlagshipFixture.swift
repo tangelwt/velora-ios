@@ -33,7 +33,9 @@ struct FlagshipFixture: App {
 
     var body: some Scene {
         WindowGroup {
-            if screen == "-Consent" {
+            if screen == "-VivienneRefresh" {
+                SpaceRefreshFixture()
+            } else if screen == "-Consent" {
                 PublicLicenseSheet(onAgree: {})
             } else if screen == "-Surfaces" {
                 VStack(spacing: 40) {
@@ -56,6 +58,42 @@ struct FlagshipFixture: App {
             }
         }
         .modelContainer(store)
+    }
+}
+
+/// Keep the real presenter mounted while its source view is replaced.
+private struct SpaceRefreshFixture: View {
+    @State private var runtime = VeloraRuntimeState()
+    @State private var replaced = false
+    @State private var started = false
+
+    var body: some View {
+        ZStack {
+            if replaced {
+                Text("Refreshed catalog")
+            } else {
+                Text("Original catalog")
+            }
+        }
+        .modifier(StorySpacePresenter(runtime: runtime))
+        .onAppear {
+            guard !started else { return }
+            started = true
+            Task { @MainActor in
+                guard let profile = CompanionProfile.officialDiscover.first(where: { $0.flagship == .vivienne }) else { return }
+                runtime.openSpace(profile, account: AccountLocalCache.localNamespaceID, entry: .profile)
+                for _ in 0..<60 {
+                    if runtime.outOfEnergyAlertInSpace { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard let id = runtime.presentedSpace?.id, runtime.outOfEnergyAlertInSpace else { return }
+                replaced = true
+                runtime.reconcileSpaceOwner()
+                try? await Task.sleep(for: .seconds(2))
+                guard runtime.presentedSpace?.id == id, runtime.outOfEnergyAlertInSpace else { return }
+                try? Data("ok".utf8).write(to: URL.documentsDirectory.appendingPathComponent("space-refresh-ok"))
+            }
+        }
     }
 }
 #endif

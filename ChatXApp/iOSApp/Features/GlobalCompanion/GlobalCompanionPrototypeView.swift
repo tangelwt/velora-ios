@@ -330,6 +330,8 @@ struct GlobalCompanionPrototypeRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
+        // The cover must outlive the carousel, profile and chat that opened it.
+        .modifier(StorySpacePresenter(runtime: runtime))
         .environment(\.catalogAvatarFiles, derived.catalogAvatarFiles)
         .preferredColorScheme(.dark)
         .alert("A gift for you", isPresented: nativeWelcomeGiftPresented) {
@@ -378,9 +380,9 @@ struct GlobalCompanionPrototypeRootView: View {
             // Companions home (flagship carousel + chatted row + ranking) is
             // the landing screen whether or not a return person exists;
             // the chatted row simply hides when there is nobody yet.
-            if returnPerson == nil, activeTab == .discover {
+            // Do not pop a profile or chat opened while the lookup was in flight.
+            if returnPerson == nil, activeTab == .discover, screen == .discover {
                 showingCompanionCatalog = false
-                screen = .discover
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didRestoreCompanions)) { _ in
@@ -496,7 +498,7 @@ struct GlobalCompanionPrototypeRootView: View {
 
     private var nativeWelcomeGiftPresented: Binding<Bool> {
         Binding(get: {
-            if #available(iOS 26.0, *) { return showWelcomeGift }
+            if #available(iOS 26.0, *) { return showWelcomeGift && runtime.presentedSpace == nil }
             return false
         }, set: { showWelcomeGift = $0 })
     }
@@ -1271,6 +1273,21 @@ private final class VeloraRuntimeState {
     private var container: DependencyContainer?
     private var modelContext: ModelContext?
     private let appEntitlements = AppEntitlements.shared
+    var presentedSpace: StorySpaceDestination?
+
+    func openSpace(_ companion: CompanionProfile, account: String, entry: SharedStoryPilot.Entry) {
+        let pilot = SharedStoryPilot.shared
+        guard presentedSpace == nil, pilot.canPlay(companion, account: account) else { return }
+        pilot.open(companion, account: account, entry: entry)
+        presentedSpace = StorySpaceDestination(account: account, companion: companion)
+    }
+
+    // Preference hydration can happen after the correct session is already active.
+    func reconcileSpaceOwner() {
+        if let owner = presentedSpace?.account, !AccountLocalCache.isStillCurrent(owner) {
+            presentedSpace = nil
+        }
+    }
 
     var tier: Tier = .free
     /// False until the server has actually answered once. `tier` starts at
@@ -2608,7 +2625,7 @@ private final class VeloraRuntimeState {
     /// Fixed story lines are served from audio prepared ahead of time.
     /// A miss stays quiet here; playback reports that the line has no voice.
     func preparedSpaceVoice(_ text: String, companion: CompanionProfile) async -> Data? {
-        guard let role = companion.flagship?.rawValue else { return nil }
+        guard container != nil, let role = companion.flagship?.rawValue else { return nil }
         return await StorySpaceVoice.fetch(role: role, text: text)
     }
 
@@ -3432,6 +3449,7 @@ private final class VeloraRuntimeState {
     /// eligibility is per Apple Account, so products must reload too), then
     /// refresh under the new session.
     func accountDidChange() {
+        reconcileSpaceOwner()
         historyRevision &+= 1
         catalogFilterRevision += 1
         tier = .free
@@ -6073,12 +6091,30 @@ private final class SpaceVoiceCache {
     }
 }
 
+private struct StorySpaceDestination: Identifiable {
+    let id = UUID()
+    let account: String
+    let companion: CompanionProfile
+}
+
+private struct StorySpacePresenter: ViewModifier {
+    @Bindable var runtime: VeloraRuntimeState
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: $runtime.presentedSpace) { destination in
+            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
+            runtime.presentedSpace = nil
+        }
+    }
+}
+
 /// All three entry points share the same story, identity checks and image sources.
 private struct StorySpaceHost: View {
     let account: String
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
-    let onContinue: () -> Void
     @Environment(\.catalogAvatarFiles) private var files
     @Environment(\.dismiss) private var dismiss
     @State private var pilot = SharedStoryPilot.shared
@@ -6182,10 +6218,6 @@ private struct StorySpaceHost: View {
                                 onBack: { showVoiceCall = false },
                                 onNavigate: { _ in showVoiceCall = false })
             }
-            .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
-            .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
-                if !AccountLocalCache.isStillCurrent(account) { dismiss() }
-            }
     }
 
     private func artwork(_ role: FlagshipRole) -> StoryArtwork {
@@ -6255,14 +6287,6 @@ private struct FlagshipStoryCarousel: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @GestureState private var dragging = false
     @State private var selectedID: String?
-    @State private var story: Destination?
-    @State private var nextChat: Destination?
-
-    private struct Destination: Identifiable {
-        let account: String
-        let companion: CompanionProfile
-        var id: String { companion.id }
-    }
 
     private struct Rotation: Equatable {
         let ids: [String]
@@ -6274,7 +6298,7 @@ private struct FlagshipStoryCarousel: View {
         let ids = cards.map(\.id)
         let current = selectedID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first ?? ""
         return Rotation(ids: ids, current: current,
-                        running: active && ids.count > 1 && !dragging && story == nil && !voiceOver && !reduceMotion)
+                        running: active && ids.count > 1 && !dragging && runtime.presentedSpace == nil && !voiceOver && !reduceMotion)
     }
 
     var body: some View {
@@ -6304,19 +6328,6 @@ private struct FlagshipStoryCarousel: View {
                 selectedID = state.ids[(index + 1) % state.ids.count]
             }
         }
-        .fullScreenCover(item: $story, onDismiss: {
-            defer { nextChat = nil }
-            if let nextChat, AccountLocalCache.isStillCurrent(nextChat.account),
-               let card = cards.first(where: { $0.id == nextChat.id }) {
-                onChat(card)
-            }
-        }) { destination in
-            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime) {
-                nextChat = destination
-            }
-        }
-        .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in story = nil }
-        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in story = nil }
     }
 
     private func enter(_ card: DiscoverCardEntry) {
@@ -6328,10 +6339,7 @@ private struct FlagshipStoryCarousel: View {
             onChat(card)
             return
         }
-        // Finishing the story never closes the space (owner 2026-12-25):
-        // re-entry resumes at the ending node as free chat in her space.
-        pilot.open(card.profile, account: account, entry: .profile)
-        story = Destination(account: account, companion: card.profile)
+        runtime.openSpace(card.profile, account: account, entry: .profile)
     }
 
     private func page(_ card: DiscoverCardEntry, role: FlagshipRole) -> some View {
@@ -6922,8 +6930,6 @@ private struct CharacterDetailScreen: View {
     @State private var publicationPrompt: PublicationPrompt?
     var onDeleteCompanion: ((CompanionProfile) -> Void)?
     @State private var liked = false
-    @State private var storyAccount: String?
-    @State private var nextChatAccount: String?
     @State private var storyPilot = SharedStoryPilot.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var proactive = ProactivePreferencesStore.shared
@@ -6987,20 +6993,8 @@ private struct CharacterDetailScreen: View {
             let account = proactive.account
             storyPilot.observe(companion, account: account)
         }
-        .onChange(of: proactive.account) { _, _ in storyAccount = nil }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { storyPilot.observe(companion, account: proactive.account) }
-        }
-        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } }),
-                         onDismiss: {
-            defer { nextChatAccount = nil }
-            if let nextChatAccount, AccountLocalCache.isStillCurrent(nextChatAccount) { onNavigate(.chatconvo) }
-        }) {
-            if let storyAccount {
-                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime) {
-                    nextChatAccount = storyAccount
-                }
-            }
         }
         .alert("Delete \(companion.callName)?", isPresented: $showDeleteAlert) {
             Button("Delete", role: .destructive) {
@@ -7232,8 +7226,7 @@ private struct CharacterDetailScreen: View {
                 let account = AccountLocalCache.localNamespaceID
                 Button {
                     // Finished story still re-enters her space (owner 2026-12-25).
-                    storyPilot.open(companion, account: account, entry: .profile)
-                    storyAccount = account
+                    runtime.openSpace(companion, account: account, entry: .profile)
                 } label: {
                     Label(role.script.title, systemImage: "moon.stars")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -10543,7 +10536,6 @@ private struct ChatConvoScreen: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @State private var showingMemories = false
-    @State private var storyAccount: String?
     @State private var storyPilot = SharedStoryPilot.shared
     let showProactiveExplanation: Bool
     let allowsChat: Bool
@@ -10729,14 +10721,6 @@ private struct ChatConvoScreen: View {
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
         }
-        .fullScreenCover(isPresented: Binding(get: { storyAccount != nil }, set: { if !$0 { storyAccount = nil } })) {
-            if let storyAccount {
-                StorySpaceHost(account: storyAccount, companion: companion, runtime: runtime) {
-                    guard AccountLocalCache.isStillCurrent(storyAccount) else { return }
-                    messages = Self.entryHistory(for: companion, runtime: runtime, includesGreeting: false)
-                }
-            }
-        }
         .sheet(isPresented: $showingMemories) {
             MemoryCenterScreen(companion: companion, namespace: AccountLocalCache.memoryNamespace(for: companion),
                                onBack: { showingMemories = false })
@@ -10921,8 +10905,7 @@ private struct ChatConvoScreen: View {
            entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
             Button {
                 isMessageFieldFocused = false
-                storyPilot.open(companion, account: account, entry: entry)
-                storyAccount = account
+                runtime.openSpace(companion, account: account, entry: entry)
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(role.script.title).font(.subheadline.bold())
