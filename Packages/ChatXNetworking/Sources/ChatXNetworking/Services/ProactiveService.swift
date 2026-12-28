@@ -201,14 +201,13 @@ public final class ProactiveService: Sendable {
 
     /// Permanently wipes every server-side row for this user id
     /// (App Store Guideline 5.1.1(v) account deletion).
-    public func deleteAccount(userId: String) async throws {
-        // Only a real signed-in account can be deleted; signed out
-        // there is no server account (guest-local data is device-only).
-        guard BackendAuth.isSignedIn, BackendAuth.sessionUserID == userId else {
-            throw BackendSessionError.guestNotSupported
-        }
-        try await post(path: "v1/auth/delete", body: ["user_id": userId])
-        BackendSession.shared.clearCredentials()
+    public func deleteAccount(_ target: AccountDeletionTarget) async throws {
+        // The gateway deletes the owner of the bearer. Bind the actual request
+        // to the checked snapshot, even if the active session changes in flight.
+        let header = try target.authorization(for: BackendCredentialStore.chatCredential)
+        try await acknowledged("v1/auth/delete", body: ["user_id": target.userID],
+                               expectedAccount: target.userID, pinnedAuthorization: header)
+        // The caller clears the matching session only after a positive receipt.
     }
 
     /// Deletes one companion's server backup so it does not resurrect on the
@@ -343,9 +342,12 @@ public final class ProactiveService: Sendable {
         try await acknowledged("v1/push/mute", body: ["user_id": userId, "muted": muted], expectedAccount: expectedAccount)
     }
 
-    private func acknowledged(_ path: String, body: [String: Any], expectedAccount: String?) async throws {
+    private func acknowledged(
+        _ path: String, body: [String: Any], expectedAccount: String?, pinnedAuthorization: String? = nil
+    ) async throws {
         struct Receipt: Decodable { let code: Int }
-        let data = try await requestData(path: path, body: body, requiresAuthorization: true, expectedAccount: expectedAccount)
+        let data = try await requestData(path: path, body: body, requiresAuthorization: true,
+                                         expectedAccount: expectedAccount, pinnedAuthorization: pinnedAuthorization)
         let receipt = try JSONDecoder().decode(Receipt.self, from: data)
         guard receipt.code == 0 else { throw ProactiveError.serverError(receipt.code) }
     }
@@ -361,10 +363,10 @@ public final class ProactiveService: Sendable {
 
     private func requestData(
         path: String, body: [String: Any]?, requiresAuthorization: Bool = false, expectedAccount: String? = nil,
-        method: String? = nil
+        method: String? = nil, pinnedAuthorization: String? = nil
     ) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
-        let header = authorizationHeader()
+        let header = pinnedAuthorization ?? authorizationHeader()
         if (requiresAuthorization || expectedAccount != nil) && header == nil { throw ProactiveError.serverError(401) }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         request.setValue(expectedAccount, forHTTPHeaderField: "X-Velora-Expected-Account")

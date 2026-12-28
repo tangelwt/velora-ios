@@ -419,6 +419,29 @@ struct BackendChatCredential: Sendable {
     }
 }
 
+/// The account that was shown in the confirmation dialog. Do not keep
+/// the bearer in view state. A new login, even to the same ID, invalidates it.
+public struct AccountDeletionTarget: Equatable, Sendable {
+    public let userID: String
+    let generation: UUID
+
+    public static var current: Self? {
+        let session = BackendCredentialStore.chatCredential
+        guard let userID = session.userId, !userID.isEmpty, session.authorization != nil else { return nil }
+        return Self(userID: userID, generation: session.generation)
+    }
+
+    func authorization(for session: BackendChatCredential) throws -> String {
+        guard session.generation == generation, session.userId == userID,
+              let header = session.authorization else { throw BackendSessionError.accountChanged }
+        return header
+    }
+
+    public func clearIfCurrent() -> Bool {
+        BackendCredentialStore.clear(expected: generation, expectedUserID: userID)
+    }
+}
+
 enum BackendCredentialStore {
     private static let service = "com.aipeini.velora.gateway-session"
     private static let tokenAccount = "bearer-token"
@@ -475,12 +498,17 @@ enum BackendCredentialStore {
     }
 
     @discardableResult
-    static func clear(expected: UUID? = nil, recordLegacy: Bool = false, remembering installationID: String? = nil) -> Bool {
+    static func clear(
+        expected: UUID? = nil, expectedUserID: String? = nil,
+        recordLegacy: Bool = false, remembering installationID: String? = nil
+    ) -> Bool {
         state.lock.withLock {
             if let expected, state.generation != expected { return false }
+            if let expectedUserID, read(account: userAccount) != expectedUserID { return false }
             if let installationID { write(installationID, account: installationAccount) }
-            if recordLegacy {
-                guard let previous = read(account: userAccount), !previous.isEmpty else { return true }
+            // A partial Keychain write may leave a bearer without an owner.
+            // Only migration needs an ID. Always invalidate the old session.
+            if recordLegacy, let previous = read(account: userAccount), !previous.isEmpty {
                 UserDefaults.standard.set(previous, forKey: BackendSession.pendingLegacyMigrationKey)
             }
             state.generation = UUID()

@@ -4,6 +4,34 @@ import ChatXCore
 @testable import ChatXNetworking
 
 final class BackendLLMSessionTests: XCTestCase {
+    func testLegacyClearDropsAnOrphanedBearerAndRotatesEvenWithoutAUserID() {
+        let session = BackendSession.shared
+        session.clearCredentials()
+        BackendSession.clearPendingLegacyMigration()
+        defer { session.clearCredentials() }
+        let installation = UUID().uuidString
+        let generation = session.credentialGeneration
+        XCTAssertTrue(BackendCredentialStore.save(
+            token: "orphan", userID: "", installationID: installation,
+            sessionInstallationID: installation, generation: generation
+        ))
+        XCTAssertEqual(BackendAuth.authorizationHeader, "Bearer orphan")
+        XCTAssertTrue(BackendCredentialStore.clear(expected: generation, recordLegacy: true))
+        XCTAssertNil(BackendAuth.authorizationHeader)
+        XCTAssertNil(BackendAuth.sessionUserID)
+        XCTAssertNil(BackendSession.pendingLegacyMigrationUserID)
+        XCTAssertNotEqual(session.credentialGeneration, generation)
+        XCTAssertFalse(BackendCredentialStore.clear(expected: generation, recordLegacy: true))
+    }
+
+    func testLegacyClearRotatesWhenKeychainHasNoUserEntry() {
+        let session = BackendSession.shared
+        session.clearCredentials()
+        let generation = session.credentialGeneration
+        XCTAssertTrue(BackendCredentialStore.clear(expected: generation, recordLegacy: true))
+        XCTAssertNotEqual(session.credentialGeneration, generation)
+    }
+
     func testLateAppleLinkCannotReinstallSessionAfterSignOut() {
         let session = BackendSession.shared
         let generation = session.credentialGeneration

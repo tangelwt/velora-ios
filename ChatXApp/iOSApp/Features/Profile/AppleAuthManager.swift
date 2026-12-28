@@ -87,8 +87,20 @@ final class AppleAuthManager {
     /// minted, guest-local data stays on device, and the real
     /// account's namespace is left intact for its next sign-in.
     func signOut() {
-        loginAttempt = UUID()
         BackendSession.shared.clearCredentials()
+        finishSignOut()
+    }
+
+    /// Only the confirmed session may reset device identity or sign out the UI.
+    func finishAccountDeletion(_ target: AccountDeletionTarget) -> Bool {
+        guard target.clearIfCurrent() else { return false }
+        PushNotificationManager.resetDeviceId()
+        finishSignOut()
+        return true
+    }
+
+    private func finishSignOut() {
+        loginAttempt = UUID()
         ProactivePreferencesStore.shared.updateAccount()
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: userIdKey)

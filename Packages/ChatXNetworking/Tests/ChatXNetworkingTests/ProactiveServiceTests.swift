@@ -3,6 +3,77 @@ import XCTest
 @testable import ChatXNetworking
 
 final class ProactiveServiceTests: XCTestCase {
+    func testDeletionPinsTheConfirmedBearerAndCannotClearALaterLogin() async throws {
+        let session = BackendSession.shared
+        session.clearCredentials()
+        defer { session.clearCredentials() }
+        let installation = UUID().uuidString
+        let original = UUID().uuidString
+        let other = UUID().uuidString
+        XCTAssertTrue(session.adoptLinkedSession(token: "original", userId: original,
+            installationId: installation, expectedGeneration: session.credentialGeneration))
+        let target = try XCTUnwrap(AccountDeletionTarget.current)
+        let service = service { request in
+            XCTAssertEqual(request.url?.path, "/v1/auth/delete")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer original")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Velora-Expected-Account"), original)
+            let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+            XCTAssertEqual(body["user_id"], original)
+            // The old deletion succeeds after a new Apple login.
+            XCTAssertTrue(session.adoptLinkedSession(token: "other", userId: other,
+                installationId: installation, expectedGeneration: session.credentialGeneration))
+            return try Self.response(request, json: #"{"code":0}"#)
+        }
+        try await service.deleteAccount(target)
+        XCTAssertFalse(target.clearIfCurrent())
+        XCTAssertEqual(BackendAuth.sessionUserID, other)
+        XCTAssertEqual(BackendAuth.authorizationHeader, "Bearer other")
+        let active = try XCTUnwrap(AccountDeletionTarget.current)
+        XCTAssertTrue(active.clearIfCurrent())
+        XCTAssertNil(BackendAuth.authorizationHeader)
+    }
+
+    func testDeletionCannotFollowAReLoginToTheSameUserID() async throws {
+        let session = BackendSession.shared
+        session.clearCredentials()
+        defer { session.clearCredentials() }
+        let id = UUID().uuidString
+        let installation = UUID().uuidString
+        XCTAssertTrue(session.adoptLinkedSession(token: "before", userId: id,
+            installationId: installation, expectedGeneration: session.credentialGeneration))
+        let target = try XCTUnwrap(AccountDeletionTarget.current)
+        XCTAssertTrue(session.adoptLinkedSession(token: "after", userId: id,
+            installationId: installation, expectedGeneration: session.credentialGeneration))
+        let service = service { request in
+            XCTFail("An obsolete confirmation must not send a request")
+            return try Self.response(request, json: #"{"code":0}"#)
+        }
+        do {
+            try await service.deleteAccount(target)
+            XCTFail("Expected a stale confirmation to fail")
+        } catch BackendSessionError.accountChanged {}
+        XCTAssertFalse(target.clearIfCurrent())
+        XCTAssertEqual(BackendAuth.authorizationHeader, "Bearer after")
+    }
+
+    func testDeletionRequiresAPositiveReceipt() async throws {
+        let session = BackendSession.shared
+        session.clearCredentials()
+        defer { session.clearCredentials() }
+        XCTAssertTrue(session.adoptLinkedSession(token: "active", userId: UUID().uuidString,
+            installationId: UUID().uuidString, expectedGeneration: session.credentialGeneration))
+        let target = try XCTUnwrap(AccountDeletionTarget.current)
+        let service = service { request in
+            try Self.response(request, json: #"{"code":403}"#)
+        }
+        do {
+            try await service.deleteAccount(target)
+            XCTFail("Expected failure despite HTTP 200")
+        } catch ProactiveError.serverError(403) {}
+        XCTAssertEqual(AccountDeletionTarget.current, target)
+        XCTAssertEqual(BackendAuth.authorizationHeader, "Bearer active")
+    }
+
     func testMemoryPagesAndBoundChatUploads() async throws {
         let first = UUID().uuidString
         let second = UUID().uuidString

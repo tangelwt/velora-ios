@@ -509,7 +509,8 @@ final class ProactiveInbox {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             defaults.removeObject(forKey: key)
         }
-        pendingPushes.removeAll()
+        // A delayed deletion for another account cannot clear current pushes.
+        if BackendAuth.sessionUserID == account { pendingPushes.removeAll() }
         queuedPushFetches = queuedPushFetches.filter { !$0.hasPrefix(prefix) }
         if pendingRoute?.account == account { pendingRoute = nil }
         revision += 1

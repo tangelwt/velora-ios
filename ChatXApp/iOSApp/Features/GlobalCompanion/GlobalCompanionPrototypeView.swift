@@ -2340,6 +2340,7 @@ private final class VeloraRuntimeState {
         userText: String,
         imageData: Data? = nil,
         sceneInstruction: String? = nil,
+        requireDone: Bool = false,
         onDelta: @MainActor @escaping (String) -> Void
     ) async -> Bool {
         guard let container else { return false }
@@ -2397,7 +2398,8 @@ private final class VeloraRuntimeState {
                     return true
                 }
             }
-            guard !Task.isCancelled, !assistantReply.isEmpty else { return false }
+            // A call caption can be visible before an interrupted stream ends.
+            guard !requireDone, !Task.isCancelled, !assistantReply.isEmpty else { return false }
             if AccountLocalCache.isStillCurrent(account) {
                 await refresh()
                 extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
@@ -2506,8 +2508,7 @@ private final class VeloraRuntimeState {
                     return true
                 }
             }
-            await refresh()
-            return true
+            return false // No .done, so the caption may still be partial.
         } catch is CancellationError {
             if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
@@ -2573,7 +2574,7 @@ private final class VeloraRuntimeState {
                     return true
                 }
             }
-            return true
+            return false // No .done, so the caption may still be partial.
         } catch is CancellationError {
             if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
@@ -2729,6 +2730,21 @@ private final class VeloraRuntimeState {
               cachedChatMessages(for: companion).last?.spaceClosingID == event else {
             throw CocoaError(.fileWriteUnknown)
         }
+    }
+
+    /// Stream captions in memory only. A single completed assistant message
+    /// enters the outbox, with the sync ID created before the first delta.
+    func updateCallReply(
+        _ messages: inout [FigmaChatMessage], id: Int, text: String,
+        companion: CompanionProfile, account: String?, completed: Bool = false
+    ) {
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account),
+              let index = messages.lastIndex(where: { $0.id == id && !$0.fromUser }),
+              messages[index].syncIncomplete == true else { return }
+        messages[index].kind = .text(text)
+        guard completed, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        messages[index].syncIncomplete = false
+        saveChatMessages(messages.filter { $0.syncIncomplete != true }, for: companion, expectedAccount: .some(account))
     }
 
     /// `expectedAccount` binds an async write-back to the account that
@@ -11862,7 +11878,7 @@ struct VeloraControlGlass: ViewModifier {
 struct FigmaChatMessage: Identifiable, Codable, Sendable {
     let id: Int
     let fromUser: Bool
-    let kind: Kind
+    var kind: Kind
     let time: String
     /// Width/height ratio of a `.photo` bubble, stored at creation time so
     /// history re-entry can reserve the bubble's final frame before the
@@ -12785,9 +12801,10 @@ private struct Live2DRoomScreen: View {
     private func speakGiftReaction(_ gift: LiveGift) async {
         let account = AccountLocalCache.accountID
         speechRecognizer.pauseListening()
-        let assistantId = FigmaChatMessage.nextId()
-        let priorMessages = messages
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        let assistantId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
+        let priorMessages = messages.filter { $0.syncIncomplete != true }
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
+                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
 
         var reply = ""
         let ok = await runtime.streamGiftReaction(
@@ -12797,11 +12814,13 @@ private struct Live2DRoomScreen: View {
             giftCost: gift.cost
         ) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account)
         }
         guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account, completed: true)
             await speakAloud(reply)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -12872,18 +12891,21 @@ private struct Live2DRoomScreen: View {
     @MainActor
     private func speakOpening() async {
         let account = AccountLocalCache.accountID
-        let assistantId = FigmaChatMessage.nextId()
-        let priorMessages = messages
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        let assistantId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
+        let priorMessages = messages.filter { $0.syncIncomplete != true }
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
+                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
 
         var reply = ""
         let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account)
         }
         guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account, completed: true)
             await speakAloud(reply, userInitiated: false)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -12898,23 +12920,27 @@ private struct Live2DRoomScreen: View {
         // No pauseListening here — the mic stays open through the whole turn
         // (thinking + speaking); AEC handles the echo.
 
-        let previousMessages = messages
-        let userId = FigmaChatMessage.nextId()
+        let previousMessages = messages.filter { $0.syncIncomplete != true }
+        let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
         let assistantId = userId + 1
         messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: .text(text), time: FigmaChatMessage.currentTimeString()))
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages.filter { $0.syncIncomplete != true }, for: companion, expectedAccount: .some(account))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
+                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
 
         var reply = ""
-        _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
+        let delivered = await runtime.streamReply(
+            companion: companion, messages: previousMessages, userText: text, requireDone: true
+        ) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account)
         }
         guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-        if reply.isEmpty {
-            reply = runtime.statusMessage ?? "I couldn't reply just now."
-            updateAssistantMessage(id: assistantId, text: reply, account: account)
-        }
+        let completed = delivered && !reply.isEmpty
+        if reply.isEmpty { reply = runtime.statusMessage ?? "I couldn't reply just now." }
+        runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                companion: companion, account: account, completed: completed)
         await speakAloud(reply)
         if callActive, !isTextInputMode {
             speechRecognizer.resumeListening()
@@ -12970,13 +12996,6 @@ private struct Live2DRoomScreen: View {
         // currentSpokenText is intentionally KEPT: echo often gets
         // transcribed during playback but silence-fires seconds later —
         // the recognizer clears it once real user speech is accepted.
-    }
-
-    private func updateAssistantMessage(id: Int, text: String, account: String?) {
-        guard AccountLocalCache.isStillCurrent(account),
-              let index = messages.firstIndex(where: { $0.id == id }) else { return }
-        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
-        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
 
@@ -13259,18 +13278,21 @@ private struct VoiceCallScreen: View {
     @MainActor
     private func speakOpening() async {
         let account = AccountLocalCache.accountID
-        let assistantId = FigmaChatMessage.nextId()
-        let priorMessages = messages
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
+        let assistantId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
+        let priorMessages = messages.filter { $0.syncIncomplete != true }
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
+                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
 
         var reply = ""
         let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account)
         }
         guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
         if ok, !reply.isEmpty {
-            runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account, completed: true)
             await speakAloud(reply, userInitiated: false)
         } else {
             messages.removeAll { $0.id == assistantId }
@@ -13291,23 +13313,27 @@ private struct VoiceCallScreen: View {
         let account = AccountLocalCache.accountID
         // No pauseListening — mic stays open through the whole turn.
 
-        let previousMessages = messages
-        let userId = FigmaChatMessage.nextId()
+        let previousMessages = messages.filter { $0.syncIncomplete != true }
+        let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
         let assistantId = userId + 1
         messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: .text(text), time: FigmaChatMessage.currentTimeString()))
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""), time: FigmaChatMessage.currentTimeString()))
-        runtime.saveChatMessages(messages, for: companion)
+        runtime.saveChatMessages(messages.filter { $0.syncIncomplete != true }, for: companion, expectedAccount: .some(account))
+        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
+                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
 
         var reply = ""
-        _ = await runtime.streamReply(companion: companion, messages: previousMessages, userText: text) { delta in
+        let delivered = await runtime.streamReply(
+            companion: companion, messages: previousMessages, userText: text, requireDone: true
+        ) { delta in
             reply += delta
-            updateAssistantMessage(id: assistantId, text: EmotionTags.strip(reply), account: account)
+            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                    companion: companion, account: account)
         }
         guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-        if reply.isEmpty {
-            reply = runtime.statusMessage ?? "I couldn't reply just now."
-            updateAssistantMessage(id: assistantId, text: reply, account: account)
-        }
+        let completed = delivered && !reply.isEmpty
+        if reply.isEmpty { reply = runtime.statusMessage ?? "I couldn't reply just now." }
+        runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
+                                companion: companion, account: account, completed: completed)
         await speakAloud(reply)
         if callActive {
             speechRecognizer.resumeListening()
@@ -13348,13 +13374,6 @@ private struct VoiceCallScreen: View {
         audioStartWatcher.cancel()
         speechRecognizer.isTTSPlaying = false
         // currentSpokenText intentionally kept — see Live2D speakAloud note.
-    }
-
-    private func updateAssistantMessage(id: Int, text: String, account: String?) {
-        guard AccountLocalCache.isStillCurrent(account),
-              let index = messages.firstIndex(where: { $0.id == id }) else { return }
-        messages[index] = FigmaChatMessage(id: id, fromUser: false, kind: .text(text), time: messages[index].time)
-        runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
     }
 }
 
@@ -15804,6 +15823,7 @@ private struct ProfileScreen: View {
 
     @State private var auth = AppleAuthManager.shared
     @State private var showDeleteAccountAlert = false
+    @State private var deletionTarget: AccountDeletionTarget?
     @State private var isDeletingAccount = false
     @State private var showNameAlert = false
     @State private var nameDraft = ""
@@ -15898,6 +15918,11 @@ private struct ProfileScreen: View {
                 // must offer in-app account deletion.
                 actionRow(icon: "person.crop.circle.badge.xmark", tile: VeloraPalette.destructive,
                           title: isDeletingAccount ? "Deleting…" : "Delete Account") {
+                    guard let target = AccountDeletionTarget.current else {
+                        runtime.statusMessage = String(localized: "Sign in with Apple to manage your account.")
+                        return
+                    }
+                    deletionTarget = target
                     showDeleteAccountAlert = true
                 }
                 .disabled(isDeletingAccount)
@@ -15926,7 +15951,8 @@ private struct ProfileScreen: View {
         }
         .alert("Delete your account?", isPresented: $showDeleteAccountAlert) {
             Button("Delete Account", role: .destructive) {
-                Task { await deleteAccount() }
+                guard let target = deletionTarget else { return }
+                Task { await deleteAccount(target) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -15981,10 +16007,11 @@ private struct ProfileScreen: View {
     }
 
     @MainActor
-    private func deleteAccount() async {
+    private func deleteAccount(_ target: AccountDeletionTarget) async {
+        guard !isDeletingAccount, AccountDeletionTarget.current == target else { return }
         isDeletingAccount = true
         defer { isDeletingAccount = false }
-        let account = BackendAuth.sessionUserID
+        let account = target.userID
         // Capture this account's local artefacts before the server call so
         // they can be wiped afterwards; nothing of another account that
         // shares this device may be touched.
@@ -15993,19 +16020,17 @@ private struct ProfileScreen: View {
         let ownedOverrides = Array(OfficialOverrideStore.overrides().values)
         let ownsLegacy = AccountLocalCache.ownsLegacyData
         let profileAvatarID = AccountLocalCache.profileAvatarID()
-        guard let account else {
-            // Signed out there is no server account to delete.
-            runtime.statusMessage = String(localized: "Sign in with Apple to manage your account.")
-            return
-        }
         do {
-            try await ProactiveService().deleteAccount(userId: account)
+            try await ProactiveService().deleteAccount(target)
         } catch {
+            guard AccountDeletionTarget.current == target else { return }
             runtime.statusMessage = String(localized: "Account deletion failed: \(error.localizedDescription)")
             return
         }
-        // Server data is gone — wipe this account's data on this device too,
-        // so a later identity cannot read it or re-sync it to the server.
+        // Clean only the captured account's storage, even if the user has
+        // signed into a different account while the request was in flight.
+        // A fresh session with the same ID owns the namespace now.
+        if BackendAuth.sessionUserID == account, AccountDeletionTarget.current != target { return }
         do {
             AccountLocalCache.purgeDefaults(account: account)
             profileStore.removeAll()
@@ -16047,11 +16072,7 @@ private struct ProfileScreen: View {
             }
             try? modelContext.save()
         }
-        // Fresh identity after deletion: clear the stable device id
-        // (guest credential + session were cleared by deleteAccount).
-        // Ordinary sign-out keeps it — see PushNotificationManager.
-        PushNotificationManager.resetDeviceId()
-        auth.signOut()
+        guard auth.finishAccountDeletion(target) else { return }
         CompanionNicknameStore.shared.reloadForCurrentAccount()
         runtime.reloadSavedCompanionIDs()
         runtime.statusMessage = String(localized: "Your account and data have been deleted.")
