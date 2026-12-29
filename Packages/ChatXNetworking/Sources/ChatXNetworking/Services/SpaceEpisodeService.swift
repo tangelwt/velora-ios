@@ -173,7 +173,7 @@ public actor SpaceEpisodeService {
     }
 
     private func assetFileURL(episode: SpaceEpisode, asset: SpaceEpisode.Asset) -> URL {
-        let ext = (asset.fileName as NSString?)?.pathExtension ?? ""
+        let ext = asset.fileName.map { ($0 as NSString).pathExtension } ?? ""
         let name = ext.isEmpty ? sanitized(asset.id) : "\(sanitized(asset.id)).\(sanitized(ext))"
         return cacheRoot
             .appendingPathComponent("assets", isDirectory: true)
