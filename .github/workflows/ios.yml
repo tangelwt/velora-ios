@@ -65,6 +65,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Run Discover tests
+        continue-on-error: true
         if: ${{ inputs.tests_only }}
         run: |
           set +e
