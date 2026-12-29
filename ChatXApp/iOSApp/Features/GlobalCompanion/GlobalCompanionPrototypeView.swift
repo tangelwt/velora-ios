@@ -1311,6 +1311,27 @@ private final class VeloraRuntimeState {
                                                remoteSummary: summary)
     }
 
+    // Switch in place. A delayed callback from the old episode cannot replace
+    // another user's story, reopen a closed player or dismiss the new route.
+    func seriesLink(for route: StorySpaceDestination) -> SpaceSeriesLink {
+        SpaceSeriesLink(account: route.account, current: route.remoteSummary?.episodeId) { [weak self] next in
+            guard let self, presentedSpace?.id == route.id,
+                  let role = route.companion.flagship,
+                  AccountLocalCache.isStillCurrent(route.account) else { return }
+            let pilot = SharedStoryPilot.shared
+            if let next {
+                guard next.isListable, next.flagshipRole == role else { return }
+                if let chapter = SpaceRelationship.Chapter(role: role, episodeID: next.episodeId),
+                   !pilot.visible(chapter, account: route.account, chat: false) { return }
+            } else {
+                pilot.open(route.companion, account: route.account, entry: .profile)
+            }
+            stopSpeaking()
+            presentedSpace = StorySpaceDestination(account: route.account, companion: route.companion,
+                                                   remoteSummary: next)
+        }
+    }
+
     // A late close from an older view must never pop a newly opened space.
     func closeSpace(id: UUID) {
         guard SpacePresentationRoute.shouldClose(currentID: presentedSpace?.id,
@@ -6154,9 +6175,11 @@ private struct StorySpacePresenter: ViewModifier {
                     if let summary = route.remoteSummary {
                         RemoteStorySpaceHost(account: route.account, companion: route.companion,
                                              runtime: runtime, summary: summary,
+                                             seriesLink: runtime.seriesLink(for: route),
                                              close: { runtime.closeSpace(id: route.id) })
                     } else {
                         StorySpaceHost(account: route.account, companion: route.companion, runtime: runtime,
+                                       seriesLink: runtime.seriesLink(for: route),
                                        close: { runtime.closeSpace(id: route.id) })
                     }
                 }
@@ -6182,6 +6205,7 @@ private struct StorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @Environment(\.catalogAvatarFiles) private var files
+    let seriesLink: SpaceSeriesLink
     let close: () -> Void
     @State private var pilot = SharedStoryPilot.shared
     @State private var showEnergyStore = false
@@ -6252,7 +6276,7 @@ private struct StorySpaceHost: View {
                 await voiceCache.speak(text, live: live, companion: companion, runtime: runtime)
             }, prefetch: { text in
                 await voiceCache.prefetch(text, companion: companion, runtime: runtime)
-            }, callPresented: $showVoiceCall, close: close)
+            }, seriesLink: seriesLink, callPresented: $showVoiceCall, close: close)
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear { runtime.outOfEnergyAlertInSpace = false }
@@ -6316,6 +6340,7 @@ private struct RemoteStorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     let summary: SpaceEpisodeSummary
+    let seriesLink: SpaceSeriesLink
     /// Same close path as the bundled space: the root presenter
     /// clears the route (id-guarded) and stops speech.
     let close: () -> Void
@@ -6510,6 +6535,7 @@ private struct RemoteStorySpaceHost: View {
             respectActMusic: true,
             voiceTimeoutSeconds: 60,
             remoteEpisode: true,
+            seriesLink: seriesLink,
             callPresented: $showVoiceCall,
             close: close)
             .id([account, episode.episodeId, String(episode.version)])
@@ -6656,6 +6682,8 @@ private struct FlagshipStoryCarousel: View {
     @GestureState private var dragging = false
     @State private var selectedID: String?
 
+    @State private var browsing = false
+
     private struct Rotation: Equatable {
         let ids: [String]
         let current: String
@@ -6666,7 +6694,7 @@ private struct FlagshipStoryCarousel: View {
         let ids = cards.map(\.id)
         let current = selectedID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first ?? ""
         return Rotation(ids: ids, current: current,
-                        running: active && ids.count > 1 && !dragging && runtime.presentedSpace == nil && !voiceOver && !reduceMotion)
+                        running: active && !browsing && ids.count > 1 && !dragging && runtime.presentedSpace == nil && !voiceOver && !reduceMotion)
     }
 
     var body: some View {
@@ -6711,13 +6739,86 @@ private struct FlagshipStoryCarousel: View {
     }
 
     private func page(_ card: DiscoverCardEntry, role: FlagshipRole) -> some View {
-        let companion = card.profile
-        return GeometryReader { geo in
+        let account = AccountLocalCache.localNamespaceID
+        return FlagshipSeriesPage(
+            runtime: runtime, companion: card.profile, role: role, account: account,
+            active: active, browsing: $browsing, enterOpening: { enter(card) },
+            isSaved: isSaved, onToggleSaved: onToggleSaved
+        )
+        .id([account, card.id])
+        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
+            guard card.id == rotation.current, let attribution = card.attribution else { return [:] }
+            return [attribution: anchor]
+        }
+    }
+}
+
+private struct FlagshipSeriesPage: View {
+    let runtime: VeloraRuntimeState
+    let companion: CompanionProfile
+    let role: FlagshipRole
+    let account: String
+    let active: Bool
+    @Binding var browsing: Bool
+    let enterOpening: () -> Void
+    let isSaved: (CompanionProfile) -> Bool
+    let onToggleSaved: (CompanionProfile) -> Void
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
+    @State private var directory = SpaceDirectory()
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
+    private var finished: Bool { SharedStoryPilot.shared.hasFinished(role, account: account) }
+    private var next: SpaceSeries.Episode? { finished ? directory.shelf?.next() : nil }
+    private var refresh: Bool { active && phase == .active && runtime.presentedSpace == nil && finished }
+
+    private var link: SpaceSeriesLink {
+        SpaceSeriesLink(account: account, current: nil) { summary in
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            if let summary {
+                runtime.openRemoteSpace(companion, account: account, summary: summary)
+            } else {
+                enterOpening()
+            }
+        }
+    }
+
+    private var title: String {
+        if !finished { return role.script.title }
+        if let next { return next.summary.title.text(chinese: zh) }
+        if directory.failed { return zh ? "点开目录重试" : "Open stories to retry" }
+        if directory.shelf == nil { return zh ? "故事目录" : "Stories" }
+        return zh ? "已追平，故事还会继续" : "All caught up. More to come."
+    }
+
+    private var action: String {
+        if !finished, !SharedStoryPilot.shared.openingStarted(role, account: account) {
+            return zh ? "进入" : "Enter"
+        }
+        if finished && next == nil { return zh ? "目录" : "Stories" }
+        if next?.status == .unread { return zh ? "新篇" : "New" }
+        return zh ? "继续" : "Resume"
+    }
+
+    private func enter() {
+        if !finished { link.select(nil) }
+        else if let next { link.select(next.summary) }
+        else { directory.showing = true }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-                Button { enter(card) } label: {
+                Button { enter() } label: {
                     CompanionImage(companion: companion, publicAvatarResolution: .portrait)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
+                        .overlay {
+                            if let next, refresh {
+                                SeriesBannerImage(summary: next.summary, directory: directory,
+                                                  account: account, role: role)
+                                    .id(next.id)
+                            }
+                        }
                         .overlay {
                             LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.84)],
                                            startPoint: .center, endPoint: .bottom)
@@ -6725,16 +6826,22 @@ private struct FlagshipStoryCarousel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(companion.callName))
+                .accessibilityLabel(Text([companion.callName, title, action].joined(separator: ", ")))
                 .accessibilityIdentifier(role.screenID + ".home.space")
                 VStack {
                     HStack {
-                        Text(Locale.current.language.languageCode?.identifier == "zh" ? "旗舰" : "Flagship")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Color(red: 0.96, green: 0.55, blue: 0.72), in: Capsule())
+                        Button { directory.showing = true } label: {
+                            Label(zh ? "故事目录 · 持续更新" : "Stories · Ongoing",
+                                  systemImage: "list.bullet.rectangle")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(.black.opacity(0.52), in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(role.screenID + ".home.directory")
                         Spacer()
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
@@ -6744,16 +6851,16 @@ private struct FlagshipStoryCarousel: View {
                             Text(companion.callName)
                                 .font(VeloraRedesign.display(39, .semibold))
                                 .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(role.script.title)
+                            Text(title)
                                 .font(VeloraRedesign.sans(17, .semibold))
                                 .lineLimit(2).minimumScaleFactor(0.84)
                         }
                         .foregroundStyle(.white)
                         .allowsHitTesting(false)
                         Spacer(minLength: 0)
-                        Button { enter(card) } label: {
+                        Button { enter() } label: {
                             HStack(spacing: 7) {
-                                Text(Locale.current.language.languageCode?.identifier == "zh" ? "进入" : "Enter").lineLimit(1)
+                                Text(action).lineLimit(1)
                                 Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
                             }
                             .font(VeloraRedesign.sans(15, .bold))
@@ -6767,7 +6874,7 @@ private struct FlagshipStoryCarousel: View {
                         }
                         .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                         .fixedSize()
-                        .accessibilityLabel(Text(role.script.title))
+                        .accessibilityLabel(Text(action + ", " + title))
                         .accessibilityIdentifier(role.screenID + ".home.story")
                     }
                 }
@@ -6776,9 +6883,48 @@ private struct FlagshipStoryCarousel: View {
                 .padding(.bottom, 42)
             }
         }
-        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
-            guard card.id == rotation.current, let attribution = card.attribution else { return [:] }
-            return [attribution: anchor]
+        .task(id: refresh) {
+            if refresh { await directory.load(role: role, account: account) }
+        }
+        .onChange(of: runtime.presentedSpace?.id) { _, id in
+            // Do not offer the previous episode while its replacement is loading.
+            if id != nil { directory.invalidate() }
+        }
+        .onChange(of: directory.showing) { _, shown in browsing = shown }
+        .sheet(isPresented: $directory.showing, onDismiss: {
+            browsing = false
+            directory.dismissed(link)
+        }) {
+            SpaceDirectorySheet(directory: directory, role: role, link: link, inPlayer: false)
+        }
+    }
+}
+
+private struct SeriesBannerImage: View {
+    let summary: SpaceEpisodeSummary
+    let directory: SpaceDirectory
+    let account: String
+    let role: FlagshipRole
+    @State private var cover: UIImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let cover {
+                Image(uiImage: cover).resizable().scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        }
+        .task {
+            do {
+                let image = try await PreparedRemoteEpisode.banner(summary)
+                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                cover = image
+            } catch SpaceEpisodeServiceError.unpublished(_) {
+                if !Task.isCancelled { await directory.load(role: role, account: account) }
+            } catch {
+                // Leave the official portrait in place. The title and action still work.
+            }
         }
     }
 }
