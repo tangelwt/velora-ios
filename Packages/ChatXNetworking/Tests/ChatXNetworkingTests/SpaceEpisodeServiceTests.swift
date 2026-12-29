@@ -15,15 +15,10 @@ final class SpaceEpisodeServiceTests: XCTestCase {
         var handler: (URLRequest) throws -> (Data, URLResponse) = { _ in
             throw URLError(.notConnectedToInternet)
         }
-        var requests: [URLRequest] {
-            lock.lock(); defer { lock.unlock() }
-            return _requests
-        }
-        func reset() {
-            lock.lock(); _requests = []; lock.unlock()
-        }
+        var requests: [URLRequest] { lock.withLock { _requests } }
+        func reset() { lock.withLock { _requests = [] } }
         func transport(_ request: URLRequest) async throws -> (Data, URLResponse) {
-            lock.lock(); _requests.append(request); lock.unlock()
+            lock.withLock { _requests.append(request) }
             return try handler(request)
         }
     }
@@ -32,8 +27,8 @@ final class SpaceEpisodeServiceTests: XCTestCase {
         private let lock = NSLock()
         private var _now = Date(timeIntervalSince1970: 1_700_000_000)
         var now: Date {
-            get { lock.lock(); defer { lock.unlock() }; return _now }
-            set { lock.lock(); _now = newValue; lock.unlock() }
+            get { lock.withLock { _now } }
+            set { lock.withLock { _now = newValue } }
         }
     }
 
