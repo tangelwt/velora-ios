@@ -262,7 +262,7 @@ final class PreparedRemoteEpisode {
             .compactMap { episode.asset($0) }
             .filter(Self.downloadable)
         guard !rest.isEmpty else { return }
-        let episode = self.episode
+        let package = self.episode
         prefetchTask = Task(priority: .utility) {
             let service = SpaceEpisodeService.shared
             for chunk in stride(from: 0, to: rest.count, by: 4) {
@@ -272,7 +272,7 @@ final class PreparedRemoteEpisode {
                     for asset in slice {
                         group.addTask {
                             _ = try? await service.downloadAsset(
-                                episode: episode, asset: asset)
+                                episode: package, asset: asset)
                         }
                     }
                 }

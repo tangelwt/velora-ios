@@ -1340,7 +1340,7 @@ extension SpaceEpisodeList {
     /// misbehaving gateway.
     public static func collectAll(
         maxPages: Int = 20,
-        fetchPage: (String?) async throws -> SpaceEpisodeList
+        fetchPage: @Sendable (String?) async throws -> SpaceEpisodeList
     ) async throws -> [SpaceEpisodeSummary] {
         var merged: [SpaceEpisodeSummary] = []
         var seenIDs = Set<String>()

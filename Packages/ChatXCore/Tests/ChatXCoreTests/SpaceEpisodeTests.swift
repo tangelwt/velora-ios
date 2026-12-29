@@ -620,28 +620,30 @@ final class SpaceEpisodeTests: XCTestCase {
         }
         let first = try (1...10).map(summary)
         let eleventh = try summary(11)
-        var cursors: [String?] = []
+        final class CursorBox: @unchecked Sendable { var cursors: [String?] = [] }
+        let box = CursorBox()
         let all = try await SpaceEpisodeList.collectAll { cursor in
-            cursors.append(cursor)
+            box.cursors.append(cursor)
             if cursor == nil {
                 return SpaceEpisodeList(summaries: first, nextCursor: "page-2")
             }
             // Duplicate of page one must not repeat; 11th must arrive.
             return SpaceEpisodeList(summaries: [first[0], eleventh], nextCursor: nil)
         }
-        XCTAssertEqual(cursors, [nil, "page-2"])
+        XCTAssertEqual(box.cursors, [nil, "page-2"])
         XCTAssertEqual(all.count, 11)
         XCTAssertEqual(all.last?.episodeId, "ep-11")
     }
 
     func testPaginationStopsOnRepeatedCursor() async throws {
-        var calls = 0
+        final class CallBox: @unchecked Sendable { var calls = 0 }
+        let box = CallBox()
         let all = try await SpaceEpisodeList.collectAll { _ in
-            calls += 1
+            box.calls += 1
             return SpaceEpisodeList(summaries: [], nextCursor: "same")
         }
         XCTAssertTrue(all.isEmpty)
-        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(box.calls, 2)
     }
 
     // MARK: - Entry assets and subtitle dwell
