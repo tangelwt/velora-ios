@@ -717,14 +717,22 @@ public struct SpaceEpisodeList: Decodable, Sendable {
             return
         }
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = (try? box.decodeIfPresent([LossyEpisode].self, forKey: .episodes)) ?? nil
-            ?? (try? box.decodeIfPresent([LossyEpisode].self, forKey: .items)) ?? nil
-            ?? (try? box.decodeIfPresent([LossyEpisode].self, forKey: .data)) ?? nil
-            ?? []
+        var raw: [LossyEpisode] = []
+        for key in [CodingKeys.episodes, .items, .data] {
+            if let decoded = try? box.decodeIfPresent([LossyEpisode].self, forKey: key) {
+                raw = decoded
+                break
+            }
+        }
         episodes = raw.compactMap(\.episode).filter(\.isPlayable)
-        nextCursor = (try? box.decodeIfPresent(String.self, forKey: .nextCursor)) ?? nil
-            ?? (try? box.decodeIfPresent(String.self, forKey: .next_cursor)) ?? nil
-            ?? (try? box.decodeIfPresent(String.self, forKey: .cursor)) ?? nil
+        var cursor: String? = nil
+        for key in [CodingKeys.nextCursor, .next_cursor, .cursor] {
+            if let value = try? box.decodeIfPresent(String.self, forKey: key) {
+                cursor = value
+                break
+            }
+        }
+        nextCursor = cursor
     }
 
     private struct LossyEpisode: Decodable {
