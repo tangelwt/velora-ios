@@ -101,7 +101,10 @@ public struct SpaceRelationship: Codable, Equatable, Sendable {
         guard opened.contains(chapter) else { return nil }
         switch chapter {
         case .key:
-            keyMemoryID = memoryID
+            // A replay that saves no new choice (nil) must not drop the
+            // reference to the surviving key memory; the third chapter's
+            // invitation and the chat echo resolve through it.
+            if let memoryID { keyMemoryID = memoryID }
             guard !keyFinished else { return nil }
             keyFinished = true
             return firstFinished == nil ? nil : .keyFinished

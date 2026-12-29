@@ -69,8 +69,15 @@ final class SpaceRelationshipTests: XCTestCase {
         _ = line.complete(.key, memoryID: guest)
         line.rekey([guest: signed])
         XCTAssertEqual(line.keyMemoryID, signed)
+        // Replay saving no new choice keeps the surviving reference.
         XCTAssertNil(line.complete(.key, memoryID: nil))
-        XCTAssertNil(line.keyMemoryID)
+        XCTAssertEqual(line.keyMemoryID, signed)
+        // Replay with a new choice updates it; a later nil replay keeps it.
+        let replayed = UUID()
+        XCTAssertNil(line.complete(.key, memoryID: replayed))
+        XCTAssertEqual(line.keyMemoryID, replayed)
+        XCTAssertNil(line.complete(.key, memoryID: nil))
+        XCTAssertEqual(line.keyMemoryID, replayed)
         XCTAssertTrue(line.available(.monday, openingComplete: true, chat: true))
     }
 
