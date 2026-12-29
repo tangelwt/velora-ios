@@ -5,6 +5,10 @@ public struct StorySpaceAct: Codable, Sendable {
     public struct Copy: Codable, Sendable {
         public let en: String
         public let zh: String
+        public init(en: String, zh: String) {
+            self.en = en
+            self.zh = zh
+        }
         public func text(chinese: Bool) -> String { chinese ? zh : en }
         var valid: Bool { [en, zh].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.contains(where: \.isNewline) } }
     }
@@ -13,6 +17,11 @@ public struct StorySpaceAct: Codable, Sendable {
         public let bgm: String?
         public let volume: Double?
         public let duckRatio: Double?
+        public init(bgm: String?, volume: Double?, duckRatio: Double?) {
+            self.bgm = bgm
+            self.volume = volume
+            self.duckRatio = duckRatio
+        }
         public func gain(speaking: Bool) -> Float {
             let base = min(1, max(0, volume ?? 0.16))
             return Float(speaking ? base * min(1, max(0, duckRatio ?? 0.22)) : base)
@@ -47,6 +56,13 @@ public struct StorySpaceAct: Codable, Sendable {
         public let action: Action
         public let next: String
         public let reply: Copy?
+        public init(id: String, text: Copy, action: Action, next: String, reply: Copy?) {
+            self.id = id
+            self.text = text
+            self.action = action
+            self.next = next
+            self.reply = reply
+        }
     }
 
     public struct Node: Codable, Sendable, Identifiable {
@@ -68,6 +84,29 @@ public struct StorySpaceAct: Codable, Sendable {
         public let isSignal: Bool
         /// Spoken exactly at the transition. The signal is never copied into the checkpoint.
         public let echo: Copy?
+
+        public init(id: String, stage: Stage, shotNote: String, autoNext: String?,
+                    handoff: Copy?, scene: Copy, lines: [Copy], options: [Option],
+                    background: String?, fallbackAsset: String?, layers: Layers?,
+                    voice: String?, video: String?, camera: Bool?,
+                    isSignal: Bool, echo: Copy?) {
+            self.id = id
+            self.stage = stage
+            self.shotNote = shotNote
+            self.autoNext = autoNext
+            self.handoff = handoff
+            self.scene = scene
+            self.lines = lines
+            self.options = options
+            self.background = background
+            self.fallbackAsset = fallbackAsset
+            self.layers = layers
+            self.voice = voice
+            self.video = video
+            self.camera = camera
+            self.isSignal = isSignal
+            self.echo = echo
+        }
 
         /// Only scripted answers advance the saved story. At the ending
         /// each suggestion starts a normal conversation in the current scene.
@@ -112,6 +151,25 @@ public struct StorySpaceAct: Codable, Sendable {
     public let mix: Mix?
     public let nodes: [Node]
 
+    /// Bundled acts decode and validate strictly; remote episodes are
+    /// validated by their own schema and mapped onto this player model
+    /// (`SpaceEpisode.makeAct`), so construction is public.
+    public init(title: Copy, invitation: Copy, hook: Copy, signature: Copy,
+                callback: Copy, choiceSubject: Copy, storyID: String,
+                version: Int, start: String, mix: Mix?, nodes: [Node]) {
+        self.title = title
+        self.invitation = invitation
+        self.hook = hook
+        self.signature = signature
+        self.callback = callback
+        self.choiceSubject = choiceSubject
+        self.storyID = storyID
+        self.version = version
+        self.start = start
+        self.mix = mix
+        self.nodes = nodes
+    }
+
     public enum ConfigError: Error { case invalidAct, missingAct }
 
     public static func load(for role: FlagshipRole, override: Data? = nil) throws -> Self {
@@ -142,6 +200,17 @@ public struct StorySpaceAct: Codable, Sendable {
         }
         if let saved, saved.stage != .ending { return saved }
         return node(start)
+    }
+
+    /// The signal step persists the earlier answer as a memory. A migrated
+    /// checkpoint with a missing/retired answer must let the user choose it
+    /// again instead of failing on every signal. Never rewind a finished act.
+    public func resume(_ story: SharedStory, position: String?, replyID: String?) -> Node? {
+        let saved = resume(story, position: position)
+        guard saved?.isSignal == true,
+              let question = nodes.first(where: { $0.stage == .confession }),
+              !question.options.contains(where: { $0.id == replyID }) else { return saved }
+        return question
     }
 
     private func playableNode(_ position: String?) -> Node? {
@@ -230,3 +299,4 @@ public struct StorySpaceAct: Codable, Sendable {
         return reached.count == nodes.count
     }
 }
+

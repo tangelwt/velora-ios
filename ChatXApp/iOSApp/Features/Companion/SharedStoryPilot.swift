@@ -12,6 +12,7 @@ final class SharedStoryPilot {
     private struct State: Codable {
         var story: SharedStory
         var visit: SharedStoryVisit?
+        var relationship: SpaceRelationship?
         var spaceNode: String?
         var spaceVersion: Int?
         var replyID: String?
@@ -76,7 +77,7 @@ final class SharedStoryPilot {
         guard AccountLocalCache.isStillCurrent(account), act.storyID == role.storyID else { return nil }
         let current = state(for: account, role: role)
         guard current.spaceVersion == act.version else { return nil }
-        return act.resume(current.story, position: current.spaceNode)
+        return act.resume(current.story, position: current.spaceNode, replyID: current.replyID)
     }
 
     func advance(in act: StorySpaceAct, option: StorySpaceAct.Option, text: String, custom: Bool,
@@ -128,6 +129,11 @@ final class SharedStoryPilot {
             guard current.story.completedAt == nil else { return }
             guard current.story.finishSpace(at: .now) else { throw SaveError.unavailable }
             try deliver()
+            if role == .vivienne {
+                var line = current.relationship ?? SpaceRelationship()
+                VeloraAnalytics.relationship(line.finishOpening(at: .now))
+                current.relationship = line
+            }
             VeloraAnalytics.story(role, .completed, ["branch": current.replyID ?? "unknown"])
         } else { throw SaveError.unavailable }
         save(current, role: role)
@@ -148,10 +154,60 @@ final class SharedStoryPilot {
         return memoryRow(id, companion: companion).map { CompanionMemory(storedText: $0.text) }
     }
 
+    func visible(_ chapter: SpaceRelationship.Chapter, account: String, chat: Bool) -> Bool {
+        guard AccountLocalCache.isStillCurrent(account) else { return false }
+        let current = state(for: account, role: .vivienne)
+        return (current.relationship ?? SpaceRelationship()).available(
+            chapter, openingComplete: current.spaceVersion == StorySpaceAct.currentVersion &&
+                current.story.completedAt != nil, chat: chat)
+    }
+
+    func updateLine(account: String, _ change: (inout SpaceRelationship) -> SpaceRelationship.Event?) {
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        var current = state(for: account, role: .vivienne)
+        guard current.spaceVersion == StorySpaceAct.currentVersion, current.story.completedAt != nil else { return }
+        var line = current.relationship ?? SpaceRelationship()
+        let event = change(&line)
+        guard current.relationship != line else { return }
+        current.relationship = line
+        save(current, role: .vivienne)
+        VeloraAnalytics.relationship(event)
+    }
+
+    private func keyMemory(_ id: UUID?, companion: CompanionProfile) -> CompanionMemory? {
+        guard let id, companion.flagship == .vivienne,
+              let namespace = AccountLocalCache.memoryNamespace(for: companion),
+              !CompanionMemorySync.shared.wasDeleted(id, namespace: namespace),
+              let row = memoryRow(id, companion: companion) else { return nil }
+        return CompanionMemory(storedText: row.text)
+    }
+
+    func mondayInvitation(companion: CompanionProfile, account: String, zh: Bool) -> String? {
+        guard AccountLocalCache.isStillCurrent(account), companion.flagship == .vivienne,
+              let line = state(for: account, role: .vivienne).relationship,
+              let memory = keyMemory(line.keyMemoryID, companion: companion), memory.kind == .choice,
+              let place = SpaceRelationship.Place(value: memory.value) else { return nil }
+        switch place {
+        case .door: return zh ? "门里那把钥匙响了一下。今天我休息，陪我去花市吗？" :
+            "Our key tapped the door as I left. It’s my day off. Flower market?"
+        case .photo: return zh ? "旧钥匙还跟照片放在一起。今天，陪我去拍张新的吗？" :
+            "The key’s safe with our photo. Come take a new one with me today?"
+        case .luck: return zh ? "今天不开店，我还是碰了碰那把钥匙。陪我出去走走吗？" :
+            "I touched our key for luck, even on my day off. Walk with me?"
+        }
+    }
+
     func takeEcho(for text: String, companion: CompanionProfile, account: String?) -> String? {
         guard let role = companion.flagship, let account, canPlay(companion, account: account) else { return nil }
         var state = state(for: account, role: role)
         guard state.story.completedAt != nil else { return nil }
+        if role == .vivienne, var line = state.relationship,
+           let (event, answer) = line.echo(text, memory: keyMemory(line.keyMemoryID, companion: companion), at: .now) {
+            state.relationship = line
+            save(state, role: role)
+            VeloraAnalytics.relationship(event)
+            return answer
+        }
         let memories = state.story.memoryIDs.reduce(into: [UUID: CompanionMemory]()) { result, id in
             if let row = memoryRow(id, companion: companion) { result[id] = CompanionMemory(storedText: row.text) }
         }
@@ -177,8 +233,11 @@ final class SharedStoryPilot {
     func storyMemoryIDs(companion: CompanionProfile) -> Set<UUID> {
         guard let role = companion.flagship else { return [] }
         let account = AccountLocalCache.localNamespaceID
-        return state(for: account, role: role).story.memoryIDs
-            .union(newStory(account: account, role: role).memoryIDs)
+        let current = state(for: account, role: role)
+        var ids = current.story.memoryIDs.union(newStory(account: account, role: role).memoryIDs)
+        // The exact key choice belongs to a controlled callback, not every LLM prompt.
+        if let key = current.relationship?.keyMemoryID { ids.insert(key) }
+        return ids
     }
 
     private func state(for account: String, role: FlagshipRole) -> State {
