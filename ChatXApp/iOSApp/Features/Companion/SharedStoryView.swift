@@ -81,9 +81,11 @@ struct SharedStoryView: View {
     private var node: Node { selected ?? initial }
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
-    private var allowedShots: [String] { StoryShot.allowed(role: role, stage: node.stage, stayed: stayed) }
+    private var allowedShots: [String] {
+        usesBundledStayEnding ? StoryShot.allowed(role: role, stage: node.stage, stayed: stayed) : []
+    }
     private var portraitReference: String? {
-        if let shot, let reference = StoryShot.reference(role: role, shot: shot) { return reference }
+        if usesBundledStayEnding, let shot, let reference = StoryShot.reference(role: role, shot: shot) { return reference }
         if usesBundledStayEnding, stayed, node.stage == .ending, let reference = StoryShot.reference(role: role, shot: "boudoir") { return reference }
         return node.background
     }
@@ -446,14 +448,21 @@ struct SharedStoryView: View {
             shownLines = reply.isEmpty ? [] : [reply]
         }
         if !reply.isEmpty {
+            let started = ContinuousClock.now
             await voice(reply, sceneID: node.id, live: false)
+            // Missing audio completes immediately. Keep a readable subtitle
+            // without adding a second delay after normal-length speech.
+            if !usesBundledStayEnding {
+                let seconds = min(10.0, max(2.0, Double(reply.count) / (zh ? 6.0 : 15.0)))
+                try? await Task.sleep(until: started + .seconds(seconds), clock: .continuous)
+            }
         }
         withAnimation(animation) {
             bubbles = []
             shownLines = []
             ready = false
             selected = target
-            shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
+            if usesBundledStayEnding { shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed) }
             choiceIndex = 0
         }
         if phase == .active { media.enter(target, playVoice: false) }
@@ -462,7 +471,7 @@ struct SharedStoryView: View {
 
     private func present(_ scene: Node) async {
         guard !ready, !Task.isCancelled, scene.id == node.id else { return }
-        shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
+        if usesBundledStayEnding { shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot }
         var lines = scene.lines.map { $0.text(chinese: zh) }
         let special = usesBundledStayEnding && stayed && scene.stage == .ending
             ? StorySpaceAct.stayEnding(role: role, chinese: zh) : nil

@@ -412,6 +412,7 @@ final class SpaceEpisodeTests: XCTestCase {
                               now: Date(timeIntervalSince1970: 20))
         XCTAssertEqual(progress.nodeId, "left")
         XCTAssertNil(progress.choices.last?.memory)
+        XCTAssertTrue(progress.rememberedChoices.isEmpty)
         XCTAssertTrue(progress.memoryMarkers.isEmpty)
 
         // memory: "choice" saves subject + selected text.
@@ -432,6 +433,7 @@ final class SpaceEpisodeTests: XCTestCase {
                               now: Date(timeIntervalSince1970: 40))
         XCTAssertEqual(progress.choices.last?.marker, "stay")
         XCTAssertEqual(progress.choices.last?.memory, "Stay a little longer.")
+        XCTAssertEqual(progress.rememberedChoices.compactMap(\.memory), ["Drop your shoulders.", "Stay a little longer."])
         XCTAssertTrue(progress.choseStay)
         XCTAssertEqual(progress.memoryMarkers,
                        ["Drop your shoulders.", "Stay a little longer."])
