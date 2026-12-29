@@ -666,7 +666,10 @@ public struct SpaceEpisode: Codable, Sendable {
             path = basePath + "/" + raw
         }
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.path = path
+        // percentEncodedPath keeps existing escapes intact instead of
+        // encoding the percent signs a second time.
+        components?.percentEncodedPath =
+            path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         components?.query = nil
         components?.fragment = nil
         return components?.url
@@ -679,7 +682,7 @@ public struct SpaceEpisode: Codable, Sendable {
               let asset = assetId.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
         let basePath = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.path = basePath + "/v1/space-episodes/\(episode)/assets/\(asset)"
+        components?.percentEncodedPath = basePath + "/v1/space-episodes/\(episode)/assets/\(asset)"
         components?.queryItems = [URLQueryItem(name: "version", value: String(version))]
         return components?.url
     }
