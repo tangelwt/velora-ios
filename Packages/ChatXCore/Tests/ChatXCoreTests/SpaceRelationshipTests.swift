@@ -5,6 +5,20 @@ import XCTest
 final class SpaceRelationshipTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_760_000_000)
 
+    func testStudioAliasesDoNotDuplicateAnInvitationOrAdoptAnotherDraft() {
+        typealias Chapter = SpaceRelationship.Chapter
+        let key = "vivienne-the-useless-key"
+        let monday = "vivienne-mondays-are-mine"
+        XCTAssertEqual(Chapter(role: .vivienne, episodeID: key), .key)
+        XCTAssertEqual(Chapter(role: .vivienne, episodeID: monday), .monday)
+        XCTAssertNil(Chapter(role: .sua, episodeID: key))
+        XCTAssertNil(Chapter(role: .vivienne, episodeID: key + "-b43315a0"))
+        let ids = [key, "vivienne-key", "vivienne-monday", monday, "vivienne-train"]
+        XCTAssertEqual(Chapter.preferredIDs(role: .vivienne, ids: ids),
+                       [key, "vivienne-monday", "vivienne-train"])
+        XCTAssertEqual(Chapter.preferredIDs(role: .odette, ids: ids), Set(ids))
+    }
+
     func testInvitationIsOptionalAndDoesNotLockProfileOrForceChat() throws {
         XCTAssertNil(SpaceRelationship.Chapter(role: .sua, episodeID: "vivienne-key"))
         XCTAssertNil(SpaceRelationship.Chapter(role: .vivienne, episodeID: "vivienne-scent"))

@@ -128,6 +128,7 @@ final class PreparedRemoteEpisode {
     private let knownTexts: Set<String>
     private let player = RemoteVoicePlayer()
     private var prefetchTask: Task<Void, Never>?
+    private var prefetchGate = PrefetchGate()
 
     /// Assets larger than this are not downloaded at all; their slot
     /// stays empty rather than streaming unverified bytes.
@@ -147,8 +148,13 @@ final class PreparedRemoteEpisode {
         self.knownTexts = knownTexts
     }
 
+    /// Only assets that declare both a SHA-256 and a size within
+    /// the cap are fetched; anything else stays an empty slot
+    /// rather than unverified or unbounded bytes.
     private static func downloadable(_ asset: SpaceEpisode.Asset) -> Bool {
-        (asset.bytes ?? 0) <= maxAssetBytes
+        SpaceEpisode.declaresSHA256(asset)
+            && (asset.bytes ?? 0) > 0
+            && (asset.bytes ?? 0) <= maxAssetBytes
     }
 
     static func prepare(_ episode: SpaceEpisode,
@@ -158,6 +164,10 @@ final class PreparedRemoteEpisode {
         // declared asset, whether or not it has landed yet.
         var paths: [String: String] = [:]
         for asset in episode.assets where downloadable(asset) {
+            // Expired downloads are deleted before their path is
+            // referenced, so the player cannot show stale bytes
+            // while the re-download is still in flight.
+            await service.pruneExpiredAsset(episode: episode, asset: asset)
             paths[asset.id] = await service.assetFileURL(episode: episode, asset: asset).path
         }
         func reference(_ assetId: String?) -> String? {
@@ -218,7 +228,11 @@ final class PreparedRemoteEpisode {
             voiceAssets: voices,
             knownTexts: known
         )
-        prepared.startBackgroundPrefetch(after: entryIDs)
+        // Cancelled while loading (the host was dismissed): never
+        // start a background prefetch nobody is left to cancel.
+        if !Task.isCancelled {
+            prepared.startBackgroundPrefetch(entryIDs: entryIDs)
+        }
         return prepared
     }
 
@@ -252,13 +266,16 @@ final class PreparedRemoteEpisode {
         }
     }
 
-    /// Remaining package assets, scene order, four at a time.
-    /// Cancelled when the space closes or the account changes; a
-    /// cancelled prefetch simply leaves later scenes to download on
-    /// demand (voice) or show the avatar until re-entry (pictures).
-    func startBackgroundPrefetch(after entryIDs: [String]) {
+    /// Entry assets first (retrying any whose entry wait timed out;
+    /// landed ones are cache hits), then the remaining package
+    /// assets in scene order, four at a time. Cancelled when the
+    /// space closes or the account changes; a cancelled prefetch
+    /// simply leaves later scenes to download on demand (voice) or
+    /// show the avatar until re-entry (pictures).
+    func startBackgroundPrefetch(entryIDs: [String]) {
+        guard prefetchGate.mayStart(taskIsCancelled: Task.isCancelled) else { return }
         prefetchTask?.cancel()
-        let rest = episode.prefetchAssetIDs(after: entryIDs)
+        let rest = episode.backgroundPrefetchAssetIDs(entryIDs: entryIDs)
             .compactMap { episode.asset($0) }
             .filter(Self.downloadable)
         guard !rest.isEmpty else { return }
@@ -281,6 +298,7 @@ final class PreparedRemoteEpisode {
     }
 
     func cancelPrefetch() {
+        prefetchGate.cancel()
         prefetchTask?.cancel()
         prefetchTask = nil
     }
@@ -320,90 +338,101 @@ final class PreparedRemoteEpisode {
 
 // MARK: - Memory writing
 
-/// Writes an episode's memory markers, choice subject and date into the
-/// same memory store the bundled acts use, under deterministic ids so
-/// replays and re-entries never duplicate a memory. The full record
-/// also stays in the progress save, so nothing is lost if this fails.
+/// Writes an episode's completion memory into the same store the
+/// bundled acts use, under deterministic ids so replays never
+/// duplicate a memory. One layer only, like the bundled acts: the
+/// choice summary plus the date, written together on completion.
+/// Per-question records are never written, and completing a replay
+/// clears legacy per-question records (and, when the new run saved
+/// nothing, the previous summary/date) before writing the new ones,
+/// so a changed answer cannot leave the old one remembered. An
+/// all-do-not-save completion writes nothing at all, date included.
+/// The full record also stays in the progress save, so nothing is
+/// lost if this fails.
 @MainActor
 enum RemoteSpaceEpisodeMemory {
+    @discardableResult
     static func write(episode: SpaceEpisode, companion: CompanionProfile,
-                      account: String, progress: SpaceEpisodeProgress, chinese: Bool) {
+                      account: String, progress: SpaceEpisodeProgress, chinese: Bool) -> UUID? {
         guard AccountLocalCache.isStillCurrent(account),
               let role = episode.flagshipRole,
-              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return }
-        let isKey = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId) == .key
-        var entries: [(UUID, CompanionMemory)] = []
-        for choice in progress.choices {
-            guard let marker = choice.memory, !marker.isEmpty,
-                  let memory = CompanionMemory(
-                      kind: .choice,
-                      subject: sanitized(choice.memorySubject
-                          ?? progress.choiceSubjectText
-                          ?? episode.choiceSubject.text(chinese: chinese)),
-                      value: sanitizedValue(marker)) else { continue }
-            if isKey && choice.nodeId == "signal" {
-                // Only change the shared fact on completion, not during an unfinished replay.
-                if progress.isCompleted {
-                    entries.append((SharedStoryPilot.shared.keyID(account), memory))
-                }
-            } else {
-                entries.append((memoryID(account: account, role: role, episode: episode,
-                                         purpose: "choice.\(choice.nodeId).\(choice.optionId)"), memory))
-            }
+              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return nil }
+        let plan = SpaceEpisodeMemoryPlan.plan(
+            episode: episode, progress: progress, chinese: chinese,
+            day: progress.completedAt.map(day))
+        guard !plan.entries.isEmpty || !plan.legacyPurposes.isEmpty
+                || !plan.clearedPurposes.isEmpty else { return nil }
+        let keyChapter = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId) == .key
+        let keyID = keyChapter ? SharedStoryPilot.shared.keyID(account) : nil
+        func id(_ purpose: String) -> UUID {
+            // Use the same single summary for the memory manager and callbacks.
+            // Replays and guest sign-in must not create a second key fact.
+            if let keyID, purpose == "choiceSubject" { return keyID }
+            return memoryID(account: account, role: role, episode: episode, purpose: purpose)
         }
-        if progress.isCompleted {
-            let subject = sanitized(progress.choiceSubjectText
-                ?? episode.choiceSubject.text(chinese: chinese))
-            // Summary carries only values the package allowed saving
-            // (memory marker / authored value), each once. Choices
-            // marked do-not-save never leak in via their selected
-            // text, and an all-do-not-save run writes no summary.
-            // The old key must have one deletable record, not a second copy in a summary.
-            if !isKey, let summary = progress.completionSummary,
-               let memory = CompanionMemory(kind: .choice, subject: subject,
-                                            value: sanitizedValue(summary)) {
-                entries.append((memoryID(account: account, role: role, episode: episode,
-                                         purpose: "choiceSubject"), memory))
-            }
-            if let completedAt = progress.completedAt,
-               let memory = CompanionMemory(kind: .date,
-                                            subject: sanitized(episode.title.text(chinese: chinese)),
-                                            value: day(completedAt)) {
-                entries.append((memoryID(account: account, role: role, episode: episode,
-                                         purpose: "date"), memory))
-            }
-        }
-        guard !entries.isEmpty else { return }
         let context = PersistenceController.shared.mainContext
-        var items: [StoredMemoryItem] = []
         do {
-            for (id, memory) in entries {
-                guard !CompanionMemorySync.shared.wasDeleted(id, namespace: namespace) else { continue }
-                let query = FetchDescriptor<StoredMemoryItem>(predicate: #Predicate { $0.id == id })
+            // Clear stale records first, then write the new layer.
+            // Legacy per-question ids are remembered as deleted;
+            // summary/date cleared by a do-not-save run are not, so
+            // a later saving replay can write them again.
+            for (purposes, remember) in [(plan.legacyPurposes, true),
+                                         (plan.clearedPurposes, false)] {
+                var stale: [StoredMemoryItem] = []
+                for purpose in purposes {
+                    let staleID = id(purpose)
+                    let query = FetchDescriptor<StoredMemoryItem>(
+                        predicate: #Predicate { $0.id == staleID })
+                    if let existing = try context.fetch(query).first,
+                       existing.namespace == namespace, !existing.pendingDeletion {
+                        stale.append(existing)
+                    }
+                }
+                if !stale.isEmpty {
+                    try CompanionMemorySync.shared.stage(
+                        stale, for: companion.id, deleting: true,
+                        rememberDeleted: remember)
+                }
+            }
+            var items: [StoredMemoryItem] = []
+            var keyReference: UUID?
+            for entry in plan.entries {
+                guard let memory = CompanionMemory(
+                    kind: entry.kind, subject: sanitized(entry.subject),
+                    value: sanitizedValue(entry.value)) else { continue }
+                let entryID = id(entry.purpose)
+                guard !CompanionMemorySync.shared.wasDeleted(entryID, namespace: namespace)
+                else { continue }
+                let query = FetchDescriptor<StoredMemoryItem>(
+                    predicate: #Predicate { $0.id == entryID })
                 if let existing = try context.fetch(query).first {
-                    guard existing.namespace == namespace, !existing.pendingDeletion else { continue }
+                    guard existing.namespace == namespace else { continue }
+                    // A row pending deletion that was not remembered
+                    // as deleted was cleared by a do-not-save run,
+                    // not by the user: this saving run revives it.
+                    existing.pendingDeletion = false
                     existing.text = memory.storedText
                     existing.updatedAt = .now
                     existing.source = "user"
                     items.append(existing)
                 } else {
-                    let item = StoredMemoryItem(id: id, text: memory.storedText,
+                    let item = StoredMemoryItem(id: entryID, text: memory.storedText,
                                                 namespace: namespace, source: "user")
                     context.insert(item)
                     items.append(item)
                 }
+                if keyChapter, entry.purpose == "choiceSubject", progress.keyPlace(in: memory) != nil {
+                    keyReference = entryID
+                }
             }
-            try CompanionMemorySync.shared.stage(items, for: companion.id)
+            if !items.isEmpty {
+                try CompanionMemorySync.shared.stage(items, for: companion.id)
+            }
+            return keyReference
         } catch {
             context.rollback()
+            return nil
         }
-    }
-
-    static func keyReference(account: String, episode: SpaceEpisode, progress: SpaceEpisodeProgress) -> UUID? {
-        guard episode.flagshipRole == .vivienne, episode.episodeId == SpaceRelationship.Chapter.key.rawValue,
-              progress.isCompleted, let choice = progress.choices.last(where: { $0.nodeId == "signal" }),
-              let value = choice.memory, SpaceRelationship.Place(value: value) != nil else { return nil }
-        return SharedStoryPilot.shared.keyID(account)
     }
 
     private static func sanitized(_ subject: String) -> String {
@@ -440,20 +469,23 @@ enum RemoteSpaceEpisodeMemory {
 
 /// Latest published episode first, then the back catalogue, beside the
 /// bundled space entry. The list endpoint returns summaries only;
-/// selecting one hands the summary to the host, which fetches the
-/// full package before playing. Renders nothing until summaries
-/// arrive, and nothing at all when the network or the catalogue is
-/// empty — the bundled space stays the only entry, no blocking error.
+/// selecting one hands the summary to the root presenter (the same
+/// `openSpace` path as the bundled space), which fetches the full
+/// package before playing. Renders nothing until summaries arrive,
+/// and nothing at all when the network or the catalogue is empty —
+/// the bundled space stays the only entry, no blocking error.
 struct RemoteSpaceEpisodeSection: View {
     let companion: CompanionProfile
     let account: String
     var bottomPadding: CGFloat = 0
     var inChat = false
     @State private var pilot = SharedStoryPilot.shared
-    let makeHost: (SpaceEpisodeSummary, String) -> AnyView
+    /// Whether the root presenter is currently showing a space;
+    /// when it closes, the list reloads (progress, unpublishing).
+    let spacePresented: Bool
+    let open: (SpaceEpisodeSummary, String) -> Void
 
     @State private var summaries: [SpaceEpisodeSummary] = []
-    @State private var selected: SpaceEpisodeSummary?
     @State private var tick = 0
 
     @Environment(\.locale) private var locale
@@ -480,10 +512,12 @@ struct RemoteSpaceEpisodeSection: View {
         }
         // tick in the id: returning from an episode (including one
         // just unpublished, whose caches the service purged) reloads
-        // the list instead of showing the stale row.
+        // the list instead of showing the stale row. The episode
+        // itself is presented by the root StorySpacePresenter, not
+        // by this section, so an entry refresh cannot dismiss it.
         .task(id: "\(account)-\(companion.id)-\(tick)") { await load() }
-        .fullScreenCover(item: $selected, onDismiss: { tick += 1 }) { summary in
-            makeHost(summary, account)
+        .onChange(of: spacePresented) { _, presented in
+            if !presented { tick += 1 }
         }
     }
 
@@ -504,7 +538,8 @@ struct RemoteSpaceEpisodeSection: View {
         if fetched.allSatisfy({ $0.publishedAt != nil }) {
             fetched.sort { ($0.publishedAt ?? "") > ($1.publishedAt ?? "") }
         }
-        summaries = fetched
+        let chosen = SpaceRelationship.Chapter.preferredIDs(role: role, ids: fetched.map(\.episodeId))
+        summaries = fetched.filter { chosen.contains($0.episodeId) }
     }
 
     @ViewBuilder
@@ -516,7 +551,7 @@ struct RemoteSpaceEpisodeSection: View {
         HStack(spacing: 8) {
             Button {
                 guard AccountLocalCache.isStillCurrent(account) else { return }
-                selected = summary
+                open(summary, account)
             } label: {
                 // Same shape as the existing space invitation button:
                 // title over invitation copy, bordered, full width.

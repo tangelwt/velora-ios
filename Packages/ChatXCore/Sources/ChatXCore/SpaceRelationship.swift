@@ -7,7 +7,22 @@ public struct SpaceRelationship: Codable, Equatable, Sendable {
         case key = "vivienne-key", monday = "vivienne-monday"
         public init?(role: FlagshipRole, episodeID: String) {
             guard role == .vivienne else { return nil }
-            self.init(rawValue: episodeID)
+            switch episodeID {
+            case "vivienne-the-useless-key": self = .key
+            case "vivienne-mondays-are-mine": self = .monday
+            default: self.init(rawValue: episodeID)
+            }
+        }
+
+        /// Studio creates slugs from English titles. Existing direct uploads
+        /// used short ids. Keep progress/version URLs attached to the actual
+        /// package; never show a duplicate invite or match a similarly named draft.
+        public static func preferredIDs(role: FlagshipRole, ids: [String]) -> Set<String> {
+            var chapters = Set<Chapter>()
+            return Set(ids.filter { id in
+                guard let chapter = Chapter(role: role, episodeID: id) else { return true }
+                return chapters.insert(chapter).inserted
+            })
         }
     }
 
@@ -130,7 +145,10 @@ public struct SpaceRelationship: Codable, Equatable, Sendable {
             }
         }
         public init?(value: String) {
-            switch value {
+            // The saved layer is a summary of permitted choices in answer
+            // order. Only the final, complete clause may denote the old key.
+            let last = value.components(separatedBy: "; ").last
+            switch last {
             case "Inside the front door. She made it in.", "挂在正门里面。她终于进来了。": self = .door
             case "With the photo. I’d like this story to stay ours.", "跟照片放一起。这个故事我想私藏。": self = .photo
             case "Hang it up high. Touch it for luck at opening.", "挂高点，开门就能碰一下讨个彩头。": self = .luck
@@ -174,5 +192,17 @@ public struct SpaceRelationship: Codable, Equatable, Sendable {
         let lead = ask ? "" : (zh ? "下次路过，敲敲门吧。" :
             "Knock next time. Remember that old key? ")
         return (ask ? .keyAsked : .keyCallback, lead + place.line(zh: zh))
+    }
+}
+
+extension SpaceEpisodeProgress {
+    /// Fail closed if the signal was skipped, unmarked, truncated, or the
+    /// stored summary no longer agrees with the final choice of this run.
+    public func keyPlace(in memory: CompanionMemory) -> SpaceRelationship.Place? {
+        guard isCompleted, memory.kind == .choice, let signal = choices.last,
+              signal.nodeId == "signal", let value = signal.memory,
+              let place = SpaceRelationship.Place(value: value),
+              SpaceRelationship.Place(value: memory.value) == place else { return nil }
+        return place
     }
 }

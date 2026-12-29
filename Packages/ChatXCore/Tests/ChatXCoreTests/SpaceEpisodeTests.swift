@@ -400,6 +400,38 @@ final class SpaceEpisodeTests: XCTestCase {
         XCTAssertTrue(base.hasPrefix("velora.account.user-1."))
     }
 
+    func testKeyCallbackUsesTheSingleSavedSummaryAndMatchesTheCompletedSignal() throws {
+        let answer = "Inside the front door. She made it in."
+        let json = packageJSON().replacingOccurrences(of: "sua-rain-01", with: "vivienne-the-useless-key")
+            .replacingOccurrences(of: "\"sua\"", with: "\"vivienne\"")
+            .replacingOccurrences(of: "Stay a little longer.", with: answer)
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(Data(json.utf8)))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        for (node, index) in [("arrival", 0), ("left", 0), ("signal", 1)] {
+            let item = try XCTUnwrap(episode.node(node))
+            progress.recordChoice(nodeId: node, option: item.options[index], chinese: false)
+        }
+        let old = try XCTUnwrap(CompanionMemory(kind: .choice, subject: "Key", value: answer))
+        XCTAssertNil(progress.keyPlace(in: old))
+        progress.complete(endingNodeId: "finale-b", handoff: nil, choiceSubject: "Key")
+        let plan = SpaceEpisodeMemoryPlan.plan(episode: episode, progress: progress, chinese: false, day: "2026-12-29")
+        let choices = plan.entries.filter { $0.kind == .choice }
+        XCTAssertEqual(choices.count, 1)
+        let entry = try XCTUnwrap(choices.first)
+        let memory = try XCTUnwrap(CompanionMemory(kind: entry.kind, subject: entry.subject, value: entry.value))
+        XCTAssertFalse(memory.value.contains("Copy the teacher."))
+        XCTAssertTrue(memory.value.contains("Drop your shoulders."))
+        XCTAssertEqual(progress.keyPlace(in: memory), .door)
+        var line = SpaceRelationship()
+        _ = line.finishOpening(at: .now)
+        _ = line.didOpen(.key)
+        _ = line.complete(.key, memoryID: UUID())
+        XCTAssertEqual(line.echo("那把旧钥匙呢？", memory: memory, at: .now)?.1,
+                       SpaceRelationship.Place.door.line(zh: true))
+        let other = try XCTUnwrap(CompanionMemory(kind: .choice, subject: "Key", value: "跟照片放一起。这个故事我想私藏。"))
+        XCTAssertNil(progress.keyPlace(in: other))
+    }
+
     func testMarkersSaveSelectedTextNotLiteral() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         var progress = SpaceEpisodeProgress(episode: episode, now: Date(timeIntervalSince1970: 10))
@@ -508,8 +540,36 @@ final class SpaceEpisodeTests: XCTestCase {
     func testSHA256Matching() {
         XCTAssertTrue(SpaceEpisode.sha256Matches(expected: "AA11", actualHex: "aa11"))
         XCTAssertFalse(SpaceEpisode.sha256Matches(expected: "aa11", actualHex: "bb22"))
-        XCTAssertTrue(SpaceEpisode.sha256Matches(expected: nil, actualHex: "aa11"))
-        XCTAssertTrue(SpaceEpisode.sha256Matches(expected: "", actualHex: "aa11"))
+        // No declared hash means the bytes are refused, never
+        // accepted unverified.
+        XCTAssertFalse(SpaceEpisode.sha256Matches(expected: nil, actualHex: "aa11"))
+        XCTAssertFalse(SpaceEpisode.sha256Matches(expected: "", actualHex: "aa11"))
+        XCTAssertFalse(SpaceEpisode.sha256Matches(expected: "  ", actualHex: "aa11"))
+    }
+
+    func testTrustedAssetURLComparesPort() throws {
+        let production = try XCTUnwrap(URL(string: "https://www.velora.black"))
+        let candidate = try XCTUnwrap(URL(string: "https://www.velora.black:8443/candidate"))
+        // Same host, different port: a different origin, refused.
+        XCTAssertFalse(SpaceEpisode.isTrustedAssetURL(
+            try XCTUnwrap(URL(string: "https://www.velora.black:8443/x.jpg")),
+            baseURL: production))
+        XCTAssertNil(SpaceEpisode.resolvedAssetURL(
+            "https://www.velora.black:8443/x.jpg", baseURL: production))
+        // Explicit default port is the same origin.
+        XCTAssertTrue(SpaceEpisode.isTrustedAssetURL(
+            try XCTUnwrap(URL(string: "https://www.velora.black:443/x.jpg")),
+            baseURL: production))
+        // A gateway base on a non-default port trusts only that port.
+        XCTAssertTrue(SpaceEpisode.isTrustedAssetURL(
+            try XCTUnwrap(URL(string: "https://www.velora.black:8443/x.jpg")),
+            baseURL: candidate))
+        XCTAssertFalse(SpaceEpisode.isTrustedAssetURL(
+            try XCTUnwrap(URL(string: "https://www.velora.black/x.jpg")),
+            baseURL: candidate))
+        XCTAssertFalse(SpaceEpisode.redirectAllowed(
+            to: try XCTUnwrap(URL(string: "https://www.velora.black:8443/x")),
+            baseURL: production))
     }
 
     func testLayoutDefaultsWhenAbsent() throws {
@@ -702,5 +762,139 @@ final class SpaceEpisodeTests: XCTestCase {
         let silent = try XCTUnwrap(SpaceEpisode.decodePlayable(silentData))
         XCTAssertFalse(silent.hasReadyVoice)
         XCTAssertGreaterThan(SubtitleDwell.seconds(for: "Then walk with me."), 1.4)
+    }
+
+    // MARK: - Memory plan (one layer, all-do-not-save, replay cleanup)
+
+    func testMemoryPlanAllDoNotSaveWritesNothingIncludingDate() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        let unmarked = try XCTUnwrap(episode.node("arrival")?.options.first)
+        progress.recordChoice(nodeId: "arrival", option: unmarked, chinese: false)
+        progress.complete(endingNodeId: "finale-a", handoff: nil,
+                          choiceSubject: "Umbrella",
+                          now: Date(timeIntervalSince1970: 1_767_225_600))
+        let plan = SpaceEpisodeMemoryPlan.plan(
+            episode: episode, progress: progress, chinese: false, day: "2026-01-01")
+        XCTAssertTrue(plan.entries.isEmpty,
+                      "all-do-not-save writes no summary and no date")
+        XCTAssertEqual(Set(plan.clearedPurposes), ["choiceSubject", "date"],
+                       "a previous run's summary/date are cleared")
+        XCTAssertTrue(plan.legacyPurposes.contains("choice.arrival.arrival-opt-1"))
+    }
+
+    func testMemoryPlanSingleSummaryLayerNoPerQuestionEntries() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        let marked = try XCTUnwrap(episode.node("left")?.options.first)
+        progress.recordChoice(nodeId: "left", option: marked, chinese: false)
+        let stay = try XCTUnwrap(episode.node("signal")?.options[1])
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false)
+        // Before completion nothing is written or cleared.
+        let early = SpaceEpisodeMemoryPlan.plan(
+            episode: episode, progress: progress, chinese: false, day: nil)
+        XCTAssertTrue(early.entries.isEmpty)
+        XCTAssertTrue(early.legacyPurposes.isEmpty)
+        XCTAssertTrue(early.clearedPurposes.isEmpty)
+
+        progress.complete(endingNodeId: "finale-b", handoff: nil,
+                          choiceSubject: "Sharing the umbrella",
+                          now: Date(timeIntervalSince1970: 1_767_225_600))
+        let plan = SpaceEpisodeMemoryPlan.plan(
+            episode: episode, progress: progress, chinese: false, day: "2026-01-01")
+        // Exactly the bundled layer: one summary + the date.
+        XCTAssertEqual(plan.entries.map(\.purpose), ["choiceSubject", "date"])
+        XCTAssertEqual(plan.entries.first?.value,
+                       "Drop your shoulders.; Stay a little longer.")
+        XCTAssertEqual(plan.entries.last?.kind, .date)
+        XCTAssertTrue(plan.clearedPurposes.isEmpty)
+    }
+
+    func testMemoryPlanReplayChangedAnswerClearsOldChoiceRecords() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        let first = try XCTUnwrap(episode.node("left")?.options[0])
+        progress.recordChoice(nodeId: "left", option: first, chinese: false)
+        progress.complete(endingNodeId: "finale-b", handoff: nil,
+                          choiceSubject: "Sharing the umbrella")
+        // Replay and pick a different option at the same question.
+        progress.restart(startNodeId: "arrival")
+        let second = try XCTUnwrap(episode.node("left")?.options[1])
+        progress.recordChoice(nodeId: "left", option: second, chinese: false)
+        progress.complete(endingNodeId: "finale-b", handoff: nil,
+                          choiceSubject: "Sharing the umbrella")
+        let plan = SpaceEpisodeMemoryPlan.plan(
+            episode: episode, progress: progress, chinese: false, day: "2026-01-02")
+        XCTAssertEqual(plan.entries.first?.value, "Excellent core stability.")
+        XCTAssertFalse(plan.entries.first?.value.contains("Drop your shoulders") ?? true)
+        // Every legacy per-question id of this episode is cleared,
+        // including the previously chosen option's.
+        for node in episode.nodes {
+            for option in node.options {
+                XCTAssertTrue(plan.legacyPurposes.contains(
+                    "choice.\(node.id).\(option.id)"))
+            }
+        }
+    }
+
+    // MARK: - Prefetch, late pictures, presentation route
+
+    func testBackgroundPrefetchRetriesEntryAssetsAfterTimeout() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let entry = episode.entryAssetIDs(nodeId: "arrival")
+        let background = episode.backgroundPrefetchAssetIDs(entryIDs: entry)
+        // Entry assets lead the background queue (a timed-out entry
+        // download is retried, not excluded for the session), then
+        // the rest, with no duplicates and full coverage.
+        XCTAssertEqual(Array(background.prefix(entry.count)), entry)
+        XCTAssertEqual(Set(background), Set(episode.assets.map(\.id)))
+        XCTAssertEqual(background.count, Set(background).count)
+    }
+
+    func testLatePictureArrivingAfterOldDeadlineStillRefreshes() async {
+        final class Polls: @unchecked Sendable { var count = 0 }
+        let polls = Polls()
+        // Arrives on poll 61 — past the old 40 x 500ms (~20s) bound.
+        let arrived = await LateAssetWait.waitUntilPresent(
+            exists: { polls.count += 1; return polls.count > 60 },
+            sleep: {})
+        XCTAssertTrue(arrived)
+        XCTAssertGreaterThan(polls.count, 60)
+    }
+
+    func testLatePictureWaitStopsOnCancellation() async {
+        let task = Task {
+            await LateAssetWait.waitUntilPresent(
+                exists: { false },
+                sleep: { try? await Task.sleep(for: .milliseconds(10)) })
+        }
+        task.cancel()
+        let arrived = await task.value
+        XCTAssertFalse(arrived)
+    }
+
+    func testPrefetchGateBlocksStartAfterHostGone() {
+        var gate = PrefetchGate()
+        XCTAssertTrue(gate.mayStart(taskIsCancelled: false))
+        XCTAssertFalse(gate.mayStart(taskIsCancelled: true))
+        gate.cancel()
+        XCTAssertFalse(gate.mayStart(taskIsCancelled: false),
+                       "prepare finishing after close must not prefetch")
+    }
+
+    func testPresentationRouteAndLateCloseGuard() throws {
+        XCTAssertEqual(SpacePresentationRoute(summary: nil), .bundled)
+        let summary = try JSONDecoder().decode(
+            SpaceEpisodeSummary.self, from: Data(summaryJSON().utf8))
+        XCTAssertEqual(SpacePresentationRoute(summary: summary),
+                       .remote(episodeId: "sua-rain-01", version: 1))
+        let current = UUID()
+        XCTAssertTrue(SpacePresentationRoute.shouldClose(
+            currentID: current, closingID: current))
+        XCTAssertFalse(SpacePresentationRoute.shouldClose(
+            currentID: current, closingID: UUID()),
+            "a late close must not pop a newly opened space")
+        XCTAssertFalse(SpacePresentationRoute.shouldClose(
+            currentID: nil, closingID: current))
     }
 }

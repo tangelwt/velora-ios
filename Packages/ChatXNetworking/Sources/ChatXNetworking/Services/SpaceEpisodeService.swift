@@ -46,10 +46,12 @@ private final class TrustedRedirectGuard: NSObject, URLSessionTaskDelegate, @unc
 /// SHA-256 verify — a failed asset is discarded, never streamed from
 /// its original URL as a fallback.
 ///
-/// Unpublishing is honoured immediately: a 404/410 deletes the cached
-/// detail, list index and downloaded assets and throws
-/// `.unpublished`. Only a genuine network failure may serve the disk
-/// cache, and only while it is younger than `offlineCacheLifetime`.
+/// Unpublishing is honoured immediately: a 404/410 on the list, the
+/// detail or an asset deletes the cached detail, list index and
+/// downloaded assets and throws `.unpublished`. Only a genuine
+/// network failure may serve the disk cache, and only while it is
+/// younger than `offlineCacheLifetime`; downloaded assets carry the
+/// same offline deadline and are deleted once past it.
 public actor SpaceEpisodeService {
     public static let shared = SpaceEpisodeService()
 
@@ -113,7 +115,11 @@ public actor SpaceEpisodeService {
             let data = try await cachedGET(url, cacheName: "list-\(cacheKey(for: url))")
             return try JSONDecoder().decode(SpaceEpisodeList.self, from: data)
         } catch SpaceEpisodeServiceError.unpublished(let status) {
+            // The catalogue itself is gone: detail caches and
+            // downloaded assets must not outlive the index, or an
+            // unpublished episode stays playable offline.
             purgeListCaches()
+            purgeAllEpisodeCaches()
             throw SpaceEpisodeServiceError.unpublished(status: status)
         }
     }
@@ -176,26 +182,67 @@ public actor SpaceEpisodeService {
             .appendingPathComponent(name)
     }
 
-    /// Local file for an asset that is already downloaded and verified.
+    /// Local file for an asset that is already downloaded, verified
+    /// and still inside its offline deadline. An asset past the
+    /// deadline (or downloaded before deadlines existed, so it has
+    /// no stamp) is deleted here rather than served: entry through
+    /// a fresh detail must never resurrect arbitrarily old bytes.
     public func cachedAssetURL(episode: SpaceEpisode, asset: SpaceEpisode.Asset) -> URL? {
         let url = assetFileURL(episode: episode, asset: asset)
-        guard FileManager.default.fileExists(atPath: url.path),
-              verify(fileAt: url, asset: asset) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard assetIsFresh(at: url) else {
+            removeAssetFiles(at: url)
+            return nil
+        }
+        guard verify(fileAt: url, asset: asset) else { return nil }
         return url
     }
 
-    /// Download (or reuse) one asset, verifying size and SHA-256 when
-    /// the package declares them. Only trusted gateway URLs are
+    /// Delete a downloaded asset that is past its offline deadline,
+    /// without verifying it. The player references scene pictures,
+    /// music and effects by their deterministic path, so entry
+    /// prunes expired files before building those references —
+    /// otherwise a stale file would play before any download check.
+    public func pruneExpiredAsset(episode: SpaceEpisode, asset: SpaceEpisode.Asset) {
+        let url = assetFileURL(episode: episode, asset: asset)
+        if FileManager.default.fileExists(atPath: url.path), !assetIsFresh(at: url) {
+            removeAssetFiles(at: url)
+        }
+    }
+
+    private func assetStampURL(for fileURL: URL) -> URL {
+        fileURL.appendingPathExtension("fetched")
+    }
+
+    private func assetIsFresh(at fileURL: URL) -> Bool {
+        guard let stamp = (try? String(contentsOf: assetStampURL(for: fileURL),
+                                        encoding: .utf8))
+                .flatMap({ TimeInterval($0) }) else { return false }
+        return now().timeIntervalSince(Date(timeIntervalSince1970: stamp))
+            <= Self.offlineCacheLifetime
+    }
+
+    private func removeAssetFiles(at fileURL: URL) {
+        try? FileManager.default.removeItem(at: fileURL)
+        try? FileManager.default.removeItem(at: assetStampURL(for: fileURL))
+    }
+
+    /// Download (or reuse) one asset, verifying its declared SHA-256
+    /// (mandatory — an asset without one is refused before any fetch)
+    /// and size when declared. Only trusted gateway URLs are
     /// fetched and no credential is attached — these are public
     /// published files. A candidate that fails verification is
     /// discarded and the next trusted candidate tried; if none
     /// verifies, this throws and the asset is simply absent. The
     /// original URL is never handed back for unverified streaming.
     public func downloadAsset(episode: SpaceEpisode, asset: SpaceEpisode.Asset) async throws -> URL {
+        guard SpaceEpisode.declaresSHA256(asset) else {
+            throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: asset.id)
+        }
         if let cached = cachedAssetURL(episode: episode, asset: asset) { return cached }
         // A corrupt leftover must not be shown while re-downloading.
         let destination = assetFileURL(episode: episode, asset: asset)
-        try? FileManager.default.removeItem(at: destination)
+        removeAssetFiles(at: destination)
         var candidates: [URL] = []
         if let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: baseURL) {
             candidates.append(resolved)
@@ -207,6 +254,7 @@ public actor SpaceEpisodeService {
             candidates.append(endpoint)
         }
         var lastError: Error = SpaceEpisodeServiceError.invalidResponse
+        var unpublishedStatus: Int?
         for url in candidates {
             do {
                 var request = URLRequest(url: url)
@@ -224,11 +272,26 @@ public actor SpaceEpisodeService {
                     at: destination.deletingLastPathComponent(),
                     withIntermediateDirectories: true)
                 try data.write(to: destination, options: .atomic)
+                try? String(now().timeIntervalSince1970).write(
+                    to: assetStampURL(for: destination),
+                    atomically: true, encoding: .utf8)
                 return destination
             } catch {
                 if Task.isCancelled { throw CancellationError() }
+                if case SpaceEpisodeServiceError.server(let status) = error,
+                   status == 404 || status == 410 {
+                    unpublishedStatus = status
+                }
                 lastError = error
             }
+        }
+        // The asset itself is gone from every trusted candidate: the
+        // episode was unpublished, so its detail, index and assets
+        // are purged instead of lingering for offline playback.
+        if let unpublishedStatus {
+            purgeEpisode(id: episode.episodeId, version: episode.version)
+            purgeListCaches()
+            throw SpaceEpisodeServiceError.unpublished(status: unpublishedStatus)
         }
         throw lastError
     }
@@ -256,6 +319,14 @@ public actor SpaceEpisodeService {
 
     public func purgeListCaches() {
         removeCacheFiles(prefix: "list-")
+    }
+
+    /// Delete every cached detail and downloaded asset (the whole
+    /// catalogue answered 404/410).
+    public func purgeAllEpisodeCaches() {
+        removeCacheFiles(prefix: "episode-")
+        try? FileManager.default.removeItem(
+            at: cacheRoot.appendingPathComponent("assets", isDirectory: true))
     }
 
     private func removeCacheFiles(prefix: String) {
@@ -386,7 +457,9 @@ public actor SpaceEpisodeService {
     }
 
     private func verify(data: Data, asset: SpaceEpisode.Asset) -> Bool {
-        if let bytes = asset.bytes, bytes > 0, Int64(data.count) != bytes { return false }
+        // A declared size must match exactly; a non-positive
+        // declaration is a broken package, not "unknown size".
+        if let bytes = asset.bytes, bytes <= 0 || Int64(data.count) != bytes { return false }
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         return SpaceEpisode.sha256Matches(expected: asset.sha256, actualHex: digest)
     }
