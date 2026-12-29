@@ -67,8 +67,11 @@ jobs:
       - name: Run Discover tests
         if: ${{ inputs.tests_only }}
         run: |
-          swift test --package-path Packages/ChatXNetworking
-          swift test --package-path Packages/ChatXCore --filter CompanionProfileTests
+          set +e
+          swift test --package-path Packages/ChatXNetworking > /tmp/out.txt 2>&1; code=$?
+          if [ $code -ne 0 ]; then grep -E 'error:|XCTAssert|Test Suite.*failed|failed \(' /tmp/out.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done; tail -5 /tmp/out.txt; exit $code; fi
+          swift test --package-path Packages/ChatXCore --filter CompanionProfileTests > /tmp/out2.txt 2>&1; code=$?
+          if [ $code -ne 0 ]; then grep -E 'error:|XCTAssert|Test Suite.*failed|failed \(' /tmp/out2.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done; tail -5 /tmp/out2.txt; exit $code; fi
 
       - name: Compile the iOS app for the simulator
         if: ${{ inputs.tests_only }}
