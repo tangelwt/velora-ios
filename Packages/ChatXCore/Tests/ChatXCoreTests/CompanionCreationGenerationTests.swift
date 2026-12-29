@@ -22,7 +22,7 @@ final class CompanionCreationGenerationTests: XCTestCase {
         let prompt = CharacterPromptBuilder.avatarPrompt(for: parameters)
 
         XCTAssertTrue(prompt.contains("Photoreal portrait"))
-        XCTAssertTrue(prompt.contains("a 24-year-old Female"))
+        XCTAssertTrue(prompt.contains("a 24-year-old adult Female"))
         XCTAssertTrue(prompt.contains("Femme Fatale personality"))
         XCTAssertTrue(prompt.contains("Writer styling"))
         XCTAssertTrue(prompt.contains("bright neutral daylight"))

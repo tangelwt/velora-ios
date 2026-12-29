@@ -26,6 +26,9 @@ struct StoryArtwork: Equatable {
             guard !name.isEmpty, !name.contains("/"), !name.contains("..") else { return nil }
             return Bundle.main.url(forResource: name, withExtension: nil)
         }
+        // Downloaded remote-episode assets live in the caches directory.
+        if reference.hasPrefix("file://") { return URL(string: reference) }
+        if reference.hasPrefix("/") { return URL(fileURLWithPath: reference) }
         return StorySpaceAct.secureURL(reference)
     }
 }
@@ -46,13 +49,17 @@ final class StorySpaceMedia: ObservableObject {
     private var knockPlayer: AVAudioPlayer?
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
+    private var respectMixVolume = false
     private var startGeneration = 0
     private var nodeGeneration = 0
     private var setupTask: Task<Void, Never>?
 
-    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil) {
+    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil,
+               allowBundledFallback: Bool = true, respectMixVolume: Bool = false,
+               sfxEnabled: Bool = true, sfxReferences: [String: String] = [:]) {
         stop()
         self.mix = mix
+        self.respectMixVolume = respectMixVolume
         startGeneration += 1
         let generation = startGeneration
         // Audio-session activation and player preparation can block; doing
@@ -63,20 +70,27 @@ final class StorySpaceMedia: ObservableObject {
             // coexist; ducking is handled by volume, not interruption.
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? AVAudioSession.sharedInstance().setActive(true)
-            let tap = Self.player("space-tap")
-            let choice = Self.player("space-choice")
-            let knock = Self.player("space-knock")
-            let enter = Self.player("space-enter")
+            // Package sound effects replace the bundled ones moment by
+            // moment; a moment the package does not ship (or whose
+            // download failed) keeps its bundled sound.
+            let tap = Self.player(reference: sfxReferences["tap"]) ?? Self.player("space-tap")
+            let choice = Self.player(reference: sfxReferences["choice"]) ?? Self.player("space-choice")
+            let knock = Self.player(reference: sfxReferences["knock"]) ?? Self.player("space-knock")
+            let enter = Self.player(reference: sfxReferences["enter"]) ?? Self.player("space-enter")
             await MainActor.run { [weak self] in
                 guard let self, self.startGeneration == generation else { return }
                 self.tapPlayer = tap
                 self.choicePlayer = choice
                 self.knockPlayer = knock
                 self.enterPlayer = enter
-                self.replay(enter)
+                // The enter sound obeys the same sfx switch as tap and
+                // choice; a package with sfx off enters silently.
+                if sfxEnabled { self.replay(enter) }
             }
         }
-        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") else { return }
+        let fallback = allowBundledFallback
+            ? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") : nil
+        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? fallback else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
                   self.startGeneration == generation else { return }
@@ -178,6 +192,12 @@ final class StorySpaceMedia: ObservableObject {
     /// Config volume 0.16 was inaudible on device; floor the bed at 0.38,
     /// ducked to ~0.08 under her voice.
     private func bgmVolume(speaking: Bool) -> Float {
+        // A published package mix is honoured as authored: its volume is
+        // the bed level and its duck ratio applies under her voice.
+        if respectMixVolume {
+            return (mix ?? StorySpaceAct.Mix(bgm: nil, volume: nil, duckRatio: nil))
+                .gain(speaking: speaking)
+        }
         let base = max(mix?.gain(speaking: false) ?? 0.16, 0.38)
         return speaking ? base * 0.22 : base
     }
@@ -190,6 +210,16 @@ final class StorySpaceMedia: ObservableObject {
 
     private nonisolated static func player(_ name: String) -> AVAudioPlayer? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "m4a") else { return nil }
+        return player(contentsOf: url)
+    }
+
+    /// Downloaded package sound effect (local file path or file URL).
+    private nonisolated static func player(reference: String?) -> AVAudioPlayer? {
+        guard let reference, let url = StoryArtwork.url(reference), url.isFileURL else { return nil }
+        return player(contentsOf: url)
+    }
+
+    private nonisolated static func player(contentsOf url: URL) -> AVAudioPlayer? {
         let player = try? AVAudioPlayer(contentsOf: url)
         player?.prepareToPlay()
         player?.volume = 0.9
@@ -219,9 +249,37 @@ struct StoryCardPortrait: View {
         }
         .task(id: (reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") + (detail ? "#detail" : "#backdrop")) {
             if detail, let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
-            let url = art.imageURL(reference) ?? art.avatar
+            let url = art.imageURL(reference)
+            // A remote scene picture is referenced by its verified
+            // local file path before the background prefetch lands
+            // it. Wait for that file however long it takes — a
+            // bounded wait stranded a picture arriving after ~20s
+            // on the avatar for the rest of the scene. The avatar
+            // stands in while waiting; scene change or closing the
+            // space cancels this task and ends the wait.
             if let url, let loaded = await load(url), !Task.isCancelled,
-               loaded.size.width > 0, loaded.size.height > 0 { image = loaded }
+               loaded.size.width > 0, loaded.size.height > 0 {
+                image = loaded
+                return
+            }
+            guard let url, url.isFileURL else {
+                if image == nil, let avatar = art.avatar,
+                   let loaded = await load(avatar), !Task.isCancelled {
+                    image = loaded
+                }
+                return
+            }
+            if image == nil, let avatar = art.avatar,
+               let loaded = await load(avatar), !Task.isCancelled {
+                image = loaded
+            }
+            let arrived = await LateAssetWait.waitUntilPresent(
+                exists: { FileManager.default.fileExists(atPath: url.path) },
+                sleep: { try? await Task.sleep(for: .milliseconds(500)) })
+            guard arrived, !Task.isCancelled,
+                  let loaded = await load(url), !Task.isCancelled,
+                  loaded.size.width > 0, loaded.size.height > 0 else { return }
+            image = loaded
         }
     }
 
@@ -339,8 +397,21 @@ struct StorySpaceBackdrop: View {
             let url = art.imageURL(node.background)
             let fallback = node.fallbackAsset.flatMap { UIImage(named: $0) }
             show(Shot(id: node.id, background: fallback, person: nil, zoom: zoom))
-            if let url, url != art.avatar, let image = await portrait(url), !Task.isCancelled {
-                show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+            if let url, url != art.avatar {
+                if let image = await portrait(url), !Task.isCancelled {
+                    show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+                } else if url.isFileURL {
+                    // Remote picture still downloading: keep waiting
+                    // past any fixed deadline and swap it in the
+                    // moment it lands, instead of leaving the avatar
+                    // up for the whole scene.
+                    let arrived = await LateAssetWait.waitUntilPresent(
+                        exists: { FileManager.default.fileExists(atPath: url.path) },
+                        sleep: { try? await Task.sleep(for: .milliseconds(500)) })
+                    if arrived, let image = await portrait(url), !Task.isCancelled {
+                        show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+                    }
+                }
             }
             if let layers = node.layers, let back = art.imageURL(layers.background),
                let front = art.imageURL(layers.person), !Task.isCancelled,

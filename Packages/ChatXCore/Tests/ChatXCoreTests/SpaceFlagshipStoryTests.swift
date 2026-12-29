@@ -3,6 +3,26 @@ import XCTest
 @testable import ChatXCore
 
 final class SpaceFlagshipStoryTests: XCTestCase {
+    func testRecoverOnlyBrokenSignalCheckpoints() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            let signal = try XCTUnwrap(act.nodes.first(where: \.isSignal))
+            let question = try XCTUnwrap(act.nodes.first { $0.stage == .confession })
+            var story = SharedStory()
+            story.start(at: .now)
+            for reply in [nil, "obsolete"] {
+                XCTAssertEqual(act.resume(story, position: signal.id, replyID: reply)?.id, question.id)
+            }
+            for option in question.options {
+                XCTAssertEqual(act.resume(story, position: signal.id, replyID: option.id)?.id, signal.id)
+            }
+            story.chooseSignal(at: .now)
+            XCTAssertEqual(act.resume(story, position: signal.id, replyID: nil)?.stage, .ending)
+            XCTAssertTrue(story.finishSpace(at: .now))
+            XCTAssertEqual(act.resume(story, position: nil, replyID: nil)?.stage, .ending)
+        }
+    }
+
     func testGuestRekeyRetainsProgressAfterCoding() throws {
         var story = SharedStory()
         story.start(at: .now)

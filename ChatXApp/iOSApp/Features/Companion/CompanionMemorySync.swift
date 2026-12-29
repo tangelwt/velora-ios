@@ -31,7 +31,13 @@ final class CompanionMemorySync {
         UserDefaults.standard.set(removed.sorted(), forKey: key)
     }
 
-    func stage(_ items: [StoredMemoryItem], for id: String, deleting: Bool = false) throws {
+    /// `rememberDeleted` records the ids as forgotten so no stale
+    /// snapshot or replay can resurrect them — right for a deletion
+    /// the user asked for. System cleanup that a later legitimate
+    /// write must be able to undo under the same deterministic id
+    /// (a remote episode replay that saves again) passes `false`.
+    func stage(_ items: [StoredMemoryItem], for id: String, deleting: Bool = false,
+               rememberDeleted: Bool = true) throws {
         guard let scope = AccountLocalCache.memoryNamespace(companionID: id),
               items.allSatisfy({ $0.namespace == scope && !$0.pendingDeletion }) else {
             throw ProactiveError.serverError(401)
@@ -40,7 +46,7 @@ final class CompanionMemorySync {
         try context.save()
         if deleting {
             revisions[scope] = UUID()
-            rememberDeleted(items.map(\.id), namespace: scope)
+            if rememberDeleted { self.rememberDeleted(items.map(\.id), namespace: scope) }
         }
         if !items.isEmpty { refresh(id) }
     }
