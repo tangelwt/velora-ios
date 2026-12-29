@@ -249,9 +249,47 @@ struct GlobalCompanionPrototypeRootView: View {
         let derived = makeDerived()
         let ids = derived.chatCompanions.map(\.id)
         let request = conversationRequest(ids: ids)
+        navigation(derived, ids: ids, request: request)
+        // Any upgrade-gated action a free user hits presents the paywall
+        // directly, instead of only leaving a status-text hint.
+        // Out of Energy is a different problem from being on the wrong plan —
+        // the user already has the right tier and only needs to top up. It
+        // used to route straight to the store, which was invisible while the
+        // story space covered this root view: the voice simply never played
+        // and no prompt ever appeared (owner report 2026-12-25). Now it is
+        // an alert with a top-up action and a cancel that keeps text chat
+        // going; StorySpaceHost presents the same alert over the space.
+        .alert("Not enough Energy", isPresented: Binding(
+            get: { runtime.outOfEnergyAlertPresented && !runtime.outOfEnergyAlertInSpace && screen != .creditsStore },
+            set: { runtime.outOfEnergyAlertPresented = $0 }
+        )) {
+            Button("Top up Energy") { goTo(.creditsStore) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Top up Energy to keep using voice and photos. You can keep chatting in text without it.")
+        }
+        .onChange(of: runtime.upgradePromptCount) { _, _ in
+            if screen != .paywall {
+                goTo(.paywall)
+            }
+        }
+        // Energy/account features signed out prompt sign-in, never a
+        // top-up the guest wallet cannot hold.
+        .alert("Sign in required", isPresented: Binding(
+            get: { runtime.signInPromptPresented },
+            set: { runtime.signInPromptPresented = $0 }
+        )) {
+            Button("Sign in with Apple") { goTo(.me) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Energy, voice and photos belong to your Velora account. Sign in with Apple to use them — your chats and characters on this device come with you.")
+        }
+    }
+
+    private func rootScreens(_ derived: RootDerived, request: ConversationIndex.Request?) -> some View {
         let index = request?.account == conversationIndex.account
             ? conversationIndex : ConversationIndex(isLoading: request?.account != nil)
-        ZStack {
+        return ZStack {
             // App-wide fallback base (checklist §0.1): deep velvet, same
             // ambient trio every screen paints for itself.
             VeloraRedesign.ambientBackground.ignoresSafeArea()
@@ -339,6 +377,10 @@ struct GlobalCompanionPrototypeRootView: View {
         } message: {
             Text(welcomeGiftMessage)
         }
+    }
+
+    private func rootWithCatalog(_ derived: RootDerived, request: ConversationIndex.Request?) -> some View {
+        rootScreens(derived, request: request)
         .task(id: request) {
             if let request { await refreshConversations(request) }
         }
@@ -414,6 +456,10 @@ struct GlobalCompanionPrototypeRootView: View {
                 }
             }
         }
+    }
+
+    private func navigation(_ derived: RootDerived, ids: [String], request: ConversationIndex.Request?) -> some View {
+        rootWithCatalog(derived, request: request)
         .onChange(of: proactiveInbox.pendingRoute, initial: true) { _, _ in openProactiveConversation() }
         .onChange(of: ids) { _, _ in openProactiveConversation() }
         .onChange(of: proactive.account) { _, _ in
@@ -450,40 +496,6 @@ struct GlobalCompanionPrototypeRootView: View {
             guard phase == .active, !isDetailFromDiscover else { return }
             Task { await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService) }
             Task { await runtime.syncAdoptedDeletions() }
-        }
-        // Any upgrade-gated action a free user hits presents the paywall
-        // directly, instead of only leaving a status-text hint.
-        // Out of Energy is a different problem from being on the wrong plan —
-        // the user already has the right tier and only needs to top up. It
-        // used to route straight to the store, which was invisible while the
-        // story space covered this root view: the voice simply never played
-        // and no prompt ever appeared (owner report 2026-12-25). Now it is
-        // an alert with a top-up action and a cancel that keeps text chat
-        // going; StorySpaceHost presents the same alert over the space.
-        .alert("Not enough Energy", isPresented: Binding(
-            get: { runtime.outOfEnergyAlertPresented && !runtime.outOfEnergyAlertInSpace && screen != .creditsStore },
-            set: { runtime.outOfEnergyAlertPresented = $0 }
-        )) {
-            Button("Top up Energy") { goTo(.creditsStore) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Top up Energy to keep using voice and photos. You can keep chatting in text without it.")
-        }
-        .onChange(of: runtime.upgradePromptCount) { _, _ in
-            if screen != .paywall {
-                goTo(.paywall)
-            }
-        }
-        // Energy/account features signed out prompt sign-in, never a
-        // top-up the guest wallet cannot hold.
-        .alert("Sign in required", isPresented: Binding(
-            get: { runtime.signInPromptPresented },
-            set: { runtime.signInPromptPresented = $0 }
-        )) {
-            Button("Sign in with Apple") { goTo(.me) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Energy, voice and photos belong to your Velora account. Sign in with Apple to use them — your chats and characters on this device come with you.")
         }
     }
 
