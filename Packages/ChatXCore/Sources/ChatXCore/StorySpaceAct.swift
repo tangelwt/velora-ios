@@ -202,6 +202,17 @@ public struct StorySpaceAct: Codable, Sendable {
         return node(start)
     }
 
+    /// The signal step persists the earlier answer as a memory. A migrated
+    /// checkpoint with a missing/retired answer must let the user choose it
+    /// again instead of failing on every signal. Never rewind a finished act.
+    public func resume(_ story: SharedStory, position: String?, replyID: String?) -> Node? {
+        let saved = resume(story, position: position)
+        guard saved?.isSignal == true,
+              let question = nodes.first(where: { $0.stage == .confession }),
+              !question.options.contains(where: { $0.id == replyID }) else { return saved }
+        return question
+    }
+
     private func playableNode(_ position: String?) -> Node? {
         guard let position else { return nil }
         if let exact = node(position) { return exact }

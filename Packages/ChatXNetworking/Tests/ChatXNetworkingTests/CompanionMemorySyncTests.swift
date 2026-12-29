@@ -38,7 +38,10 @@ final class CompanionMemorySyncTests: XCTestCase {
             XCTFail("Ignored deletion failure")
         } catch ProactiveError.serverError(500) {}
         do {
-            try await api.syncMemories(userId: "device", companionId: "one", memories: [], expectedAccount: "test-account")
+            // Empty snapshots intentionally send no batches. Exercise a real
+            // batch so the failed receipt is actually delivered and checked.
+            let row = ["id": UUID().uuidString, "text": "A shared choice", "source": "user"]
+            try await api.syncMemories(userId: "device", companionId: "one", memories: [row], expectedAccount: "test-account")
             XCTFail("Ignored sync failure")
         } catch ProactiveError.serverError(500) {}
         do {
@@ -49,6 +52,13 @@ final class CompanionMemorySyncTests: XCTestCase {
             _ = try await api.fetchProactiveMessages(userId: "device", companionId: "one", expectedAccount: "test-account")
             XCTFail("Reported a failure as an empty inbox")
         } catch ProactiveError.serverError(500) {}
+    }
+
+    func testEmptyMemoryBatchDoesNotPost() async throws {
+        let api = service(json: #"{"code":500}"#) { _ in
+            XCTFail("An empty batch should not upload")
+        }
+        try await api.syncMemories(userId: "device", companionId: "one", memories: [], expectedAccount: "test-account")
     }
 
     func testInvalidOrForeignSnapshotCannotEraseLocalData() async throws {

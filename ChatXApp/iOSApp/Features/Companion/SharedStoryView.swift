@@ -52,7 +52,7 @@ struct SharedStoryView: View {
     var voiceTimeoutSeconds: Double = 25
     @Binding var callPresented: Bool
 
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -203,7 +203,7 @@ struct SharedStoryView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { tapSound(); dismiss() } label: {
+            Button { tapSound(); close() } label: {
                 Image(systemName: "chevron.backward").glassCircleButton()
             }
             .accessibilityLabel("Back")
