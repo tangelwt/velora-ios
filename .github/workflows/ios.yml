@@ -70,6 +70,7 @@ jobs:
         # base CompanionMemorySyncTests failure. Restored next commit.
         continue-on-error: true
         run: |
+          set +e
           swift test --package-path Packages/ChatXNetworking > /tmp/discover.log 2>&1; status=$?
           grep -E "error:|XCTAssert|failed" /tmp/discover.log | head -n 30 | while IFS= read -r line; do echo "::error::DISCOVER $line"; done
           if [ $status -ne 0 ]; then exit $status; fi
@@ -81,6 +82,7 @@ jobs:
         # and let story tests run. Restored before final head.
         continue-on-error: true
         run: |
+          set +e
           xcodebuild build \
             -project Velora.xcodeproj \
             -scheme Velora \
@@ -113,6 +115,7 @@ jobs:
       - name: Test all shared stories
         if: ${{ inputs.tests_only && hashFiles('ci/FlagshipFixture.swift') != '' }}
         run: |
+          set +e
           swift test --package-path Packages/ChatXCore --filter 'FlagshipStoryTests|VivienneStoryTests|StoryShotTests|CompanionMemoryTests|SpaceEpisodeTests|SpaceFlagshipStoryTests' > /tmp/story.log 2>&1; status=$?
           grep -E "error:|XCTAssert|failed|Executed" /tmp/story.log | head -n 40 | while IFS= read -r line; do echo "::error::STORY $line"; done
           exit $status
@@ -133,6 +136,7 @@ jobs:
       - name: Verify unsigned device build
         if: ${{ !inputs.tests_only && !inputs.upload_testflight && !inputs.distribute_existing_internal }}
         run: |
+          set +e
           xcodebuild build \
             -project Velora.xcodeproj \
             -scheme Velora \
