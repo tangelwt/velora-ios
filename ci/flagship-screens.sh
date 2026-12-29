@@ -38,27 +38,44 @@ device=$(xcrun simctl create VeloraFlagshipCheck "$kind" "$runtime")
 xcrun simctl bootstatus "$device" -b
 app="$temp/derived/Build/Products/Debug-iphonesimulator/Velora.app"
 xcrun simctl install "$device" "$app"
+xcrun swiftc ci/CheckSpaceScreen.swift -o "$temp/check-screen"
+data=$(xcrun simctl get_app_container "$device" black.velora.app data)
 for screen in VivienneRefresh VivienneOpening ViviennePublicEnd ViviennePrivateEnd SuaOpening SuaPublic SuaPrivate OdetteOpening OdettePublic OdettePrivate OdettePublicEnd OdettePrivateEnd Surfaces Consent; do
   launch=$(xcrun simctl launch --terminate-running-process "$device" black.velora.app \
     -AppleLanguages '(en)' -AppleLocale en_US "-$screen")
+  marker="$data/Documents/ready-$screen"
   if [[ "$screen" == VivienneRefresh ]]; then
-    # A live process may have silently returned to the catalog.
-    data=$(xcrun simctl get_app_container "$device" black.velora.app data)
-    for attempt in {1..25}; do
-      [[ -f "$data/Documents/space-refresh-ok" ]] && break
-      sleep 1
-    done
-    if [[ ! -f "$data/Documents/space-refresh-ok" ]]; then
-      echo "Vivienne did not remain presented after a catalog refresh" >&2
-      exit 1
-    fi
-  else
-    sleep 5
+    marker="$data/Documents/space-refresh-ok"
   fi
-  # A screenshot of SpringBoard used to count as a successful launch.
-  if ! kill -0 "${launch##*: }" 2>/dev/null; then
-    echo "Velora exited while opening $screen ($launch)" >&2
+  pid=${launch##*: }
+  for attempt in {1..60}; do
+    [[ -f "$marker" ]] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [[ ! -f "$marker" ]]; then
+    echo "Velora did not reach $screen ($launch)" >&2
     exit 1
   fi
-  xcrun simctl io "$device" screenshot "$out/flagship-$screen.png"
+
+  # SwiftUI onAppear may precede the first frame. Reject blank simulator
+  # captures even when the app process is alive.
+  png="$out/flagship-$screen.png"
+  rendered=false
+  for attempt in {1..5}; do
+    sleep 3
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "Velora exited while opening $screen ($launch)" >&2
+      exit 1
+    fi
+    xcrun simctl io "$device" screenshot "$png"
+    if "$temp/check-screen" "$png"; then
+      rendered=true
+      break
+    fi
+  done
+  if [[ "$rendered" != true ]]; then
+    echo "No rendered content for $screen" >&2
+    exit 1
+  fi
 done
