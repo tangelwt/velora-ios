@@ -249,9 +249,31 @@ struct StoryCardPortrait: View {
         }
         .task(id: (reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") + (detail ? "#detail" : "#backdrop")) {
             if detail, let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
-            let url = art.imageURL(reference) ?? art.avatar
-            if let url, let loaded = await load(url), !Task.isCancelled,
-               loaded.size.width > 0, loaded.size.height > 0 { image = loaded }
+            let url = art.imageURL(reference)
+            // A remote scene picture is referenced by its verified
+            // local file path before the background prefetch lands
+            // it. Wait for that file (bounded) instead of flashing
+            // the avatar or an old bundled shot; the avatar only
+            // stands in while waiting, and for good if the download
+            // ultimately fails verification or never arrives.
+            for attempt in 0..<40 {
+                if Task.isCancelled { return }
+                if let url, let loaded = await load(url), !Task.isCancelled,
+                   loaded.size.width > 0, loaded.size.height > 0 {
+                    image = loaded
+                    return
+                }
+                guard let url, url.isFileURL, attempt < 39 else { break }
+                if image == nil, let avatar = art.avatar,
+                   let loaded = await load(avatar), !Task.isCancelled {
+                    image = loaded
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            if image == nil, let avatar = art.avatar,
+               let loaded = await load(avatar), !Task.isCancelled {
+                image = loaded
+            }
         }
     }
 

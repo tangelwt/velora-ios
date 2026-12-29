@@ -882,13 +882,42 @@ public struct SpaceEpisode: Codable, Sendable {
 
     // MARK: - Asset URLs
 
+    /// Whether a fully resolved URL may be fetched for a package asset:
+    /// HTTPS on the gateway's own host (plain HTTP only when the gateway
+    /// itself is a local development base on that same host). Package
+    /// data is publisher-controlled, so an asset URL pointing anywhere
+    /// else — another host, a downgrade, embedded credentials — is
+    /// refused rather than fetched.
+    public static func isTrustedAssetURL(_ url: URL, baseURL: URL) -> Bool {
+        guard let host = url.host?.lowercased(), !host.isEmpty,
+              host == baseURL.host?.lowercased(),
+              url.user == nil, url.password == nil else { return false }
+        let scheme = url.scheme?.lowercased()
+        if scheme == "https" { return true }
+        // Local gateway (Info.plist override): http on the same host only.
+        return scheme == "http" && baseURL.scheme?.lowercased() == "http"
+    }
+
+    /// Redirect policy for asset/API fetches: a redirect may only stay
+    /// on the trusted gateway origin. Anything else is refused, so a
+    /// compromised or misconfigured endpoint cannot bounce the app —
+    /// with or without credentials — to a third party.
+    public static func redirectAllowed(to url: URL, baseURL: URL) -> Bool {
+        isTrustedAssetURL(url, baseURL: baseURL)
+    }
+
     /// Resolve an asset's relative `url` against the gateway base. A base
     /// carrying a path prefix (candidate gateway) keeps that prefix.
+    /// Absolute URLs are accepted only when they already point at the
+    /// trusted gateway origin (see `isTrustedAssetURL`); a package can
+    /// never send the app to an arbitrary host.
     public static func resolvedAssetURL(_ raw: String?, baseURL: URL) -> URL? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        if let absolute = URL(string: raw), let scheme = absolute.scheme?.lowercased(),
-           scheme == "https" || scheme == "http", absolute.host?.isEmpty == false {
-            return absolute
+        // Protocol-relative and backslash forms are absolute URLs in
+        // disguise; never resolve them against the gateway.
+        guard !raw.hasPrefix("//"), !raw.contains("\\") else { return nil }
+        if let absolute = URL(string: raw), absolute.scheme != nil {
+            return isTrustedAssetURL(absolute, baseURL: baseURL) ? absolute : nil
         }
         // Split the query off before touching the path: asset URLs are
         // version-pinned (`.../assets/<id>?version=1`) and the query
@@ -1234,6 +1263,10 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
             return value.isEmpty ? nil : value
         }
         let subject = option.memory?.subject ?? choiceSubject
+        // One recorded answer per question: re-answering (double tap,
+        // resume replaying a commit) replaces the earlier record
+        // instead of stacking a duplicate the summary would repeat.
+        choices.removeAll { $0.nodeId == nodeId }
         choices.append(Choice(nodeId: nodeId, optionId: option.id,
                               text: selected, memory: saved,
                               memorySubject: saved == nil ? nil : subject,
@@ -1241,6 +1274,28 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
         if let saved, !memoryMarkers.contains(saved) { memoryMarkers.append(saved) }
         self.nodeId = (option.next ?? "").isEmpty ? SpaceEpisode.syntheticEndingID : option.next
         updatedAt = now
+    }
+
+    /// Values the user allowed this episode to remember, in answer
+    /// order, each once. A choice whose package memory is "" (or
+    /// absent) contributes nothing — its selected text is never
+    /// promoted into a memory by the completion summary.
+    public var allowedMemoryValues: [String] {
+        var seen = Set<String>()
+        return choices.compactMap { choice in
+            guard let value = choice.memory?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty, seen.insert(value).inserted else { return nil }
+            return value
+        }
+    }
+
+    /// Completion summary copy: allowed values only, or `nil` when
+    /// every answer was do-not-save — then no summary is written at
+    /// all instead of an empty or leaked one.
+    public var completionSummary: String? {
+        let values = allowedMemoryValues
+        return values.isEmpty ? nil : values.joined(separator: "; ")
     }
 
     public mutating func complete(endingNodeId: String, handoff: String?,
@@ -1272,5 +1327,118 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
     private static func escaped(_ component: String) -> String {
         component.replacingOccurrences(of: "%", with: "%25")
             .replacingOccurrences(of: ".", with: "%2E")
+    }
+}
+
+
+extension SpaceEpisodeList {
+    /// Follow `nextCursor` until the catalogue is exhausted, so an
+    /// eleventh (or hundredth) episode is reachable instead of being
+    /// cut off at the first page. Pages are merged in order and
+    /// de-duplicated by summary id; a repeated or empty cursor, or
+    /// the page cap, stops the walk rather than looping forever on a
+    /// misbehaving gateway.
+    public static func collectAll(
+        maxPages: Int = 20,
+        fetchPage: (String?) async throws -> SpaceEpisodeList
+    ) async throws -> [SpaceEpisodeSummary] {
+        var merged: [SpaceEpisodeSummary] = []
+        var seenIDs = Set<String>()
+        var seenCursors = Set<String>()
+        var cursor: String? = nil
+        for _ in 0..<max(1, maxPages) {
+            let page = try await fetchPage(cursor)
+            for summary in page.summaries where seenIDs.insert(summary.id).inserted {
+                merged.append(summary)
+            }
+            guard let next = page.nextCursor?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !next.isEmpty, seenCursors.insert(next).inserted else { break }
+            cursor = next
+        }
+        return merged
+    }
+}
+
+extension SpaceEpisode {
+    /// Assets needed to enter at `nodeId`, most important first: the
+    /// scene picture and her lines, then music/enter sound, then the
+    /// reply clips of the choices on screen. Entry waits for these
+    /// (with a timeout) and nothing else — the rest of the package
+    /// prefetches in the background.
+    public func entryAssetIDs(nodeId: String?) -> [String] {
+        var ordered: [String] = []
+        func add(_ id: String?) {
+            guard let id, !id.isEmpty, asset(id) != nil,
+                  !ordered.contains(id) else { return }
+            ordered.append(id)
+        }
+        let entry = nodeId.flatMap { node($0) } ?? startNode
+        if let entry {
+            add(entry.backgroundAssetId)
+            for line in entry.lines { add(line.audioAssetId) }
+        }
+        add(mix?.musicAssetId)
+        add(mix?.sfx?.enter)
+        if let entry {
+            for option in entry.options {
+                add(option.reply?.audioAssetId)
+                add(option.imageAssetId)
+            }
+            // Where each choice leads next: its picture is the first
+            // thing a tap would need.
+            for option in entry.options {
+                if let next = option.next, let target = node(next) {
+                    add(target.backgroundAssetId)
+                }
+            }
+        }
+        return ordered
+    }
+
+    /// Every remaining downloadable asset in scene order, for the
+    /// cancellable background prefetch after entry.
+    public func prefetchAssetIDs(after entryIDs: [String]) -> [String] {
+        var ordered: [String] = []
+        func add(_ id: String?) {
+            guard let id, !id.isEmpty, asset(id) != nil,
+                  !entryIDs.contains(id), !ordered.contains(id) else { return }
+            ordered.append(id)
+        }
+        for node in nodes {
+            add(node.backgroundAssetId)
+            for line in node.lines { add(line.audioAssetId) }
+            for option in node.options {
+                add(option.reply?.audioAssetId)
+                add(option.imageAssetId)
+            }
+        }
+        add(mix?.musicAssetId)
+        for (_, id) in (mix?.sfx?.byMoment ?? [:]).sorted(by: { $0.key < $1.key }) {
+            add(id)
+        }
+        // Anything declared but unreferenced still belongs to the
+        // package; fetch it last rather than never.
+        for asset in assets { add(asset.id) }
+        return ordered
+    }
+}
+
+/// Minimum on-screen time for a subtitle that has no audible voice
+/// (pending clip, failed download, playback error). Without it a
+/// reply flashes past in one frame; with it the line stays long
+/// enough to read, scaled by length and capped so a long line never
+/// wedges the space. A tap always continues sooner.
+public enum SubtitleDwell {
+    public static func seconds(for text: String) -> Double {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        // CJK glyphs carry a word each; count them heavier than Latin
+        // characters so Chinese subtitles get comparable reading time.
+        var units = 0.0
+        for scalar in trimmed.unicodeScalars {
+            units += (0x4E00...0x9FFF).contains(Int(scalar.value)) ? 2.2 : 1
+        }
+        return min(6, max(1.4, 0.9 + units * 0.055))
     }
 }

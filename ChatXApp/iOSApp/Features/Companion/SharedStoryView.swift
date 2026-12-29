@@ -50,9 +50,15 @@ struct SharedStoryView: View {
     var bgmOverride: String? = nil
     var respectActMusic = false
     var voiceTimeoutSeconds: Double = 25
+    /// Published remote episode: its own scene pictures always win
+    /// over the bundled acts' legacy shots, free-input replies never
+    /// switch the picture, and a line with no ready voice is a silent
+    /// subtitle (readable dwell, no missing-voice notice) instead of
+    /// an error. Layout and controls are identical either way.
+    var remoteEpisode = false
     @Binding var callPresented: Bool
 
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -73,6 +79,9 @@ struct SharedStoryView: View {
     @State private var stepping = false
     @State private var choiceIndex: Int? = 0
     @State private var swayOffset: CGFloat = 0
+    /// Resumed by a tap on the card (or the dwell timeout) so a
+    /// silent subtitle can be read, then dismissed early.
+    @State private var dwellContinuation: CheckedContinuation<Void, Never>?
     @State private var freeRound = 0
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -81,11 +90,17 @@ struct SharedStoryView: View {
     private var node: Node { selected ?? initial }
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
-    private var allowedShots: [String] { StoryShot.allowed(role: role, stage: node.stage, stayed: stayed) }
+    private var allowedShots: [String] {
+        StoryShot.allowedShots(remoteEpisode: remoteEpisode, role: role,
+                               stage: node.stage, stayed: stayed)
+    }
     private var portraitReference: String? {
-        if let shot, let reference = StoryShot.reference(role: role, shot: shot) { return reference }
-        if usesBundledStayEnding, stayed, node.stage == .ending, let reference = StoryShot.reference(role: role, shot: "boudoir") { return reference }
-        return node.background
+        StoryShot.portraitReference(
+            remoteEpisode: remoteEpisode,
+            sceneBackground: node.background,
+            shotReference: shot.flatMap { StoryShot.reference(role: role, shot: $0) },
+            stayEndingReference: usesBundledStayEnding && stayed && node.stage == .ending
+                ? StoryShot.reference(role: role, shot: "boudoir") : nil)
     }
     private var quote: String {
         // Owner 2026-12-26: no flowing text, shown all at once. Only the
@@ -181,7 +196,7 @@ struct SharedStoryView: View {
         .onChange(of: callPresented) { _, presented in
             if !presented, phase == .active { startMedia() }
         }
-        .onDisappear { media.stop() }
+        .onDisappear { media.stop(); resumeDwell() }
     }
 
     private func startMedia() {
@@ -203,7 +218,7 @@ struct SharedStoryView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { tapSound(); dismiss() } label: {
+            Button { tapSound(); close() } label: {
                 Image(systemName: "chevron.backward").glassCircleButton()
             }
             .accessibilityLabel("Back")
@@ -275,7 +290,10 @@ struct SharedStoryView: View {
         .layoutPriority(-1)
         .clipShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 42, style: .continuous))
-        .onTapGesture { if focused { focused = false } }
+        .onTapGesture {
+            if dwellContinuation != nil { resumeDwell() }
+            else if focused { focused = false }
+        }
         .gesture(DragGesture(minimumDistance: 36).onEnded { value in
             if value.translation.height > 56 { focused = false }
         })
@@ -453,7 +471,8 @@ struct SharedStoryView: View {
             shownLines = []
             ready = false
             selected = target
-            shot = StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
+            shot = remoteEpisode ? nil
+                : StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
             choiceIndex = 0
         }
         if phase == .active { media.enter(target, playVoice: false) }
@@ -462,7 +481,9 @@ struct SharedStoryView: View {
 
     private func present(_ scene: Node) async {
         guard !ready, !Task.isCancelled, scene.id == node.id else { return }
-        shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
+        if !remoteEpisode {
+            shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
+        }
         var lines = scene.lines.map { $0.text(chinese: zh) }
         let special = usesBundledStayEnding && stayed && scene.stage == .ending
             ? StorySpaceAct.stayEnding(role: role, chinese: zh) : nil
@@ -521,7 +542,7 @@ struct SharedStoryView: View {
             notice = zh ? "暂时没收到回复，可以重试或继续选台词。" : "No reply yet. Retry or pick a line to continue."
             return
         }
-        if let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
+        if !remoteEpisode, let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
             withAnimation(animation) { shot = next }
         }
         // Reply clears the question and stands alone, then she speaks it.
@@ -573,10 +594,33 @@ struct SharedStoryView: View {
             group.cancelAll()
         }
         media.duckForVoice(false)
+        if !played, !live, !Task.isCancelled {
+            // No audible voice (pending clip, failed download or
+            // playback): keep the subtitle up long enough to read
+            // before the scene moves on. A tap on the card continues
+            // sooner. `speaking` stays true so choices wait with it.
+            await waitDwell(seconds: SubtitleDwell.seconds(for: line))
+        }
         speaking = false
-        if !Task.isCancelled, !played, notice == nil {
+        if !Task.isCancelled, !played, notice == nil, !(remoteEpisode && !live) {
             notice = zh ? "这句暂时没有声音，文字还在。" : "No voice for that line. The text is still here."
         }
+    }
+
+    private func waitDwell(seconds: Double) async {
+        guard seconds > 0, dwellContinuation == nil else { return }
+        let timeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            resumeDwell()
+        }
+        await withCheckedContinuation { dwellContinuation = $0 }
+        timeout.cancel()
+    }
+
+    private func resumeDwell() {
+        let continuation = dwellContinuation
+        dwellContinuation = nil
+        continuation?.resume()
     }
 }
 

@@ -72,3 +72,27 @@ public enum StoryShot: Sendable {
         return shot
     }
 }
+
+extension StoryShot {
+    /// Which picture a scene shows. A remote episode always shows its
+    /// own published scene image — the bundled acts' legacy shots
+    /// (arrival/close/… on the server or in the bundle) must never
+    /// cover a remote scene just because a remote node reuses a
+    /// bundled node id, which is how twelve of the eighteen preview
+    /// episodes opened on the old picture. Legacy shots, including
+    /// the stay-ending boudoir shot, belong to the bundled acts only.
+    public static func portraitReference(remoteEpisode: Bool,
+                                         sceneBackground: String?,
+                                         shotReference: String?,
+                                         stayEndingReference: String?) -> String? {
+        if remoteEpisode { return sceneBackground }
+        return shotReference ?? stayEndingReference ?? sceneBackground
+    }
+
+    /// Shots a free-input reply may switch to. Remote episodes keep
+    /// their published scene, so no shot is ever accepted there.
+    public static func allowedShots(remoteEpisode: Bool, role: FlagshipRole,
+                                    stage: StorySpaceAct.Stage, stayed: Bool) -> [String] {
+        remoteEpisode ? [] : allowed(role: role, stage: stage, stayed: stayed)
+    }
+}

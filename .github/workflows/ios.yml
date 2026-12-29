@@ -103,7 +103,7 @@ jobs:
       - name: Test all shared stories
         if: ${{ inputs.tests_only && hashFiles('ci/FlagshipFixture.swift') != '' }}
         run: |
-          swift test --package-path Packages/ChatXCore --filter 'FlagshipStoryTests|VivienneStoryTests|StoryShotTests|CompanionMemoryTests|SpaceEpisodeTests|SpaceFlagshipStoryTests'
+          swift test --package-path Packages/ChatXCore --filter 'FlagshipStoryTests|VivienneStoryTests|StoryShotTests|CompanionMemoryTests|SpaceEpisodeTests|SpaceFlagshipStoryTests|CompanionCreationGenerationTests'
 
       - name: Capture flagship simulator screens
         if: ${{ inputs.tests_only && !inputs.skip_screenshots && hashFiles('ci/FlagshipFixture.swift') != '' }}

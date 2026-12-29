@@ -474,10 +474,28 @@ final class SpaceEpisodeTests: XCTestCase {
         XCTAssertEqual(
             SpaceEpisode.resolvedAssetURL("media/rain.m4a", baseURL: candidate)?.absoluteString,
             "https://www.velora.black/candidate/media/rain.m4a")
+        // A package may not point the app at an arbitrary host, an
+        // http downgrade, embedded credentials or a protocol-relative
+        // disguise; only the gateway's own HTTPS origin is trusted.
+        XCTAssertNil(SpaceEpisode.resolvedAssetURL(
+            "https://cdn.example.com/x.jpg?version=2", baseURL: production))
+        XCTAssertNil(SpaceEpisode.resolvedAssetURL(
+            "http://www.velora.black/x.jpg", baseURL: production))
+        XCTAssertNil(SpaceEpisode.resolvedAssetURL(
+            "https://user:pass@www.velora.black/x.jpg", baseURL: production))
+        XCTAssertNil(SpaceEpisode.resolvedAssetURL(
+            "//cdn.example.com/x.jpg", baseURL: production))
         XCTAssertEqual(
-            SpaceEpisode.resolvedAssetURL("https://cdn.example.com/x.jpg?version=2",
-                                          baseURL: production)?.absoluteString,
-            "https://cdn.example.com/x.jpg?version=2")
+            SpaceEpisode.resolvedAssetURL(
+                "https://www.velora.black/media/rain.m4a?version=2",
+                baseURL: production)?.absoluteString,
+            "https://www.velora.black/media/rain.m4a?version=2")
+        XCTAssertTrue(SpaceEpisode.redirectAllowed(
+            to: try XCTUnwrap(URL(string: "https://www.velora.black/v1/x")),
+            baseURL: production))
+        XCTAssertFalse(SpaceEpisode.redirectAllowed(
+            to: try XCTUnwrap(URL(string: "https://cdn.example.com/x")),
+            baseURL: production))
         XCTAssertNil(SpaceEpisode.resolvedAssetURL(nil, baseURL: production))
         XCTAssertNil(SpaceEpisode.resolvedAssetURL("  ", baseURL: production))
 
@@ -509,5 +527,178 @@ final class SpaceEpisodeTests: XCTestCase {
         XCTAssertTrue(episode.layout.resume)
         XCTAssertNil(episode.layout.endingSuggestions)
         XCTAssertNil(episode.mix)
+    }
+    // MARK: - Memory summary (allowed values only)
+
+    func testCompletionSummaryMixedAllowedAndDoNotSave() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        // arrival options are memory: "" — do not save.
+        let unmarked = try XCTUnwrap(episode.node("arrival")?.options.first)
+        progress.recordChoice(nodeId: "arrival", option: unmarked, chinese: false)
+        let marked = try XCTUnwrap(episode.node("left")?.options.first)
+        progress.recordChoice(nodeId: "left", option: marked, chinese: false)
+        let stay = try XCTUnwrap(episode.node("signal")?.options[1])
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false)
+        progress.complete(endingNodeId: "finale-b", handoff: nil, choiceSubject: "Umbrella")
+        XCTAssertEqual(progress.allowedMemoryValues,
+                       ["Drop your shoulders.", "Stay a little longer."])
+        XCTAssertEqual(progress.completionSummary,
+                       "Drop your shoulders.; Stay a little longer.")
+        XCTAssertFalse(progress.completionSummary?.contains("Copy the teacher.") ?? true)
+    }
+
+    func testCompletionSummaryAllDoNotSaveWritesNothing() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        for nodeId in ["arrival"] {
+            let option = try XCTUnwrap(episode.node(nodeId)?.options.first)
+            progress.recordChoice(nodeId: nodeId, option: option, chinese: false)
+        }
+        progress.complete(endingNodeId: "finale-a", handoff: nil, choiceSubject: "Umbrella")
+        XCTAssertTrue(progress.allowedMemoryValues.isEmpty)
+        XCTAssertNil(progress.completionSummary)
+    }
+
+    func testMarkerQuestionRecordedOnceAcrossReplayAndReanswer() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        let stay = try XCTUnwrap(episode.node("signal")?.options[1])
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false)
+        // Same question committed twice (double tap / resume) replaces.
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false)
+        XCTAssertEqual(progress.choices.filter { $0.nodeId == "signal" }.count, 1)
+        progress.complete(endingNodeId: "finale-b", handoff: nil, choiceSubject: "Umbrella")
+        XCTAssertEqual(progress.completionSummary, "Stay a little longer.")
+        // Replay and choose the same marker again: still one value.
+        progress.restart(startNodeId: "arrival")
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false)
+        progress.complete(endingNodeId: "finale-b", handoff: nil, choiceSubject: "Umbrella")
+        XCTAssertEqual(progress.allowedMemoryValues, ["Stay a little longer."])
+        XCTAssertEqual(progress.memoryMarkers, ["Stay a little longer."])
+    }
+
+    // MARK: - Remote scene image wins over legacy shots
+
+    func testRemoteSceneImageBeatsLegacyShotEverywhere() {
+        // First scene, scene change, free-input reply and restored
+        // progress all resolve through this one rule.
+        for _ in 0..<4 {
+            XCTAssertEqual(
+                StoryShot.portraitReference(remoteEpisode: true,
+                                            sceneBackground: "/cache/remote-arrival.jpg",
+                                            shotReference: "bundle:vivienne-arrival.jpg",
+                                            stayEndingReference: "bundle:vivienne-boudoir.jpg"),
+                "/cache/remote-arrival.jpg")
+        }
+        XCTAssertNil(StoryShot.portraitReference(remoteEpisode: true,
+                                                 sceneBackground: nil,
+                                                 shotReference: "bundle:vivienne-arrival.jpg",
+                                                 stayEndingReference: nil))
+        XCTAssertEqual(
+            StoryShot.portraitReference(remoteEpisode: false,
+                                        sceneBackground: "bundle:scene.jpg",
+                                        shotReference: "bundle:vivienne-close.jpg",
+                                        stayEndingReference: nil),
+            "bundle:vivienne-close.jpg")
+        XCTAssertTrue(StoryShot.allowedShots(remoteEpisode: true, role: .vivienne,
+                                             stage: .moment, stayed: false).isEmpty)
+        XCTAssertFalse(StoryShot.allowedShots(remoteEpisode: false, role: .vivienne,
+                                              stage: .moment, stayed: false).isEmpty)
+    }
+
+    // MARK: - Pagination
+
+    func testEleventhEpisodeReachableThroughCursor() async throws {
+        func summary(_ index: Int) throws -> SpaceEpisodeSummary {
+            let json = """
+            {"schema":"velora.space.episode/v1","episodeId":"ep-\(index)","role":"sua",
+             "version":1,"status":"published","title":{"en":"Episode \(index)"},
+             "invitation":{"en":"Come"},"entryNodeId":"arrival"}
+            """
+            return try JSONDecoder().decode(SpaceEpisodeSummary.self, from: Data(json.utf8))
+        }
+        let first = try (1...10).map(summary)
+        let eleventh = try summary(11)
+        var cursors: [String?] = []
+        let all = try await SpaceEpisodeList.collectAll { cursor in
+            cursors.append(cursor)
+            if cursor == nil {
+                return SpaceEpisodeList(summaries: first, nextCursor: "page-2")
+            }
+            // Duplicate of page one must not repeat; 11th must arrive.
+            return SpaceEpisodeList(summaries: [first[0], eleventh], nextCursor: nil)
+        }
+        XCTAssertEqual(cursors, [nil, "page-2"])
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(all.last?.episodeId, "ep-11")
+    }
+
+    func testPaginationStopsOnRepeatedCursor() async throws {
+        var calls = 0
+        let all = try await SpaceEpisodeList.collectAll { _ in
+            calls += 1
+            return SpaceEpisodeList(summaries: [], nextCursor: "same")
+        }
+        XCTAssertTrue(all.isEmpty)
+        XCTAssertEqual(calls, 2)
+    }
+
+    // MARK: - Entry assets and subtitle dwell
+
+    func testEntryAssetsPrioritisedAndPrefetchCoversRest() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let entry = episode.entryAssetIDs(nodeId: "arrival")
+        XCTAssertEqual(entry.first, "image-sua-rain-1")
+        XCTAssertTrue(entry.contains("voice-arrival-line"))
+        XCTAssertTrue(entry.contains("music-rain"))
+        // Later package assets are not entry-blocking.
+        XCTAssertFalse(entry.contains("sfx-knock"))
+        let rest = episode.prefetchAssetIDs(after: entry)
+        XCTAssertTrue(rest.contains("sfx-knock"))
+        XCTAssertTrue(Set(entry).isDisjoint(with: rest))
+        XCTAssertEqual(Set(entry + rest), Set(episode.assets.map(\.id)))
+    }
+
+    func testSubtitleDwellScalesAndCaps() {
+        XCTAssertEqual(SubtitleDwell.seconds(for: "  "), 0)
+        XCTAssertGreaterThanOrEqual(SubtitleDwell.seconds(for: "Stay."), 1.4)
+        let short = SubtitleDwell.seconds(for: "Stay a little longer.")
+        let long = SubtitleDwell.seconds(for: String(repeating: "word ", count: 80))
+        XCTAssertGreaterThan(long, short)
+        XCTAssertLessThanOrEqual(long, 6)
+        XCTAssertGreaterThan(SubtitleDwell.seconds(for: "留下来陪我一会儿好吗"),
+                             SubtitleDwell.seconds(for: "Stay here"))
+    }
+
+    /// One fully-voiced episode and one subtitle-only episode, logic
+    /// layer: ready audio speaks, pending audio is silent-but-known
+    /// and gets a readable dwell instead.
+    func testVoicedAndSubtitleOnlyEpisodes() throws {
+        let voiced = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertTrue(voiced.hasReadyVoice)
+        XCTAssertTrue(voiced.effectiveAutoVoice)
+        let silentData = try mutatedPackage { object in
+            var voice = object["voice"] as? [String: Any] ?? [:]
+            voice["clips"] = []
+            object["voice"] = voice
+            var nodes = object["nodes"] as? [[String: Any]] ?? []
+            for index in nodes.indices {
+                var lines = nodes[index]["lines"] as? [[String: Any]] ?? []
+                for line in lines.indices { lines[line]["audioAssetId"] = nil }
+                nodes[index]["lines"] = lines
+                var options = nodes[index]["options"] as? [[String: Any]] ?? []
+                for option in options.indices {
+                    var reply = options[option]["reply"] as? [String: Any] ?? [:]
+                    reply["audioAssetId"] = nil
+                    options[option]["reply"] = reply
+                }
+                nodes[index]["options"] = options
+            }
+            object["nodes"] = nodes
+        }
+        let silent = try XCTUnwrap(SpaceEpisode.decodePlayable(silentData))
+        XCTAssertFalse(silent.hasReadyVoice)
+        XCTAssertGreaterThan(SubtitleDwell.seconds(for: "Then walk with me."), 1.4)
     }
 }

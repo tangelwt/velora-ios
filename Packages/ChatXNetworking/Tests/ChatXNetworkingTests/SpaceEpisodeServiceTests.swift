@@ -1,0 +1,299 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import ChatXCore
+@testable import ChatXNetworking
+
+/// Local simulated gateway responses for the remote-episode client:
+/// credential handling, trusted asset origins, integrity, unpublish
+/// purging, offline cache lifetime and pagination.
+final class SpaceEpisodeServiceTests: XCTestCase {
+
+    private final class Stub: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _requests: [URLRequest] = []
+        var handler: (URLRequest) throws -> (Data, URLResponse) = { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        var requests: [URLRequest] {
+            lock.lock(); defer { lock.unlock() }
+            return _requests
+        }
+        func reset() {
+            lock.lock(); _requests = []; lock.unlock()
+        }
+        func transport(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            lock.lock(); _requests.append(request); lock.unlock()
+            return try handler(request)
+        }
+    }
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _now = Date(timeIntervalSince1970: 1_700_000_000)
+        var now: Date {
+            get { lock.lock(); defer { lock.unlock() }; return _now }
+            set { lock.lock(); _now = newValue; lock.unlock() }
+        }
+    }
+
+    private let base = URL(string: "https://www.velora.black")!
+    private let payload = Data("scene-image-bytes".utf8)
+
+    private func response(_ request: URLRequest, status: Int = 200,
+                          body: Data = Data(), url: URL? = nil) -> (Data, URLResponse) {
+        (body, HTTPURLResponse(url: url ?? request.url!, statusCode: status,
+                               httpVersion: nil, headerFields: nil)!)
+    }
+
+    private func episodeJSON(assetURL: String = "/media/bg.jpg") -> Data {
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let json = """
+        {"code":0,"data":{
+          "schema":"velora.space.episode/v1","episodeId":"sua-rain-01","role":"sua",
+          "version":1,"status":"published","title":{"en":"One Umbrella"},
+          "invitation":{"en":"Come in"},"entryNodeId":"arrival",
+          "nodes":[
+            {"id":"arrival","stage":"opening","lines":[{"text":{"en":"You came."}}],
+             "backgroundAssetId":"bg",
+             "options":[{"id":"a1","text":{"en":"Stay"},"next":"finale","memory":""}]},
+            {"id":"finale","stage":"ending","lines":[{"text":{"en":"Tomorrow."}}],
+             "options":[]}],
+          "assets":[{"id":"bg","kind":"image","fileName":"bg.jpg",
+                     "bytes":\(payload.count),"sha256":"\(sha)","url":"\(assetURL)"}]}}
+        """
+        return Data(json.utf8)
+    }
+
+    private func summaryJSON(_ index: Int) -> String {
+        """
+        {"schema":"velora.space.episode/v1","episodeId":"ep-\(index)","role":"sua",
+         "version":1,"status":"published","title":{"en":"Episode \(index)"},
+         "invitation":{"en":"Come"},"entryNodeId":"arrival"}
+        """
+    }
+
+    private func listJSON(indices: [Int], cursor: String?) -> Data {
+        let cursorField = cursor.map { "\"nextCursor\":\"\($0)\"" } ?? "\"nextCursor\":null"
+        return Data("""
+        {"code":0,"data":{"items":[\(indices.map(summaryJSON).joined(separator: ","))],
+        \(cursorField)}}
+        """.utf8)
+    }
+
+    private func makeService(stub: Stub, clock: Clock = Clock()) throws
+        -> (SpaceEpisodeService, URL) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("space-episode-tests-\(UUID().uuidString)", isDirectory: true)
+        let service = SpaceEpisodeService(
+            baseURL: base, cacheRoot: root,
+            authorizationHeader: { "Bearer test-session" },
+            transport: { try await stub.transport($0) },
+            now: { clock.now })
+        return (service, root)
+    }
+
+    // MARK: - Credentials and trusted origins
+
+    func testAssetDownloadCarriesNoBearerButCatalogueDoes() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            if request.url?.path == "/v1/space-episodes" {
+                return response(request, body: listJSON(indices: [1], cursor: nil))
+            }
+            if request.url?.path.contains("/assets/") == true
+                || request.url?.path == "/media/bg.jpg" {
+                return response(request, body: payload)
+            }
+            return response(request, body: episodeJSON())
+        }
+        _ = try await service.episodes(role: .sua)
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        let file = try await service.downloadAsset(episode: episode, asset: asset)
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+        for request in stub.requests {
+            let path = request.url?.path ?? ""
+            if path == "/media/bg.jpg" || path.contains("/assets/") {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"),
+                             "public asset download must not carry the session")
+            } else {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"),
+                               "Bearer test-session")
+            }
+        }
+    }
+
+    func testExternalAssetURLNeverFetched() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            if request.url?.path.contains("/assets/") == true {
+                return response(request, body: payload)
+            }
+            return response(request, body: episodeJSON(assetURL: "https://evil.example/bg.jpg"))
+        }
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        _ = try await service.downloadAsset(episode: episode, asset: asset)
+        XCTAssertTrue(stub.requests.allSatisfy { $0.url?.host == "www.velora.black" })
+    }
+
+    func testRedirectToUntrustedHostDiscarded() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            if request.url?.path == "/media/bg.jpg" {
+                // Session followed a redirect off the gateway.
+                return response(request, body: payload,
+                                url: URL(string: "https://evil.example/bg.jpg")!)
+            }
+            if request.url?.path.contains("/assets/") == true {
+                return response(request, body: payload)
+            }
+            return response(request, body: episodeJSON())
+        }
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        // First candidate discarded for leaving the origin; the
+        // canonical gateway endpoint then serves the verified file.
+        let file = try await service.downloadAsset(episode: episode, asset: asset)
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+    }
+
+    func testIntegrityFailureRejectsAndLeavesNoFile() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            if request.url?.path == "/v1/space-episodes/sua-rain-01" {
+                return response(request, body: episodeJSON())
+            }
+            return response(request, body: Data("tampered-bytes!!".utf8))
+        }
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        do {
+            _ = try await service.downloadAsset(episode: episode, asset: asset)
+            XCTFail("tampered asset must not be used")
+        } catch SpaceEpisodeServiceError.assetVerificationFailed(_) {
+            // No unverified fallback to the original URL: it throws.
+        }
+        let cached = await service.cachedAssetURL(episode: episode, asset: asset)
+        XCTAssertNil(cached)
+    }
+
+    // MARK: - Unpublish and offline cache
+
+    func testUnpublishedDetailPurgesDetailIndexAndAssets() async throws {
+        let stub = Stub()
+        let (service, root) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            switch request.url?.path {
+            case "/v1/space-episodes":
+                return response(request, body: listJSON(indices: [1], cursor: nil))
+            case "/media/bg.jpg":
+                return response(request, body: payload)
+            default:
+                return response(request, body: episodeJSON())
+            }
+        }
+        _ = try await service.episodes(role: .sua)
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        let file = try await service.downloadAsset(episode: episode, asset: asset)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        // Episode unpublished: detail now 404s.
+        stub.handler = { [self] request in response(request, status: 404) }
+        do {
+            _ = try await service.episode(id: "sua-rain-01", version: 1)
+            XCTFail("unpublished episode must not come back from cache")
+        } catch SpaceEpisodeServiceError.unpublished(let status) {
+            XCTAssertEqual(status, 404)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path),
+                       "downloaded assets purged")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        XCTAssertTrue(names.allSatisfy { !$0.hasPrefix("list-") && !$0.hasPrefix("episode-") },
+                      "detail and index caches purged: \(names)")
+
+        // Reopening offline cannot resurrect it either.
+        stub.handler = { _ in throw URLError(.notConnectedToInternet) }
+        do {
+            _ = try await service.episodes(role: .sua)
+            XCTFail("purged index must not serve offline")
+        } catch is URLError {}
+    }
+
+    func testOfflineServesFreshCacheButNotExpiredOrServerError() async throws {
+        let stub = Stub()
+        let clock = Clock()
+        let (service, _) = try makeService(stub: stub, clock: clock)
+        stub.handler = { [self] request in
+            response(request, body: listJSON(indices: [1, 2], cursor: nil))
+        }
+        let online = try await service.episodes(role: .sua)
+        XCTAssertEqual(online.summaries.count, 2)
+
+        // Airplane mode within the lifetime: cache stands in.
+        stub.handler = { _ in throw URLError(.notConnectedToInternet) }
+        clock.now = clock.now.addingTimeInterval(24 * 60 * 60)
+        let offline = try await service.episodes(role: .sua)
+        XCTAssertEqual(offline.summaries.count, 2)
+
+        // A live 500 is a server answer, not offline: no cache.
+        stub.handler = { [self] request in response(request, status: 500) }
+        do {
+            _ = try await service.episodes(role: .sua)
+            XCTFail("500 must not serve cache")
+        } catch SpaceEpisodeServiceError.server(let status) {
+            XCTAssertEqual(status, 500)
+        }
+
+        // Past the lifetime, offline is an error and cache is dropped.
+        clock.now = clock.now.addingTimeInterval(
+            SpaceEpisodeService.offlineCacheLifetime + 60)
+        stub.handler = { _ in throw URLError(.notConnectedToInternet) }
+        do {
+            _ = try await service.episodes(role: .sua)
+            XCTFail("expired cache must not serve offline")
+        } catch is URLError {}
+    }
+
+    func testGoneListPurgesIndex() async throws {
+        let stub = Stub()
+        let (service, root) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            response(request, body: listJSON(indices: [1], cursor: nil))
+        }
+        _ = try await service.episodes(role: .sua)
+        stub.handler = { [self] request in response(request, status: 410) }
+        do {
+            _ = try await service.episodes(role: .sua)
+            XCTFail("410 must throw")
+        } catch SpaceEpisodeServiceError.unpublished(let status) {
+            XCTAssertEqual(status, 410)
+        }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        XCTAssertTrue(names.allSatisfy { !$0.hasPrefix("list-") })
+    }
+
+    // MARK: - Pagination
+
+    func testAllEpisodesReachesEleventh() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "cursor" }?.value
+            if cursor == nil {
+                return response(request, body: listJSON(indices: Array(1...10), cursor: "p2"))
+            }
+            return response(request, body: listJSON(indices: [11], cursor: nil))
+        }
+        let all = try await service.allEpisodes(role: .sua, pageSize: 10)
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(all.last?.episodeId, "ep-11")
+    }
+}

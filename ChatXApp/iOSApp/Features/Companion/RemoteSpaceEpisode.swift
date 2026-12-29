@@ -98,152 +98,221 @@ final class RemoteVoicePlayer {
 
 // MARK: - Prepared episode
 
-/// An episode with its assets downloaded (SHA-256 verified by the
-/// service) and mapped onto the existing player model. Anything that
-/// failed to download falls back to its gateway URL for pictures/music
-/// and to subtitle-only for voice; entry is never blocked by an asset.
+/// An episode mapped onto the existing player model, with its assets
+/// referenced by their verified local file paths.
+///
+/// Entry waits only for the first scene's assets (picture, lines,
+/// music, enter sound, reply clips), and only up to a timeout: on a
+/// weak network the space opens anyway and the rest downloads in a
+/// cancellable background prefetch. Scene pictures are referenced by
+/// the deterministic local path the verified file will land at, so a
+/// picture that arrives mid-scene appears without rebuilding the
+/// player. Nothing ever falls back to streaming the package's raw
+/// URL — an asset that fails integrity verification is absent
+/// (avatar / bundled sound / silent subtitle), never unverified.
 @MainActor
 final class PreparedRemoteEpisode {
     let episode: SpaceEpisode
     let act: StorySpaceAct
     let musicReference: String?
-    /// Downloaded package sound effects by moment ("enter"/"choice"/
-    /// "tap"/"knock"), as local file paths. A moment whose download
-    /// failed is absent and keeps the bundled sound.
+    /// Package sound effects by moment ("enter"/"choice"/"tap"/
+    /// "knock"), as local file paths. A moment whose file has not
+    /// landed yet keeps the bundled sound for that entry.
     let sfxReferences: [String: String]
-    private let voiceSequences: [String: [URL]]
-    private let onDemandVoice: [String: SpaceEpisode.Asset]
-    /// Every fixed line/reply subtitle in the package, both languages.
-    /// A known line with no ready clip is pending audio: subtitle
-    /// only, silently — not a missing-voice error.
+    /// Fixed line/reply subtitles (both languages) mapped to their
+    /// pre-recorded English clip assets, in play order.
+    private let voiceAssets: [String: [SpaceEpisode.Asset]]
+    /// Every fixed subtitle in the package. A known line with no
+    /// clip asset is pending audio: silent subtitle with a readable
+    /// dwell in the player, not a missing-voice error.
     private let knownTexts: Set<String>
     private let player = RemoteVoicePlayer()
+    private var prefetchTask: Task<Void, Never>?
+
+    /// Assets larger than this are not downloaded at all; their slot
+    /// stays empty rather than streaming unverified bytes.
+    private static let maxAssetBytes: Int64 = 32 * 1024 * 1024
+    /// Entry never waits longer than this for first-scene assets.
+    private static let entryTimeoutSeconds: Double = 15
 
     private init(episode: SpaceEpisode, act: StorySpaceAct, musicReference: String?,
                  sfxReferences: [String: String],
-                 voiceSequences: [String: [URL]],
-                 onDemandVoice: [String: SpaceEpisode.Asset],
+                 voiceAssets: [String: [SpaceEpisode.Asset]],
                  knownTexts: Set<String>) {
         self.episode = episode
         self.act = act
         self.musicReference = musicReference
         self.sfxReferences = sfxReferences
-        self.voiceSequences = voiceSequences
-        self.onDemandVoice = onDemandVoice
+        self.voiceAssets = voiceAssets
         self.knownTexts = knownTexts
     }
 
-    static func prepare(_ episode: SpaceEpisode) async -> PreparedRemoteEpisode {
+    private static func downloadable(_ asset: SpaceEpisode.Asset) -> Bool {
+        (asset.bytes ?? 0) <= maxAssetBytes
+    }
+
+    static func prepare(_ episode: SpaceEpisode,
+                        initialNodeId: String?) async -> PreparedRemoteEpisode {
         let service = SpaceEpisodeService.shared
-        var files: [String: URL] = [:]
-        // Download every declared asset up front, four at a time, so the
-        // space itself never waits on the network mid-scene. Oversized
-        // assets stream from their gateway URL instead.
-        let downloadable = episode.assets.filter { ($0.bytes ?? 0) <= 32 * 1024 * 1024 }
-        for chunk in stride(from: 0, to: downloadable.count, by: 4) {
-            let slice = Array(downloadable[chunk..<min(chunk + 4, downloadable.count)])
-            await withTaskGroup(of: (String, URL?).self) { group in
-                for asset in slice {
-                    group.addTask {
-                        (asset.id, try? await service.downloadAsset(episode: episode, asset: asset))
-                    }
-                }
-                for await (id, url) in group {
-                    if let url { files[id] = url }
-                }
-            }
+        // Deterministic verified-file paths for every downloadable
+        // declared asset, whether or not it has landed yet.
+        var paths: [String: String] = [:]
+        for asset in episode.assets where downloadable(asset) {
+            paths[asset.id] = await service.assetFileURL(episode: episode, asset: asset).path
         }
-
         func reference(_ assetId: String?) -> String? {
-            guard let assetId, let asset = episode.asset(assetId) else { return nil }
-            if let file = files[assetId] { return file.path }
-            if let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: GatewayBaseURL.current) {
-                return resolved.absoluteString
-            }
-            return SpaceEpisode.assetEndpointURL(
-                baseURL: GatewayBaseURL.current, episodeId: episode.episodeId,
-                assetId: assetId, version: episode.version)?.absoluteString
+            guard let assetId else { return nil }
+            return paths[assetId]
         }
 
-        // The player speaks one line per scene (the last) and each fixed
-        // reply, keyed by the exact subtitle text. Map both language
-        // variants of that text to the pre-recorded English audio; a
-        // scene's lines play as one sequence.
-        var sequences: [String: [URL]] = [:]
-        var onDemand: [String: SpaceEpisode.Asset] = [:]
+        // First scene first. Failures and the timeout both let entry
+        // proceed; the background prefetch keeps trying the rest.
+        let entryIDs = episode.entryAssetIDs(nodeId: initialNodeId)
+        let entryAssets = entryIDs.compactMap { episode.asset($0) }.filter(downloadable)
+        await download(entryAssets, episode: episode,
+                       timeoutSeconds: entryTimeoutSeconds)
+
+        // The player speaks one line per scene (the last, as a
+        // sequence of the scene's clips) and each fixed reply, keyed
+        // by the exact subtitle text in either language.
+        var voices: [String: [SpaceEpisode.Asset]] = [:]
         var known: Set<String> = []
-        func register(text: SpaceEpisode.LocalizedText, urls: [URL],
-                      asset: SpaceEpisode.Asset?) {
+        func register(text: SpaceEpisode.LocalizedText,
+                      assets: [SpaceEpisode.Asset]) {
             for variant in [text.en, text.zh].compactMap({ $0 }) {
                 let key = variant.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty else { continue }
                 known.insert(key)
-                if !urls.isEmpty, sequences[key] == nil { sequences[key] = urls }
-                if urls.isEmpty, let asset, onDemand[key] == nil { onDemand[key] = asset }
+                if !assets.isEmpty, voices[key] == nil { voices[key] = assets }
             }
         }
         for node in episode.nodes {
-            let lineURLs = node.lines.compactMap { line in
-                line.audioAssetId.flatMap { files[$0] }
-            }
+            let lineAssets = node.lines.compactMap { episode.asset($0.audioAssetId) }
+                .filter(downloadable)
             if let last = node.lines.last {
-                register(text: last.text, urls: lineURLs,
-                         asset: episode.asset(last.audioAssetId))
+                register(text: last.text, assets: lineAssets)
             }
             for line in node.lines {
                 register(text: line.text,
-                         urls: line.audioAssetId.flatMap { files[$0] }.map { [$0] } ?? [],
-                         asset: episode.asset(line.audioAssetId))
+                         assets: episode.asset(line.audioAssetId)
+                             .flatMap { downloadable($0) ? [$0] : nil } ?? [])
             }
             for option in node.options {
                 guard let reply = option.reply else { continue }
                 register(text: reply.text,
-                         urls: reply.audioAssetId.flatMap { files[$0] }.map { [$0] } ?? [],
-                         asset: episode.asset(reply.audioAssetId))
+                         assets: episode.asset(reply.audioAssetId)
+                             .flatMap { downloadable($0) ? [$0] : nil } ?? [])
             }
         }
 
-        // Package sound effects, downloaded with every other asset
-        // above (option images included). Only local files map: a
-        // gateway URL cannot feed AVAudioPlayer, so a failed download
-        // keeps the bundled sound for that moment.
         var sfx: [String: String] = [:]
         for (moment, assetId) in episode.mix?.sfx?.byMoment ?? [:] {
-            if let file = files[assetId] { sfx[moment] = file.path }
+            if let path = paths[assetId] { sfx[moment] = path }
         }
 
-        return PreparedRemoteEpisode(
+        let prepared = PreparedRemoteEpisode(
             episode: episode,
             act: episode.makeAct(assetReference: reference),
             musicReference: reference(episode.mix?.musicAssetId),
             sfxReferences: sfx,
-            voiceSequences: sequences,
-            onDemandVoice: onDemand,
+            voiceAssets: voices,
             knownTexts: known
         )
+        prepared.startBackgroundPrefetch(after: entryIDs)
+        return prepared
     }
 
-    /// Fixed lines only. A ready clip plays; a known line whose clip
-    /// is still pending (audioAssetId null) reports success so the
-    /// subtitle stands silently, per the contract. False only for a
-    /// ready clip that could not be fetched or an unknown line.
+    /// Download a batch four at a time, giving up the wait (not the
+    /// downloads' cache value) after `timeoutSeconds`.
+    private static func download(_ assets: [SpaceEpisode.Asset],
+                                 episode: SpaceEpisode,
+                                 timeoutSeconds: Double) async {
+        guard !assets.isEmpty else { return }
+        let service = SpaceEpisodeService.shared
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for chunk in stride(from: 0, to: assets.count, by: 4) {
+                    if Task.isCancelled { return }
+                    let slice = Array(assets[chunk..<min(chunk + 4, assets.count)])
+                    await withTaskGroup(of: Void.self) { inner in
+                        for asset in slice {
+                            inner.addTask {
+                                _ = try? await service.downloadAsset(
+                                    episode: episode, asset: asset)
+                            }
+                        }
+                    }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+            }
+            _ = await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// Remaining package assets, scene order, four at a time.
+    /// Cancelled when the space closes or the account changes; a
+    /// cancelled prefetch simply leaves later scenes to download on
+    /// demand (voice) or show the avatar until re-entry (pictures).
+    func startBackgroundPrefetch(after entryIDs: [String]) {
+        prefetchTask?.cancel()
+        let rest = episode.prefetchAssetIDs(after: entryIDs)
+            .compactMap { episode.asset($0) }
+            .filter(Self.downloadable)
+        guard !rest.isEmpty else { return }
+        let episode = self.episode
+        prefetchTask = Task(priority: .utility) {
+            let service = SpaceEpisodeService.shared
+            for chunk in stride(from: 0, to: rest.count, by: 4) {
+                if Task.isCancelled { return }
+                let slice = Array(rest[chunk..<min(chunk + 4, rest.count)])
+                await withTaskGroup(of: Void.self) { group in
+                    for asset in slice {
+                        group.addTask {
+                            _ = try? await service.downloadAsset(
+                                episode: episode, asset: asset)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func cancelPrefetch() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+    }
+
+    /// Fixed lines only. Ready clips download (or reuse the verified
+    /// cache) and play; a known line whose clip is pending, failed
+    /// verification or could not be fetched returns false so the
+    /// player holds the subtitle for a readable dwell instead of
+    /// flashing past it.
     func speak(_ text: String) async -> Bool {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let urls = voiceSequences[key], !urls.isEmpty {
-            return await player.play(urls)
-        }
-        if let asset = onDemandVoice[key] {
+        // Pending (known, no clip) and unknown lines alike: silent
+        // subtitle, held by the player's dwell.
+        guard knownTexts.contains(key),
+              let assets = voiceAssets[key], !assets.isEmpty else { return false }
+        var urls: [URL] = []
+        for asset in assets {
+            if Task.isCancelled { return false }
             guard let file = try? await SpaceEpisodeService.shared.downloadAsset(
                 episode: episode, asset: asset) else { return false }
-            return await player.play([file])
+            urls.append(file)
         }
-        return knownTexts.contains(key)
+        return await player.play(urls)
     }
 
     func prefetch(_ text: String) async {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard voiceSequences[key] == nil, let asset = onDemandVoice[key] else { return }
-        _ = try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
+        for asset in voiceAssets[key] ?? [] {
+            if Task.isCancelled { return }
+            _ = try? await SpaceEpisodeService.shared.downloadAsset(
+                episode: episode, asset: asset)
+        }
     }
 
     func stopVoice() { player.stop() }
@@ -277,10 +346,13 @@ enum RemoteSpaceEpisodeMemory {
         if progress.isCompleted {
             let subject = sanitized(progress.choiceSubjectText
                 ?? episode.choiceSubject.text(chinese: chinese))
-            let chosen = progress.choices.compactMap(\.text).joined(separator: "; ")
-            if !chosen.isEmpty,
+            // Summary carries only values the package allowed saving
+            // (memory marker / authored value), each once. Choices
+            // marked do-not-save never leak in via their selected
+            // text, and an all-do-not-save run writes no summary.
+            if let summary = progress.completionSummary,
                let memory = CompanionMemory(kind: .choice, subject: subject,
-                                            value: sanitizedValue(chosen)) {
+                                            value: sanitizedValue(summary)) {
                 entries.append((memoryID(account: account, role: role, episode: episode,
                                          purpose: "choiceSubject"), memory))
             }
@@ -380,7 +452,10 @@ struct RemoteSpaceEpisodeSection: View {
                 .id(tick)
             }
         }
-        .task(id: "\(account)-\(companion.id)") { await load() }
+        // tick in the id: returning from an episode (including one
+        // just unpublished, whose caches the service purged) reloads
+        // the list instead of showing the stale row.
+        .task(id: "\(account)-\(companion.id)-\(tick)") { await load() }
         .fullScreenCover(item: $selected, onDismiss: { tick += 1 }) { summary in
             makeHost(summary, account)
         }
@@ -389,9 +464,17 @@ struct RemoteSpaceEpisodeSection: View {
     private func load() async {
         guard let role = companion.flagship else { return }
         let captured = account
-        guard let list = try? await SpaceEpisodeService.shared.episodes(role: role, limit: 10),
-              AccountLocalCache.isStillCurrent(captured) else { return }
-        var fetched = list.summaries.filter { $0.flagshipRole == role }
+        // Follow nextCursor past the first page: the eleventh
+        // episode is reachable, not cut off at ten.
+        guard let all = try? await SpaceEpisodeService.shared.allEpisodes(role: role),
+              AccountLocalCache.isStillCurrent(captured) else {
+            // The service already served any fresh offline cache it
+            // could; a throw here means unpublished or unreachable
+            // with nothing valid cached, so stale rows go away.
+            if AccountLocalCache.isStillCurrent(captured) { summaries = [] }
+            return
+        }
+        var fetched = all.filter { $0.flagshipRole == role }
         if fetched.allSatisfy({ $0.publishedAt != nil }) {
             fetched.sort { ($0.publishedAt ?? "") > ($1.publishedAt ?? "") }
         }

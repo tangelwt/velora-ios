@@ -76,7 +76,7 @@ final class SharedStoryPilot {
         guard AccountLocalCache.isStillCurrent(account), act.storyID == role.storyID else { return nil }
         let current = state(for: account, role: role)
         guard current.spaceVersion == act.version else { return nil }
-        return act.resume(current.story, position: current.spaceNode)
+        return act.resume(current.story, position: current.spaceNode, replyID: current.replyID)
     }
 
     func advance(in act: StorySpaceAct, option: StorySpaceAct.Option, text: String, custom: Bool,
