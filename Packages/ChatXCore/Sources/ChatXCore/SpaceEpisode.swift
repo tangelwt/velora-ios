@@ -109,7 +109,7 @@ public struct SpaceEpisode: Codable, Sendable {
             if let name = try? box.decodeIfPresent(String.self, forKey: .theme) { return name }
             struct ThemeBox: Decodable { let name: String?; let id: String? }
             if let nested = try? box.decodeIfPresent(ThemeBox.self, forKey: .theme) {
-                return nested?.name ?? nested?.id
+                return nested.name ?? nested.id
             }
             return nil
         }
@@ -117,22 +117,21 @@ public struct SpaceEpisode: Codable, Sendable {
         /// Flags may be booleans, strings ("on"/"off") or numbers.
         private static func decodeFlag(_ box: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Bool? {
             if let flag = try? box.decodeIfPresent(Bool.self, forKey: key) { return flag }
-            if let word = try? box.decodeIfPresent(String.self, forKey: key), let word {
+            if let word = try? box.decodeIfPresent(String.self, forKey: key) {
                 switch word.lowercased() {
                 case "true", "on", "yes", "enabled", "show", "1": return true
                 case "false", "off", "no", "disabled", "hide", "hidden", "0": return false
                 default: return nil
                 }
             }
-            if let number = try? box.decodeIfPresent(Double.self, forKey: key), let number {
+            if let number = try? box.decodeIfPresent(Double.self, forKey: key) {
                 return number != 0
             }
             return nil
         }
 
         private static func decodeSuggestions(_ box: KeyedDecodingContainer<CodingKeys>) -> [LocalizedText]? {
-            if let lines = try? box.decodeIfPresent([LocalizedText].self, forKey: .endingSuggestions),
-               let lines {
+            if let lines = try? box.decodeIfPresent([LocalizedText].self, forKey: .endingSuggestions) {
                 return lines.filter(\.isValid)
             }
             if let flag = decodeFlag(box, .endingSuggestions) {
@@ -140,7 +139,7 @@ public struct SpaceEpisode: Codable, Sendable {
             }
             struct Split: Decodable { let en: [String]?; let zh: [String]? }
             if let split = try? box.decodeIfPresent(Split.self, forKey: .endingSuggestions),
-               let split, let english = split.en {
+               let english = split.en {
                 return english.enumerated().map { index, line in
                     LocalizedText(en: line, zh: split.zh.flatMap { $0.indices.contains(index) ? $0[index] : nil })
                 }.filter(\.isValid)
@@ -173,7 +172,7 @@ public struct SpaceEpisode: Codable, Sendable {
 
         private static func decodeNumber(_ box: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Double? {
             if let value = try? box.decodeIfPresent(Double.self, forKey: key) { return value }
-            if let word = try? box.decodeIfPresent(String.self, forKey: key), let word {
+            if let word = try? box.decodeIfPresent(String.self, forKey: key) {
                 return Double(word)
             }
             return nil
@@ -294,7 +293,7 @@ public struct SpaceEpisode: Codable, Sendable {
             reply = try? box.decodeIfPresent(Reply.self, forKey: .reply) ?? nil
             next = try? box.decodeIfPresent(String.self, forKey: .next) ?? nil
             // `memory: true` means "remember this choice" with no copy.
-            if let flag = try? box.decodeIfPresent(Bool.self, forKey: .memory), let flag {
+            if let flag = try? box.decodeIfPresent(Bool.self, forKey: .memory) {
                 memory = flag ? OptionMemory(subject: nil, value: "") : nil
             } else {
                 memory = try? box.decodeIfPresent(OptionMemory.self, forKey: .memory) ?? nil
@@ -356,10 +355,10 @@ public struct SpaceEpisode: Codable, Sendable {
         private static func decodeCopy(_ box: KeyedDecodingContainer<CodingKeys>,
                                        _ key: CodingKeys) -> LocalizedText? {
             if let copy = try? box.decodeIfPresent(LocalizedText.self, forKey: key),
-               let copy, copy.isValid { return copy }
+               copy.isValid { return copy }
             struct Wrapped: Decodable { let text: LocalizedText? }
             if let wrapped = try? box.decodeIfPresent(Wrapped.self, forKey: key),
-               let text = wrapped?.text, text.isValid { return text }
+               let text = wrapped.text, text.isValid { return text }
             return nil
         }
     }
@@ -386,7 +385,7 @@ public struct SpaceEpisode: Codable, Sendable {
             contentType = try? box.decodeIfPresent(String.self, forKey: .contentType) ?? nil
             if let count = try? box.decodeIfPresent(Int64.self, forKey: .bytes) {
                 bytes = count
-            } else if let word = try? box.decodeIfPresent(String.self, forKey: .bytes), let word {
+            } else if let word = try? box.decodeIfPresent(String.self, forKey: .bytes) {
                 bytes = Int64(word)
             } else {
                 bytes = nil
@@ -425,9 +424,9 @@ public struct SpaceEpisode: Codable, Sendable {
                 let assetId: String?
                 let audioAssetId: String?
             }
-            if let clips = try? box.decodeIfPresent([Clip].self, forKey: .clips), let clips {
+            if let clips = try? box.decodeIfPresent([Clip].self, forKey: .clips) {
                 clipAssetIds = clips.compactMap { $0.assetId ?? $0.audioAssetId ?? $0.id }
-            } else if let clips = try? box.decodeIfPresent([String].self, forKey: .clips), let clips {
+            } else if let clips = try? box.decodeIfPresent([String].self, forKey: .clips) {
                 clipAssetIds = clips
             } else {
                 clipAssetIds = []
@@ -474,17 +473,17 @@ public struct SpaceEpisode: Codable, Sendable {
         episodeId = try box.decodeIfPresent(String.self, forKey: .episodeId)
             ?? box.decodeIfPresent(String.self, forKey: .id) ?? ""
         role = try box.decodeIfPresent(String.self, forKey: .role) ?? ""
-        if let number = try? box.decodeIfPresent(Int.self, forKey: .version), let number {
+        if let number = try? box.decodeIfPresent(Int.self, forKey: .version) {
             version = number
-        } else if let word = try? box.decodeIfPresent(String.self, forKey: .version), let word {
+        } else if let word = try? box.decodeIfPresent(String.self, forKey: .version) {
             version = Int(word) ?? 0
         } else {
             version = 0
         }
         status = try? box.decodeIfPresent(String.self, forKey: .status) ?? nil
-        if let stamp = try? box.decodeIfPresent(String.self, forKey: .publishedAt), let stamp {
+        if let stamp = try? box.decodeIfPresent(String.self, forKey: .publishedAt) {
             publishedAt = stamp
-        } else if let epoch = try? box.decodeIfPresent(Double.self, forKey: .publishedAt), let epoch {
+        } else if let epoch = try? box.decodeIfPresent(Double.self, forKey: .publishedAt) {
             publishedAt = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: epoch))
         } else {
             publishedAt = nil
