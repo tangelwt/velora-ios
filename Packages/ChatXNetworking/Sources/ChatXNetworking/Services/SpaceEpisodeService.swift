@@ -125,7 +125,7 @@ public actor SpaceEpisodeService {
     private func endpoint(_ path: String) -> URL {
         let basePath = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.path = basePath + "/" + path
+        components?.percentEncodedPath = basePath + "/" + path
         components?.query = nil
         return components?.url ?? baseURL
     }
