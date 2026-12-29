@@ -400,6 +400,38 @@ final class SpaceEpisodeTests: XCTestCase {
         XCTAssertTrue(base.hasPrefix("velora.account.user-1."))
     }
 
+    func testKeyCallbackUsesTheSingleSavedSummaryAndMatchesTheCompletedSignal() throws {
+        let answer = "Inside the front door. She made it in."
+        let json = packageJSON().replacingOccurrences(of: "sua-rain-01", with: "vivienne-the-useless-key")
+            .replacingOccurrences(of: "\"sua\"", with: "\"vivienne\"")
+            .replacingOccurrences(of: "Stay a little longer.", with: answer)
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(Data(json.utf8)))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        for (node, index) in [("arrival", 0), ("left", 0), ("signal", 1)] {
+            let item = try XCTUnwrap(episode.node(node))
+            progress.recordChoice(nodeId: node, option: item.options[index], chinese: false)
+        }
+        let old = try XCTUnwrap(CompanionMemory(kind: .choice, subject: "Key", value: answer))
+        XCTAssertNil(progress.keyPlace(in: old))
+        progress.complete(endingNodeId: "finale-b", handoff: nil, choiceSubject: "Key")
+        let plan = SpaceEpisodeMemoryPlan.plan(episode: episode, progress: progress, chinese: false, day: "2026-12-29")
+        let choices = plan.entries.filter { $0.kind == .choice }
+        XCTAssertEqual(choices.count, 1)
+        let entry = try XCTUnwrap(choices.first)
+        let memory = try XCTUnwrap(CompanionMemory(kind: entry.kind, subject: entry.subject, value: entry.value))
+        XCTAssertFalse(memory.value.contains("Copy the teacher."))
+        XCTAssertTrue(memory.value.contains("Drop your shoulders."))
+        XCTAssertEqual(progress.keyPlace(in: memory), .door)
+        var line = SpaceRelationship()
+        _ = line.finishOpening(at: .now)
+        _ = line.didOpen(.key)
+        _ = line.complete(.key, memoryID: UUID())
+        XCTAssertEqual(line.echo("那把旧钥匙呢？", memory: memory, at: .now)?.1,
+                       SpaceRelationship.Place.door.line(zh: true))
+        let other = try XCTUnwrap(CompanionMemory(kind: .choice, subject: "Key", value: "跟照片放一起。这个故事我想私藏。"))
+        XCTAssertNil(progress.keyPlace(in: other))
+    }
+
     func testMarkersSaveSelectedTextNotLiteral() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         var progress = SpaceEpisodeProgress(episode: episode, now: Date(timeIntervalSince1970: 10))

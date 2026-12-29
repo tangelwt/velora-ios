@@ -6434,6 +6434,11 @@ private struct RemoteStorySpaceHost: View {
         } else {
             initialNodeId = state.nodeId ?? episode.startNode?.id
         }
+        let chapter = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId)
+        if let chapter, !SharedStoryPilot.shared.visible(chapter, account: account, chat: false) {
+            close()
+            return
+        }
         let loaded = await PreparedRemoteEpisode.prepare(
             episode, initialNodeId: initialNodeId)
         guard !hostGone, !Task.isCancelled,
@@ -6448,6 +6453,9 @@ private struct RemoteStorySpaceHost: View {
         RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
         initial = node
         prepared = loaded
+        if let chapter, node != nil {
+            SharedStoryPilot.shared.updateLine(account: account) { $0.didOpen(chapter) }
+        }
     }
 
     private func space(_ role: FlagshipRole, prepared: PreparedRemoteEpisode,
@@ -6573,8 +6581,11 @@ private struct RemoteStorySpaceHost: View {
                        choiceSubject: episode.choiceSubject.text(chinese: chinese))
         progress = state
         RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
-        RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
-                                       account: account, progress: state, chinese: chinese)
+        let id = RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
+                                               account: account, progress: state, chinese: chinese)
+        if let chapter = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId) {
+            SharedStoryPilot.shared.updateLine(account: account) { $0.complete(chapter, memoryID: id) }
+        }
     }
 
     private func artwork(_ role: FlagshipRole) -> StoryArtwork {
@@ -11211,6 +11222,7 @@ private struct ChatConvoScreen: View {
                     if !messages.contains(where: { $0.vivienneStoryEvent == "invitation" }) {
                         storyInvitation(.chat)
                     }
+                    remoteInvitation
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 4)
@@ -11263,12 +11275,30 @@ private struct ChatConvoScreen: View {
         }
     }
 
+    // One current invitation, independent of previously delivered chat bubbles.
+    @ViewBuilder
+    private var remoteInvitation: some View {
+        let account = AccountLocalCache.localNamespaceID
+        if allowsChat, let role = companion.flagship,
+           storyPilot.hasFinished(role, account: account) || runtime.hasCompletedTextChat(for: companion) {
+            RemoteSpaceEpisodeSection(
+                companion: companion, account: account, inChat: true,
+                spacePresented: runtime.presentedSpace != nil
+            ) { summary, owner in
+                isMessageFieldFocused = false
+                runtime.openRemoteSpace(companion, account: owner, summary: summary)
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
     @ViewBuilder
     private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
         // Story state is local (guest-local signed out, merged at
         // sign-in), so the invitation does not require an account.
         let account = AccountLocalCache.localNamespaceID
         if allowsChat, let role = companion.flagship, storyPilot.canPlay(companion, account: account),
+           !(role == .vivienne && storyPilot.hasFinished(role, account: account)),
            entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -11286,12 +11316,6 @@ private struct ChatConvoScreen: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(role.screenID + ".inbox")
-                RemoteSpaceEpisodeSection(
-                    companion: companion, account: account,
-                    spacePresented: runtime.presentedSpace != nil
-                ) { summary, account in
-                    runtime.openRemoteSpace(companion, account: account, summary: summary)
-                }
             }
             .padding(.horizontal, 16)
         }
@@ -12019,8 +12043,11 @@ private struct ChatConvoScreen: View {
         let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
         let assistantId = userId + 1
         // Resolve the scripted turn before the normal chat allowance check.
+        let owner = AccountLocalCache.localNamespaceID
+        let submittedAt = Date.now
+        let prompted = displayedMessageID != nil || replyToMessageID != nil
         let freeEcho = imageData == nil
-            ? storyPilot.takeEcho(for: text, companion: companion, account: account)
+            ? storyPilot.takeEcho(for: text, companion: companion, account: owner)
             : nil
         let userKind: FigmaChatMessage.Kind = imageData.map { .userImage(data: $0, caption: text) } ?? .text(text)
         messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: userKind, time: FigmaChatMessage.currentTimeString(),
@@ -12039,7 +12066,12 @@ private struct ChatConvoScreen: View {
             DictationAudioSession.end()
         }
         speechRecognizer.transcript = ""
-        if freeEcho != nil { return }
+        if freeEcho != nil {
+            if companion.flagship == .vivienne {
+                storyPilot.updateLine(account: owner) { $0.chat(at: submittedAt, prompted: prompted) }
+            }
+            return
+        }
 
         replyTask = Task {
             var rawReply = ""
@@ -12057,7 +12089,10 @@ private struct ChatConvoScreen: View {
                 if companion.flagship != nil {
                     portraitEmotion = EmotionTags.extractLast(from: rawReply).emotion
                 }
-                storyPilot.normalChatCompleted(companion: companion, account: account)
+                storyPilot.normalChatCompleted(companion: companion, account: owner)
+                if companion.flagship == .vivienne, imageData == nil, !text.isEmpty {
+                    storyPilot.updateLine(account: owner) { $0.chat(at: submittedAt, prompted: prompted) }
+                }
             }
             // Also cover the case where the request reported success but the
             // reply text came back empty (e.g. provider returned an empty

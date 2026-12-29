@@ -365,6 +365,12 @@ final class ProactiveInbox {
         if !opened { VeloraAnalytics.proactiveForegroundReceipt() }
         Task { await fetch(for: payload.companionID, expectedAccount: account, requestedByPush: true) }
         if opened {
+            if FlagshipRole(catalogID: payload.companionID) == .vivienne {
+                SharedStoryPilot.shared.updateLine(account: account) { line in
+                    line.recordPrompt(at: .now)
+                    return nil
+                }
+            }
             VeloraAnalytics.proactivePushOpened(companionId: payload.companionID)
             pendingRoute = Route(account: account, companionID: payload.companionID)
         }
