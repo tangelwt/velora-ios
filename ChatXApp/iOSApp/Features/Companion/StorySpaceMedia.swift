@@ -26,6 +26,9 @@ struct StoryArtwork: Equatable {
             guard !name.isEmpty, !name.contains("/"), !name.contains("..") else { return nil }
             return Bundle.main.url(forResource: name, withExtension: nil)
         }
+        // Downloaded remote-episode assets live in the caches directory.
+        if reference.hasPrefix("file://") { return URL(string: reference) }
+        if reference.hasPrefix("/") { return URL(fileURLWithPath: reference) }
         return StorySpaceAct.secureURL(reference)
     }
 }
@@ -46,13 +49,16 @@ final class StorySpaceMedia: ObservableObject {
     private var knockPlayer: AVAudioPlayer?
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
+    private var respectMixVolume = false
     private var startGeneration = 0
     private var nodeGeneration = 0
     private var setupTask: Task<Void, Never>?
 
-    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil) {
+    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil,
+               allowBundledFallback: Bool = true, respectMixVolume: Bool = false) {
         stop()
         self.mix = mix
+        self.respectMixVolume = respectMixVolume
         startGeneration += 1
         let generation = startGeneration
         // Audio-session activation and player preparation can block; doing
@@ -76,7 +82,9 @@ final class StorySpaceMedia: ObservableObject {
                 self.replay(enter)
             }
         }
-        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") else { return }
+        let fallback = allowBundledFallback
+            ? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") : nil
+        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? fallback else { return }
         musicLoad = Task { [weak self] in
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
                   self.startGeneration == generation else { return }
@@ -178,6 +186,12 @@ final class StorySpaceMedia: ObservableObject {
     /// Config volume 0.16 was inaudible on device; floor the bed at 0.38,
     /// ducked to ~0.08 under her voice.
     private func bgmVolume(speaking: Bool) -> Float {
+        // A published package mix is honoured as authored: its volume is
+        // the bed level and its duck ratio applies under her voice.
+        if respectMixVolume {
+            return (mix ?? StorySpaceAct.Mix(bgm: nil, volume: nil, duckRatio: nil))
+                .gain(speaking: speaking)
+        }
         let base = max(mix?.gain(speaking: false) ?? 0.16, 0.38)
         return speaking ? base * 0.22 : base
     }

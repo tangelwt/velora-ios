@@ -6205,6 +6205,203 @@ private struct StorySpaceHost: View {
     }
 }
 
+/// Remote published episode in the same space player as the bundled
+/// acts. Assets are prepared before entry; progress, memory markers and
+/// the closing handoff follow the bundled paths, isolated per account,
+/// role, episode and version.
+private struct RemoteStorySpaceHost: View {
+    let account: String
+    let companion: CompanionProfile
+    let runtime: VeloraRuntimeState
+    let episode: SpaceEpisode
+    @Environment(\.catalogAvatarFiles) private var files
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var prepared: PreparedRemoteEpisode?
+    @State private var initial: StorySpaceAct.Node?
+    @State private var progress: SpaceEpisodeProgress?
+    @State private var showEnergyStore = false
+    @State private var showVoiceCall = false
+    @State private var voiceCache = SpaceVoiceCache()
+
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
+
+    var body: some View {
+        Group {
+            if let role = companion.flagship, let prepared, let initial {
+                space(role, prepared: prepared, initial: initial)
+            } else {
+                VStack(spacing: 16) {
+                    ProgressView().tint(.white)
+                    Text(episode.title.text(chinese: zh))
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.ignoresSafeArea())
+                .task { await prepare() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
+        .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
+            if !AccountLocalCache.isStillCurrent(account) { dismiss() }
+        }
+    }
+
+    private func prepare() async {
+        guard let role = companion.flagship, prepared == nil else { return }
+        let loaded = await PreparedRemoteEpisode.prepare(episode)
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        var state = RemoteSpaceEpisodeProgressStore.load(
+            account: account, role: role, episode: episode)
+            ?? SpaceEpisodeProgress(episode: episode)
+        let act = loaded.act
+        let start = act.node(act.start) ?? act.nodes.first
+        let node: StorySpaceAct.Node?
+        if !episode.layout.resume {
+            state.restart(startNodeId: episode.startNode?.id)
+            node = start
+        } else if state.isCompleted {
+            node = state.endingNodeId.flatMap { act.node($0) }
+                ?? act.nodes.first { $0.stage == .ending } ?? start
+        } else if let saved = state.nodeId, let resumed = act.node(saved) {
+            node = resumed
+        } else {
+            node = start
+        }
+        progress = state
+        RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
+        initial = node
+        prepared = loaded
+    }
+
+    private func space(_ role: FlagshipRole, prepared: PreparedRemoteEpisode,
+                       initial: StorySpaceAct.Node) -> some View {
+        let layout = episode.layout
+        return SharedStoryView(
+            role: role, act: prepared.act, initial: initial, artwork: artwork(role),
+            stayedInitially: false,
+            commit: { option, text, _ in
+                try commit(option: option, text: text, role: role)
+            }, advanceScene: { node, chinese in
+                try advanceScene(node: node, chinese: chinese, role: role, act: prepared.act)
+            }, reply: { text, history, scene, shots in
+                await runtime.spaceReply(companion: companion, account: account, text: text,
+                                         history: history, scene: scene, shots: shots)
+            }, speak: { text, live in
+                if live {
+                    return await voiceCache.speak(text, live: true,
+                                                  companion: companion, runtime: runtime)
+                }
+                // Auto-voice off means subtitle-only by design, not a
+                // missing clip, so report success and stay quiet.
+                guard layout.autoVoice else { return true }
+                return await prepared.speak(text)
+            }, prefetch: { text in
+                await prepared.prefetch(text)
+            },
+            showsOptions: layout.options,
+            showsComposer: layout.composer,
+            showsCall: layout.call,
+            sfxEnabled: layout.sfx,
+            endingSuggestions: layout.endingSuggestions?.map { $0.text(chinese: zh) },
+            optionTags: Dictionary(
+                episode.nodes.flatMap { node in
+                    node.options.compactMap { option in
+                        option.tag.map { (node.id + "/" + option.id, $0) }
+                    }
+                },
+                uniquingKeysWith: { first, _ in first }),
+            bgmOverride: prepared.musicReference,
+            respectActMusic: true,
+            voiceTimeoutSeconds: 60,
+            callPresented: $showVoiceCall)
+            .id([account, episode.episodeId, String(episode.version)])
+            .onAppear { runtime.outOfEnergyAlertInSpace = true }
+            .onDisappear {
+                runtime.outOfEnergyAlertInSpace = false
+                prepared.stopVoice()
+            }
+            .alert("Not enough Energy", isPresented: Binding(
+                get: { runtime.outOfEnergyAlertPresented },
+                set: { runtime.outOfEnergyAlertPresented = $0 }
+            )) {
+                Button("Top up Energy") {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        showEnergyStore = true
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Top up Energy to keep using voice and photos. You can keep chatting in text without it.")
+            }
+            .sheet(isPresented: $showEnergyStore) {
+                CreditsStoreScreen(runtime: runtime, onBack: { showEnergyStore = false })
+            }
+            .fullScreenCover(isPresented: $showVoiceCall) {
+                VoiceCallScreen(companion: companion, runtime: runtime,
+                                onBack: { showVoiceCall = false },
+                                onNavigate: { _ in showVoiceCall = false })
+            }
+    }
+
+    private func commit(option: StorySpaceAct.Option, text: String, role: FlagshipRole) throws {
+        guard var state = progress else { throw CocoaError(.fileWriteUnknown) }
+        // The saved node is authoritative; fall back to any node carrying
+        // this option id so a resumed save can never wedge the space.
+        let node = episode.nodes.first {
+            $0.id == state.nodeId && $0.options.contains { $0.id == option.id }
+        } ?? episode.nodes.first { $0.options.contains { $0.id == option.id } }
+        guard let node, let actual = node.options.first(where: { $0.id == option.id }) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        state.recordChoice(nodeId: node.id, option: actual, chinese: zh)
+        progress = state
+        RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
+        RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
+                                       account: account, progress: state, chinese: zh)
+    }
+
+    private func advanceScene(node: StorySpaceAct.Node, chinese: Bool,
+                              role: FlagshipRole, act: StorySpaceAct) throws {
+        guard node.stage == .ending, var state = progress else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if state.isCompleted, state.endingNodeId == node.id { return }
+        let handoff = episode.node(node.id)?.handoff?.text(chinese: chinese)
+            ?? node.handoff?.text(chinese: chinese)
+            ?? episode.callback.text(chinese: chinese)
+        // Deliver into chat first; only then mark completed, so a failed
+        // delivery stays retryable on re-entry instead of being lost.
+        try runtime.deliverStoryClosing(handoff, event: act.closingEvent,
+                                        companion: companion, account: account)
+        state.complete(endingNodeId: node.id, handoff: handoff,
+                       choiceSubject: episode.choiceSubject.text(chinese: chinese))
+        progress = state
+        RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
+        RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
+                                       account: account, progress: state, chinese: chinese)
+    }
+
+    private func artwork(_ role: FlagshipRole) -> StoryArtwork {
+        let catalog = runtime.visibleCatalogRoles?.map(\.companion) ?? runtime.publicCompanions
+        let item = catalog.first { FlagshipRole(catalogID: $0.id) == role }
+        var url = files[companion.id]?.url ?? StorySpaceAct.secureURL(item?.avatarURL)
+            ?? StorySpaceAct.secureURL(companion.remoteAvatarURL)
+        if url == nil {
+            switch companion.avatarSource {
+            case .localImage(let name): url = CompanionAvatarStore().fileURL(for: name)
+            case .generatedImage(let remote, _): url = StorySpaceAct.secureURL(remote)
+            case .bundledAsset: break
+            }
+        }
+        return StoryArtwork(avatar: url, seed: CompanionImage.seedAsset(for: companion),
+                            photos: item?.emotionPhotos ?? [:])
+    }
+}
+
 private extension VeloraRuntimeState {
     func spaceReply(companion: CompanionProfile, account: String, text: String,
                     history: [StoryLine], scene: String, shots: [String]) async -> String? {
@@ -7242,6 +7439,16 @@ private struct CharacterDetailScreen: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(role.screenID + ".profile")
                 .padding(.bottom, 16)
+            }
+            if companion.flagship != nil {
+                RemoteSpaceEpisodeSection(
+                    companion: companion,
+                    account: AccountLocalCache.localNamespaceID,
+                    bottomPadding: 16
+                ) { episode, account in
+                    AnyView(RemoteStorySpaceHost(account: account, companion: companion,
+                                                 runtime: runtime, episode: episode))
+                }
             }
             mediaPanel.padding(.bottom, 16)
             proactivePanel.padding(.bottom, 16)
@@ -10919,23 +11126,29 @@ private struct ChatConvoScreen: View {
         let account = AccountLocalCache.localNamespaceID
         if allowsChat, let role = companion.flagship, storyPilot.canPlay(companion, account: account),
            entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
-            Button {
-                isMessageFieldFocused = false
-                storyPilot.open(companion, account: account, entry: entry)
-                storyAccount = account
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(role.script.title).font(.subheadline.bold())
-                    if entry == .chat {
-                        Text(role.script.invitation).font(.footnote)
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    isMessageFieldFocused = false
+                    storyPilot.open(companion, account: account, entry: entry)
+                    storyAccount = account
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(role.script.title).font(.subheadline.bold())
+                        if entry == .chat {
+                            Text(role.script.invitation).font(.footnote)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(role.screenID + ".inbox")
+                RemoteSpaceEpisodeSection(companion: companion, account: account) { episode, account in
+                    AnyView(RemoteStorySpaceHost(account: account, companion: companion,
+                                                 runtime: runtime, episode: episode))
+                }
             }
-            .buttonStyle(.bordered)
             .padding(.horizontal, 16)
-            .accessibilityIdentifier(role.screenID + ".inbox")
         }
     }
 

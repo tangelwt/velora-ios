@@ -22,6 +22,21 @@ struct SharedStoryView: View {
     let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
     var speak: @MainActor (String, Bool) async -> Bool = { _, _ in false }
     var prefetch: @MainActor (String) async -> Void = { _ in }
+    /// Remote episode layout switches. Defaults reproduce the bundled
+    /// acts exactly; a published package may hide pieces of the chrome.
+    var showsOptions = true
+    var showsComposer = true
+    var showsCall = true
+    var sfxEnabled = true
+    /// `nil` keeps the built-in ending suggestions, `[]` hides them.
+    var endingSuggestions: [String]? = nil
+    /// Per-option tone tags from the package, keyed by "nodeId/optionId".
+    var optionTags: [String: String] = [:]
+    /// Music reference for remote episodes; `respectActMusic` stops the
+    /// per-role bundled bed from overriding the package mix.
+    var bgmOverride: String? = nil
+    var respectActMusic = false
+    var voiceTimeoutSeconds: Double = 25
     @Binding var callPresented: Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -103,15 +118,19 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            choices
-                .fixedSize(horizontal: false, vertical: true)
+            if showsOptions {
+                choices
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .modifier(VeloraControlGlass(cornerRadius: 16))
             }
-            composer
-                .fixedSize(horizontal: false, vertical: true)
+            if showsComposer {
+                composer
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -156,13 +175,18 @@ struct SharedStoryView: View {
         case .vivienne: "bundle:space-jazz.m4a"
         case .odette: "bundle:space-gym.m4a"
         }
-        media.start(act.mix, bgmOverride: bgmOverride)
+        if respectActMusic {
+            media.start(act.mix, bgmOverride: self.bgmOverride,
+                        allowBundledFallback: false, respectMixVolume: true)
+        } else {
+            media.start(act.mix, bgmOverride: bgmOverride)
+        }
         media.enter(node, playVoice: false)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { media.playTap(); dismiss() } label: {
+            Button { tapSound(); dismiss() } label: {
                 Image(systemName: "chevron.backward").glassCircleButton()
             }
             .accessibilityLabel("Back")
@@ -172,10 +196,12 @@ struct SharedStoryView: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
             Spacer(minLength: 0)
-            Button { media.playTap(); media.stop(); callPresented = true } label: {
-                Image(systemName: "phone.fill").glassCircleButton()
+            if showsCall {
+                Button { tapSound(); media.stop(); callPresented = true } label: {
+                    Image(systemName: "phone.fill").glassCircleButton()
+                }
+                .accessibilityLabel(zh ? "通话" : "Voice call")
             }
-            .accessibilityLabel(zh ? "通话" : "Voice call")
         }
         .buttonStyle(.plain)
     }
@@ -237,9 +263,15 @@ struct SharedStoryView: View {
         ready && pending == nil && !stepping && !speaking && !callPresented
     }
 
+    @ViewBuilder
     private var choices: some View {
-        let items = node.choices(chinese: zh, round: freeRound)
-        return VStack(spacing: 4) {
+        let items: [Node.Choice] = if node.stage == .ending, let endingSuggestions {
+            endingSuggestions.map(Node.Choice.suggestion)
+        } else {
+            node.choices(chinese: zh, round: freeRound)
+        }
+        if !items.isEmpty {
+        VStack(spacing: 4) {
             Text(zh ? "← 左右滑换答案 →" : "← Swipe to change answer →")
                 .font(.caption2).foregroundStyle(.white.opacity(0.65))
             ScrollView(.horizontal) {
@@ -267,13 +299,18 @@ struct SharedStoryView: View {
             }
         }
         .buttonStyle(.plain)
+        }
     }
+
+    private func tapSound() { if sfxEnabled { media.playTap() } }
+    private func choiceSound() { if sfxEnabled { media.playChoice() } }
 
     @ViewBuilder
     private func choiceButton(_ choice: Node.Choice, index: Int) -> some View {
         switch choice {
         case .scripted(let option):
-            optionRow(tag: toneTag(index), text: option.text.text(chinese: zh)) {
+            optionRow(tag: optionTags[node.id + "/" + option.id] ?? optionTags[option.id] ?? toneTag(index),
+                      text: option.text.text(chinese: zh)) {
                 confirmHaptic.impactOccurred()
                 Task { await advance(option) }
             }
@@ -348,7 +385,7 @@ struct SharedStoryView: View {
         guard canReply, node.options.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
         stepping = true
-        media.playChoice()
+        choiceSound()
         let text = option.text.text(chinese: zh)
         do { try commit(option, text, false) }
         catch {
@@ -404,11 +441,11 @@ struct SharedStoryView: View {
     private func send(_ text: String, suggestion: Bool) {
         guard canReply, !text.isEmpty else { return }
         if suggestion {
-            media.playChoice()
+            choiceSound()
             freeRound += 1
             choiceIndex = 0
         } else {
-            media.playTap()
+            tapSound()
             draft = ""
         }
         notice = nil
@@ -479,7 +516,7 @@ struct SharedStoryView: View {
                 return await speak(line, live)
             }
             group.addTask {
-                try? await Task.sleep(for: .seconds(25))
+                try? await Task.sleep(for: .seconds(voiceTimeoutSeconds))
                 return false
             }
             played = await group.next() ?? false

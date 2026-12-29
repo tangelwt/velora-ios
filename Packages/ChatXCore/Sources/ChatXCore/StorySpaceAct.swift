@@ -230,3 +230,80 @@ public struct StorySpaceAct: Codable, Sendable {
         return reached.count == nodes.count
     }
 }
+
+// MARK: - Construction for remote episodes
+
+/// The bundled acts decode from JSON and validate strictly. Remote
+/// episodes (`SpaceEpisode.makeAct`) are validated by their own schema
+/// and then mapped onto this same player model, so construction is
+/// public while `decode(_:for:)` keeps the bundled rules untouched.
+public extension StorySpaceAct.Copy {
+    init(en: String, zh: String) {
+        self.en = en
+        self.zh = zh
+    }
+}
+
+public extension StorySpaceAct.Mix {
+    init(bgm: String?, volume: Double?, duckRatio: Double?) {
+        self.bgm = bgm
+        self.volume = volume
+        self.duckRatio = duckRatio
+    }
+}
+
+public extension StorySpaceAct.Option {
+    init(id: String, text: StorySpaceAct.Copy, action: StorySpaceAct.Action,
+         next: String, reply: StorySpaceAct.Copy?) {
+        self.id = id
+        self.text = text
+        self.action = action
+        self.next = next
+        self.reply = reply
+    }
+}
+
+public extension StorySpaceAct.Node {
+    init(id: String, stage: StorySpaceAct.Stage, shotNote: String,
+         autoNext: String?, handoff: StorySpaceAct.Copy?,
+         scene: StorySpaceAct.Copy, lines: [StorySpaceAct.Copy],
+         options: [StorySpaceAct.Option], background: String?,
+         fallbackAsset: String?, layers: StorySpaceAct.Layers?,
+         voice: String?, video: String?, camera: Bool?,
+         isSignal: Bool, echo: StorySpaceAct.Copy?) {
+        self.id = id
+        self.stage = stage
+        self.shotNote = shotNote
+        self.autoNext = autoNext
+        self.handoff = handoff
+        self.scene = scene
+        self.lines = lines
+        self.options = options
+        self.background = background
+        self.fallbackAsset = fallbackAsset
+        self.layers = layers
+        self.voice = voice
+        self.video = video
+        self.camera = camera
+        self.isSignal = isSignal
+        self.echo = echo
+    }
+}
+
+public extension StorySpaceAct {
+    init(title: Copy, invitation: Copy, hook: Copy, signature: Copy,
+         callback: Copy, choiceSubject: Copy, storyID: String,
+         version: Int, start: String, mix: Mix?, nodes: [Node]) {
+        self.title = title
+        self.invitation = invitation
+        self.hook = hook
+        self.signature = signature
+        self.callback = callback
+        self.choiceSubject = choiceSubject
+        self.storyID = storyID
+        self.version = version
+        self.start = start
+        self.mix = mix
+        self.nodes = nodes
+    }
+}

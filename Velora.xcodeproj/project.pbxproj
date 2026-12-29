@@ -122,6 +122,7 @@
 		EDBABDF0E30B490D814F53DB /* SharedStoryPilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */; };
 		59951AB0D1D54CE5B633236A /* SharedStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */; };
 		48CA1D6EAC52E550A128A3F1 /* StorySpaceMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8517230A38DE4269B9815136 /* StorySpaceMedia.swift */; };
+		2AD19E359071D4CA3C4361A3 /* RemoteSpaceEpisode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 305D18BE6707DCE284C5E4C9 /* RemoteSpaceEpisode.swift */; };
 		A861F5B2726A47D9B93024A6 /* FlagshipScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */; };
 		1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9E64A3E10443FA6CAF6BC /* NativeGlassControls.swift */; };
 		D439E9B630D2EE72F6C6D57B /* texture_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C3A28FF5E031FDD91BA89006 /* texture_02.png */; };
@@ -257,6 +258,7 @@
 		178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoryPilot.swift; sourceTree = "<group>"; };
 		3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStoryView.swift; sourceTree = "<group>"; };
 		8517230A38DE4269B9815136 /* StorySpaceMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorySpaceMedia.swift; sourceTree = "<group>"; };
+		305D18BE6707DCE284C5E4C9 /* RemoteSpaceEpisode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSpaceEpisode.swift; sourceTree = "<group>"; };
 		F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagshipScript.swift; sourceTree = "<group>"; };
 		D51AD45BB3674471862863D4 /* voice_rex.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_rex.mp3; sourceTree = "<group>"; };
 		D6DB4AFAF23D3AC20AFAB5BF /* voice_diana.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_diana.mp3; sourceTree = "<group>"; };
@@ -420,6 +422,7 @@
 				178EA035F95B4DECAADBDBF0 /* SharedStoryPilot.swift */,
 				3B0BB0E26D424A7DA2B31C2B /* SharedStoryView.swift */,
 				8517230A38DE4269B9815136 /* StorySpaceMedia.swift */,
+				305D18BE6707DCE284C5E4C9 /* RemoteSpaceEpisode.swift */,
 				F567DFC7D7B74A0AB393B1FC /* FlagshipScript.swift */,
 				8AC337188749E97C5A76B692 /* SpeechRecognizer.swift */,
 			);
@@ -853,6 +856,7 @@
 				EDBABDF0E30B490D814F53DB /* SharedStoryPilot.swift in Sources */,
 				59951AB0D1D54CE5B633236A /* SharedStoryView.swift in Sources */,
 				48CA1D6EAC52E550A128A3F1 /* StorySpaceMedia.swift in Sources */,
+				2AD19E359071D4CA3C4361A3 /* RemoteSpaceEpisode.swift in Sources */,
 				A861F5B2726A47D9B93024A6 /* FlagshipScript.swift in Sources */,
 				1CF9E64A3E10443FA6CAF6BD /* NativeGlassControls.swift in Sources */,
 				8D336858E68C6CCFB143CE03 /* MemoryListView.swift in Sources */,
