@@ -44,7 +44,7 @@ for screen in VivienneRefresh VivienneOpening ViviennePublicEnd ViviennePrivateE
   if [[ "$screen" == VivienneRefresh ]]; then
     # A live process may have silently returned to the catalog.
     data=$(xcrun simctl get_app_container "$device" black.velora.app data)
-    for attempt in {1..15}; do
+    for attempt in {1..25}; do
       [[ -f "$data/Documents/space-refresh-ok" ]] && break
       sleep 1
     done

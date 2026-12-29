@@ -330,7 +330,7 @@ struct GlobalCompanionPrototypeRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
-        // The cover must outlive the carousel, profile and chat that opened it.
+        // The space must outlive the carousel, profile and chat that opened it.
         .modifier(StorySpacePresenter(runtime: runtime))
         .environment(\.catalogAvatarFiles, derived.catalogAvatarFiles)
         .preferredColorScheme(.dark)
@@ -438,6 +438,9 @@ struct GlobalCompanionPrototypeRootView: View {
             guard isDiscoverVisible, !runtime.isLoadingPublicCompanions,
                   let rotation = runtime.discoverFeed?.rotation, rotation.endsAt <= .now else { return }
             await runtime.loadPublicCompanions(using: dependencies.creatorCompanionService)
+        }
+        .onChange(of: runtime.presentedSpace?.id) { _, id in
+            if id == nil { openProactiveConversation() }
         }
         .onChange(of: showWelcomeGift) { _, isShown in
             if !isShown { openProactiveConversation() }
@@ -861,7 +864,7 @@ struct GlobalCompanionPrototypeRootView: View {
     }
 
     private func openProactiveConversation() {
-        guard !showWelcomeGift, let route = proactiveInbox.pendingRoute,
+        guard runtime.presentedSpace == nil, !showWelcomeGift, let route = proactiveInbox.pendingRoute,
               route.account == BackendAuth.sessionUserID else { return }
         discoverAttribution = nil
         activeTab = .chatlist
@@ -1273,19 +1276,27 @@ private final class VeloraRuntimeState {
     private var container: DependencyContainer?
     private var modelContext: ModelContext?
     private let appEntitlements = AppEntitlements.shared
-    var presentedSpace: StorySpaceDestination?
+    private(set) var presentedSpace: StorySpaceDestination?
 
     func openSpace(_ companion: CompanionProfile, account: String, entry: SharedStoryPilot.Entry) {
         let pilot = SharedStoryPilot.shared
         guard presentedSpace == nil, pilot.canPlay(companion, account: account) else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         pilot.open(companion, account: account, entry: entry)
         presentedSpace = StorySpaceDestination(account: account, companion: companion)
     }
 
+    // A late close from an older view must never pop a newly opened space.
+    func closeSpace(id: UUID) {
+        guard presentedSpace?.id == id else { return }
+        presentedSpace = nil
+        stopSpeaking()
+    }
+
     // Preference hydration can happen after the correct session is already active.
     func reconcileSpaceOwner() {
-        if let owner = presentedSpace?.account, !AccountLocalCache.isStillCurrent(owner) {
-            presentedSpace = nil
+        if let route = presentedSpace, !AccountLocalCache.isStillCurrent(route.account) {
+            closeSpace(id: route.id)
         }
     }
 
@@ -6097,15 +6108,32 @@ private struct StorySpaceDestination: Identifiable {
     let companion: CompanionProfile
 }
 
+/// Own the presentation in the root hierarchy. A paged TabView, account
+/// refresh or UIKit modal dismissal cannot write nil back into this route.
 private struct StorySpacePresenter: ViewModifier {
-    @Bindable var runtime: VeloraRuntimeState
+    let runtime: VeloraRuntimeState
 
     func body(content: Content) -> some View {
-        content.fullScreenCover(item: $runtime.presentedSpace) { destination in
-            StorySpaceHost(account: destination.account, companion: destination.companion, runtime: runtime)
+        let route = runtime.presentedSpace
+        ZStack {
+            content
+                .allowsHitTesting(route == nil)
+                .accessibilityHidden(route != nil)
+            if let route {
+                StorySpaceHost(account: route.account, companion: route.companion, runtime: runtime,
+                               close: { runtime.closeSpace(id: route.id) })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.ignoresSafeArea())
+                    .accessibilityAction(.escape) { runtime.closeSpace(id: route.id) }
+                    .id(route.id)
+                    .zIndex(1)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
-            runtime.presentedSpace = nil
+            runtime.reconcileSpaceOwner()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .didEnterGuestLocal)) { _ in
+            runtime.reconcileSpaceOwner()
         }
     }
 }
@@ -6116,7 +6144,7 @@ private struct StorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @Environment(\.catalogAvatarFiles) private var files
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var pilot = SharedStoryPilot.shared
     @State private var showEnergyStore = false
     @State private var showVoiceCall = false
@@ -6151,7 +6179,7 @@ private struct StorySpaceHost: View {
             VStack(spacing: 16) {
                 Text("This scene could not be opened.")
                     .font(.headline)
-                Button("Close") { dismiss() }
+                Button("Close", action: close)
                     .buttonStyle(.borderedProminent)
             }
             .foregroundStyle(.white)
@@ -6186,7 +6214,7 @@ private struct StorySpaceHost: View {
                 await voiceCache.speak(text, live: live, companion: companion, runtime: runtime)
             }, prefetch: { text in
                 await voiceCache.prefetch(text, companion: companion, runtime: runtime)
-            }, callPresented: $showVoiceCall)
+            }, callPresented: $showVoiceCall, close: close)
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear { runtime.outOfEnergyAlertInSpace = false }

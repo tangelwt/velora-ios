@@ -54,7 +54,7 @@ struct FlagshipFixture: App {
                                 stayedInitially: screen.contains("Private"),
                                 commit: { _, _, _ in }, advanceScene: { _, _ in }, reply: { _, _, _, _ in nil },
                                 speak: { _, _ in true },
-                                callPresented: .constant(false))
+                                callPresented: .constant(false), close: {})
             }
         }
         .modelContainer(store)
@@ -89,8 +89,20 @@ private struct SpaceRefreshFixture: View {
                 guard let id = runtime.presentedSpace?.id, runtime.outOfEnergyAlertInSpace else { return }
                 replaced = true
                 runtime.reconcileSpaceOwner()
-                try? await Task.sleep(for: .seconds(2))
+                // Simulate same-namespace hydration and a second tap. Wait
+                // longer than a full carousel rotation, not just one frame.
+                NotificationCenter.default.post(name: .didEnterGuestLocal, object: nil)
+                runtime.openSpace(profile, account: AccountLocalCache.localNamespaceID, entry: .chat)
+                try? await Task.sleep(for: .seconds(6))
                 guard runtime.presentedSpace?.id == id, runtime.outOfEnergyAlertInSpace else { return }
+                runtime.closeSpace(id: id)
+                try? await Task.sleep(for: .milliseconds(500))
+                guard runtime.presentedSpace == nil, !runtime.outOfEnergyAlertInSpace else { return }
+                runtime.openSpace(profile, account: AccountLocalCache.localNamespaceID, entry: .chat)
+                runtime.closeSpace(id: id)
+                try? await Task.sleep(for: .seconds(1))
+                guard let second = runtime.presentedSpace, second.id != id,
+                      second.companion.flagship == .vivienne, runtime.outOfEnergyAlertInSpace else { return }
                 try? Data("ok".utf8).write(to: URL.documentsDirectory.appendingPathComponent("space-refresh-ok"))
             }
         }

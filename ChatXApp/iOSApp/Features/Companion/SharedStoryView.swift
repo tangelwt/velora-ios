@@ -24,7 +24,7 @@ struct SharedStoryView: View {
     var prefetch: @MainActor (String) async -> Void = { _ in }
     @Binding var callPresented: Bool
 
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -162,7 +162,7 @@ struct SharedStoryView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { media.playTap(); dismiss() } label: {
+            Button { media.playTap(); close() } label: {
                 Image(systemName: "chevron.backward").glassCircleButton()
             }
             .accessibilityLabel("Back")
