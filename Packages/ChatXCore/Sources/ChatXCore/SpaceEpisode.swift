@@ -1131,12 +1131,22 @@ public struct SpaceEpisodeList: Decodable, Sendable {
 
         init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
-            items = (try? box.decodeIfPresent([LossySummary].self, forKey: .items)) ?? nil
-                ?? ((try? box.decodeIfPresent([LossySummary].self, forKey: .episodes)) ?? nil)
-                ?? []
-            nextCursor = (try? box.decodeIfPresent(String.self, forKey: .nextCursor)) ?? nil
-                ?? ((try? box.decodeIfPresent(String.self, forKey: .next_cursor)) ?? nil)
-                ?? ((try? box.decodeIfPresent(String.self, forKey: .cursor)) ?? nil)
+            var decodedItems: [LossySummary] = []
+            for key in [CodingKeys.items, .episodes] {
+                if let decoded = try? box.decodeIfPresent([LossySummary].self, forKey: key) {
+                    decodedItems = decoded
+                    break
+                }
+            }
+            items = decodedItems
+            var decodedCursor: String? = nil
+            for key in [CodingKeys.nextCursor, .next_cursor, .cursor] {
+                if let value = try? box.decodeIfPresent(String.self, forKey: key) {
+                    decodedCursor = value
+                    break
+                }
+            }
+            nextCursor = decodedCursor
         }
     }
 
