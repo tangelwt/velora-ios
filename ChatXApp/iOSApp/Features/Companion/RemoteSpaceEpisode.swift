@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import SwiftData
+import Observation
 import SwiftUI
 import ChatXCore
 import ChatXNetworking
@@ -594,5 +595,140 @@ struct RemoteSpaceEpisodeSection: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+// MARK: - Continuing stories
+
+/// Picks are resolved on sheet dismissal, before handing control to the root presenter.
+struct SpaceSeriesLink {
+    let account: String
+    let current: String?
+    let select: @MainActor (SpaceEpisodeSummary?) -> Void
+}
+
+@MainActor @Observable
+final class SpaceDirectory {
+    var showing = false
+    private(set) var shelf: SpaceSeries?
+    private(set) var failed = false
+    private(set) var loading = false
+    private var selection: SpaceEpisodeSummary?
+    private var choseOpening = false
+    private var request = UUID()
+
+    func invalidate() {
+        request = UUID()
+        shelf = nil
+        failed = false
+        loading = false
+    }
+
+    func load(role: FlagshipRole, account: String) async {
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        let token = UUID()
+        request = token
+        loading = true
+        failed = false
+        defer { if request == token { loading = false } }
+        let published = try? await SpaceEpisodeService.shared.allEpisodes(role: role)
+        guard !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
+        failed = published == nil
+        shelf = SharedStoryPilot.shared.series(role: role, account: account, published: published ?? [])
+    }
+
+    func choose(_ summary: SpaceEpisodeSummary?) {
+        selection = summary
+        choseOpening = summary == nil
+        showing = false
+    }
+
+    func dismissed(_ link: SpaceSeriesLink) {
+        defer { selection = nil; choseOpening = false }
+        guard (selection != nil || choseOpening), AccountLocalCache.isStillCurrent(link.account) else { return }
+        link.select(selection)
+    }
+}
+
+struct SpaceDirectorySheet: View {
+    let directory: SpaceDirectory
+    let role: FlagshipRole
+    let link: SpaceSeriesLink
+    let inPlayer: Bool
+    @Environment(\.locale) private var locale
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    row(role.script.title, summary: nil, done: SharedStoryPilot.shared.hasFinished(role, account: link.account))
+                    if let shelf = directory.shelf {
+                        ForEach(shelf.episodes) { item in
+                            row(item.summary.title.text(chinese: zh), summary: item.summary,
+                                done: item.status == .finished, reading: item.status != .unread)
+                        }
+                    }
+                    if directory.loading {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if directory.failed {
+                        Text(zh ? "暂时无法更新目录，下拉重试。" : "Couldn’t update stories. Pull to retry.")
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(zh ? "持续更新" : "Ongoing series")
+                } footer: {
+                    Text(zh ? "下次从伙伴页点她的大图，就能接着看。新故事也会出现在这里。"
+                            : "Tap her banner in Companions to pick up where you left off. New stories appear here too.")
+                }
+            }
+            .navigationTitle(zh ? "故事目录" : "Stories")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(zh ? "关闭" : "Close") { directory.showing = false }
+                }
+            }
+            .refreshable { await directory.load(role: role, account: link.account) }
+            .task { await directory.load(role: role, account: link.account) }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func row(_ title: String, summary: SpaceEpisodeSummary?, done: Bool, reading: Bool = false) -> some View {
+        let current = inPlayer && link.current == summary?.episodeId
+        let started = summary == nil ? SharedStoryPilot.shared.openingStarted(role, account: link.account) : reading
+        let label = current ? (zh ? "当前" : "Here") : done ? (zh ? "已看完" : "Finished")
+            : started ? (zh ? "继续" : "Resume") : (zh ? "未读" : "Unread")
+        return Button {
+            if current { directory.showing = false }
+            else { directory.choose(summary) }
+        } label: {
+            HStack {
+                Image(systemName: done ? "checkmark.circle" : "play.circle")
+                Text(title).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                Spacer()
+                Text(label).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension PreparedRemoteEpisode {
+    /// No voice, progress mutation or analytics during banner display.
+    static func banner(_ summary: SpaceEpisodeSummary) async throws -> UIImage? {
+        let service = SpaceEpisodeService.shared
+        let episode = try await service.episode(id: summary.episodeId, version: summary.version)
+        guard !Task.isCancelled, episode.episodeId == summary.episodeId,
+              episode.version == summary.version, episode.flagshipRole == summary.flagshipRole,
+              let asset = episode.asset(episode.startNode?.backgroundAssetId), downloadable(asset)
+        else { return nil }
+        let url = try await service.downloadAsset(episode: episode, asset: asset)
+        try Task.checkCancellation()
+        return await PublicAvatarImageCache.shared.portrait(for: url)
     }
 }

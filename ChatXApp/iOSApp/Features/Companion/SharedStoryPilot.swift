@@ -57,6 +57,23 @@ final class SharedStoryPilot {
         return state.spaceVersion == StorySpaceAct.currentVersion && state.story.completedAt != nil
     }
 
+    func openingStarted(_ role: FlagshipRole, account: String) -> Bool {
+        let current = state(for: account, role: role)
+        return current.spaceVersion == StorySpaceAct.currentVersion && current.story.startedAt != nil
+    }
+
+    func series(role: FlagshipRole, account: String, published: [SpaceEpisodeSummary]) -> SpaceSeries {
+        let current = state(for: account, role: role)
+        let finished = current.spaceVersion == StorySpaceAct.currentVersion && current.story.completedAt != nil
+        return SpaceSeries(role: role, openingFinished: finished, line: current.relationship ?? .init(),
+                           published: published) { summary in
+            guard let progress = RemoteSpaceEpisodeProgressStore.load(
+                account: account, role: role, summary: summary) else { return .unread }
+            if progress.isCompleted { return .finished }
+            return summary.layout.resume ? .reading(progress.updatedAt) : .unread
+        }
+    }
+
     func open(_ companion: CompanionProfile, account: String, entry: Entry) {
         guard let role = companion.flagship, canPlay(companion, account: account) else { return }
         observe(companion, account: account)
