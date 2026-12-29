@@ -98,13 +98,19 @@ enum VeloraAnalytics {
         case branch = "act1_branch"
         case completed = "act2_completed"
         case followUp = "echo_followup"
-        case returned = "return_7d"
+        case returned = "revisit_1_7d"
     }
 
     static func story(_ role: FlagshipRole, _ event: StoryEvent, _ fields: [String: Any] = [:]) {
         var parameters = fields
         parameters["character"] = role.rawValue
         log(role.storyID + "_" + event.rawValue, parameters)
+    }
+
+    // A page revisit is not a D7 conversation. No user text or memory values.
+    static func relationship(_ event: SpaceRelationship.Event?) {
+        guard let event else { return }
+        log(event.rawValue, ["character": "vivienne", "pilot": "bar_key_monday_v1"])
     }
 
     // MARK: - Media Generation

@@ -331,6 +331,7 @@ enum RemoteSpaceEpisodeMemory {
         guard AccountLocalCache.isStillCurrent(account),
               let role = episode.flagshipRole,
               let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return }
+        let isKey = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId) == .key
         var entries: [(UUID, CompanionMemory)] = []
         for choice in progress.choices {
             guard let marker = choice.memory, !marker.isEmpty,
@@ -340,8 +341,15 @@ enum RemoteSpaceEpisodeMemory {
                           ?? progress.choiceSubjectText
                           ?? episode.choiceSubject.text(chinese: chinese)),
                       value: sanitizedValue(marker)) else { continue }
-            entries.append((memoryID(account: account, role: role, episode: episode,
-                                     purpose: "choice.\(choice.nodeId).\(choice.optionId)"), memory))
+            if isKey && choice.nodeId == "signal" {
+                // Only change the shared fact on completion, not during an unfinished replay.
+                if progress.isCompleted {
+                    entries.append((SharedStoryPilot.shared.keyID(account), memory))
+                }
+            } else {
+                entries.append((memoryID(account: account, role: role, episode: episode,
+                                         purpose: "choice.\(choice.nodeId).\(choice.optionId)"), memory))
+            }
         }
         if progress.isCompleted {
             let subject = sanitized(progress.choiceSubjectText
@@ -350,7 +358,8 @@ enum RemoteSpaceEpisodeMemory {
             // (memory marker / authored value), each once. Choices
             // marked do-not-save never leak in via their selected
             // text, and an all-do-not-save run writes no summary.
-            if let summary = progress.completionSummary,
+            // The old key must have one deletable record, not a second copy in a summary.
+            if !isKey, let summary = progress.completionSummary,
                let memory = CompanionMemory(kind: .choice, subject: subject,
                                             value: sanitizedValue(summary)) {
                 entries.append((memoryID(account: account, role: role, episode: episode,
@@ -388,6 +397,13 @@ enum RemoteSpaceEpisodeMemory {
         } catch {
             context.rollback()
         }
+    }
+
+    static func keyReference(account: String, episode: SpaceEpisode, progress: SpaceEpisodeProgress) -> UUID? {
+        guard episode.flagshipRole == .vivienne, episode.episodeId == SpaceRelationship.Chapter.key.rawValue,
+              progress.isCompleted, let choice = progress.choices.last(where: { $0.nodeId == "signal" }),
+              let value = choice.memory, SpaceRelationship.Place(value: value) != nil else { return nil }
+        return SharedStoryPilot.shared.keyID(account)
     }
 
     private static func sanitized(_ subject: String) -> String {
@@ -432,20 +448,30 @@ struct RemoteSpaceEpisodeSection: View {
     let companion: CompanionProfile
     let account: String
     var bottomPadding: CGFloat = 0
+    var inChat = false
+    @State private var pilot = SharedStoryPilot.shared
     let makeHost: (SpaceEpisodeSummary, String) -> AnyView
 
     @State private var summaries: [SpaceEpisodeSummary] = []
     @State private var selected: SpaceEpisodeSummary?
     @State private var tick = 0
 
-    private var zh: Bool { Locale.current.language.languageCode?.identifier == "zh" }
+    @Environment(\.locale) private var locale
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let role = companion.flagship, !summaries.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(summaries.indices, id: \.self) { index in
-                        row(summaries[index], role: role, latest: index == 0)
+                    ForEach(summaries) { summary in
+                        if let chapter = SpaceRelationship.Chapter(role: role, episodeID: summary.episodeId) {
+                            if pilot.visible(chapter, account: account, chat: inChat) {
+                                row(summary, role: role, latest: true, chapter: chapter)
+                            }
+                        } else if !inChat || role != .vivienne {
+                            // Keep the rest of her catalogue on the profile.
+                            row(summary, role: role, latest: summary.id == summaries.first?.id)
+                        }
                     }
                 }
                 .padding(.bottom, bottomPadding)
@@ -482,11 +508,14 @@ struct RemoteSpaceEpisodeSection: View {
     }
 
     @ViewBuilder
-    private func row(_ summary: SpaceEpisodeSummary, role: FlagshipRole, latest: Bool) -> some View {
+    private func row(_ summary: SpaceEpisodeSummary, role: FlagshipRole, latest: Bool, chapter: SpaceRelationship.Chapter? = nil) -> some View {
         let progress = RemoteSpaceEpisodeProgressStore.load(
             account: account, role: role, summary: summary)
+        let invitation = progress == nil
+            ? pilot.invitation(chapter, companion: companion, account: account, zh: zh) : nil
         HStack(spacing: 8) {
             Button {
+                guard AccountLocalCache.isStillCurrent(account) else { return }
                 selected = summary
             } label: {
                 // Same shape as the existing space invitation button:
@@ -494,9 +523,9 @@ struct RemoteSpaceEpisodeSection: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(summary.title.text(chinese: zh))
                         .font(latest ? .subheadline.bold() : .subheadline)
-                    Text(summary.invitation.text(chinese: zh))
+                    Text(invitation ?? summary.invitation.text(chinese: zh))
                         .font(.footnote)
-                        .lineLimit(2)
+                        .lineLimit(chapter == nil ? 2 : 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -504,6 +533,13 @@ struct RemoteSpaceEpisodeSection: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier(role.screenID + ".remoteEpisode." + summary.episodeId)
 
+            if inChat, let chapter {
+                Button(zh ? "以后再说" : "Maybe later") {
+                    pilot.updateLine(account: account) { $0.decline(chapter) }
+                }
+                .font(.footnote)
+                .buttonStyle(.plain)
+            }
             if let progress {
                 VStack(spacing: 6) {
                     Image(systemName: progress.isCompleted

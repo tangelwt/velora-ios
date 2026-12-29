@@ -12,6 +12,7 @@ final class SharedStoryPilot {
     private struct State: Codable {
         var story: SharedStory
         var visit: SharedStoryVisit?
+        var relationship: SpaceRelationship?
         var spaceNode: String?
         var spaceVersion: Int?
         var replyID: String?
@@ -128,6 +129,11 @@ final class SharedStoryPilot {
             guard current.story.completedAt == nil else { return }
             guard current.story.finishSpace(at: .now) else { throw SaveError.unavailable }
             try deliver()
+            if role == .vivienne {
+                var line = current.relationship ?? SpaceRelationship()
+                VeloraAnalytics.relationship(line.finishOpening(at: .now))
+                current.relationship = line
+            }
             VeloraAnalytics.story(role, .completed, ["branch": current.replyID ?? "unknown"])
         } else { throw SaveError.unavailable }
         save(current, role: role)
@@ -148,10 +154,68 @@ final class SharedStoryPilot {
         return memoryRow(id, companion: companion).map { CompanionMemory(storedText: $0.text) }
     }
 
+    func visible(_ chapter: SpaceRelationship.Chapter, account: String, chat: Bool) -> Bool {
+        guard AccountLocalCache.isStillCurrent(account) else { return false }
+        let current = state(for: account, role: .vivienne)
+        return (current.relationship ?? SpaceRelationship()).available(
+            chapter, openingComplete: current.spaceVersion == StorySpaceAct.currentVersion &&
+                current.story.completedAt != nil, chat: chat)
+    }
+
+    func updateLine(account: String, _ change: (inout SpaceRelationship) -> SpaceRelationship.Event?) {
+        guard AccountLocalCache.isStillCurrent(account) else { return }
+        var current = state(for: account, role: .vivienne)
+        guard current.spaceVersion == StorySpaceAct.currentVersion, current.story.completedAt != nil else { return }
+        var line = current.relationship ?? SpaceRelationship()
+        let event = change(&line)
+        guard current.relationship != line else { return }
+        current.relationship = line
+        save(current, role: .vivienne)
+        VeloraAnalytics.relationship(event)
+    }
+
+    private func keyMemory(_ id: UUID?, companion: CompanionProfile) -> CompanionMemory? {
+        guard let id, companion.flagship == .vivienne,
+              let namespace = AccountLocalCache.memoryNamespace(for: companion),
+              !CompanionMemorySync.shared.wasDeleted(id, namespace: namespace),
+              let row = memoryRow(id, companion: companion) else { return nil }
+        return CompanionMemory(storedText: row.text)
+    }
+
+    func keyID(_ account: String) -> UUID {
+        memoryID("space2.oldKey", account: account, role: .vivienne)
+    }
+
+    func invitation(_ chapter: SpaceRelationship.Chapter?, companion: CompanionProfile,
+                    account: String, zh: Bool) -> String? {
+        guard let chapter, AccountLocalCache.isStillCurrent(account), companion.flagship == .vivienne,
+              let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return nil }
+        _ = CompanionMemorySync.shared.revision(namespace)
+        let current = state(for: account, role: .vivienne)
+        switch chapter {
+        case .key:
+            guard !CompanionMemorySync.shared.wasDeleted(current.story.signalID, namespace: namespace),
+                  let signal = signal(for: account, companion: companion), signal.kind == .signal else { return nil }
+            let action = FlagshipRole.vivienne.spaceAct?.legacySignalAction(signal.value)
+            return SpaceRelationship.keyInvitation(signal: action, zh: zh)
+        case .monday:
+            guard let memory = keyMemory(current.relationship?.keyMemoryID, companion: companion),
+                  memory.kind == .choice else { return nil }
+            return SpaceRelationship.Place(value: memory.value)?.invitation(zh: zh)
+        }
+    }
+
     func takeEcho(for text: String, companion: CompanionProfile, account: String?) -> String? {
         guard let role = companion.flagship, let account, canPlay(companion, account: account) else { return nil }
         var state = state(for: account, role: role)
         guard state.story.completedAt != nil else { return nil }
+        if role == .vivienne, var line = state.relationship,
+           let (event, answer) = line.echo(text, memory: keyMemory(line.keyMemoryID, companion: companion), at: .now) {
+            state.relationship = line
+            save(state, role: role)
+            VeloraAnalytics.relationship(event)
+            return answer
+        }
         let memories = state.story.memoryIDs.reduce(into: [UUID: CompanionMemory]()) { result, id in
             if let row = memoryRow(id, companion: companion) { result[id] = CompanionMemory(storedText: row.text) }
         }
@@ -177,8 +241,11 @@ final class SharedStoryPilot {
     func storyMemoryIDs(companion: CompanionProfile) -> Set<UUID> {
         guard let role = companion.flagship else { return [] }
         let account = AccountLocalCache.localNamespaceID
-        return state(for: account, role: role).story.memoryIDs
-            .union(newStory(account: account, role: role).memoryIDs)
+        let current = state(for: account, role: role)
+        var ids = current.story.memoryIDs.union(newStory(account: account, role: role).memoryIDs)
+        // The exact key choice belongs to a controlled callback, not every LLM prompt.
+        if role == .vivienne { ids.insert(keyID(account)) }
+        return ids
     }
 
     private func state(for account: String, role: FlagshipRole) -> State {
@@ -232,7 +299,7 @@ final class SharedStoryPilot {
     // The guest-local namespace is identical on every phone. Translate both
     // generations of story IDs before the first upload, including old saves.
     func guestMemoryMap(target: String) -> [UUID: UUID] {
-        var map: [UUID: UUID] = [:]
+        var map = [keyID(AccountLocalCache.guestLocalID): keyID(target)]
         for role in FlagshipRole.allCases {
             for version in ["", "space2"] {
                 let old = newStory(account: AccountLocalCache.guestLocalID, role: role, revision: version)
@@ -255,6 +322,7 @@ final class SharedStoryPilot {
                       var save = try? JSONDecoder().decode(State.self, from: data),
                       save.story.memoryIDs.contains(where: { ids[$0] != nil }) else { continue }
                 save.story.rekeyMemories(ids)
+                save.relationship?.rekey(ids)
                 if let bytes = try? JSONEncoder().encode(save) {
                     defaults.set(bytes, forKey: key)
                     revision += 1
