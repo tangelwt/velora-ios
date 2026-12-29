@@ -59,6 +59,7 @@ struct SharedStoryView: View {
     @State private var speaking = false
     @State private var stepping = false
     @State private var choiceIndex: Int? = 0
+    @State private var swayOffset: CGFloat = 0
     @State private var freeRound = 0
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -156,6 +157,7 @@ struct SharedStoryView: View {
         .accessibilityIdentifier(role.screenID + ".story")
         .task(id: node.id) { await present(node) }
         .task(id: node.id) { await prefetchFixedVoices(for: node) }
+        .task(id: node.id) { await swayHint() }
         .task(id: pending?.id) {
             if let pending { await respond(to: pending) }
         }
@@ -218,6 +220,7 @@ struct SharedStoryView: View {
             StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork)
             LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 6) {
+                Spacer(minLength: 0)
                 HStack {
                     Text(role == .sua ? act.title.text(chinese: zh) : role.rawValue.capitalized)
                         .font(.title3.weight(.semibold))
@@ -240,10 +243,16 @@ struct SharedStoryView: View {
                     .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(.white.opacity(0.22), lineWidth: 1))
+                    // Hug the text up to the cap: a plain maxHeight frame
+                    // expands to 188 and left an invisible gap that pushed
+                    // the name/intro into the middle of the card, detached
+                    // from the question box below it.
                     .frame(maxHeight: 188, alignment: .bottom)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(quote)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .padding(14)
         }
         .frame(maxWidth: .infinity)
@@ -286,6 +295,7 @@ struct SharedStoryView: View {
             }
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.paging)
+            .offset(x: swayOffset)
             .scrollPosition(id: $choiceIndex)
             .frame(height: 64)
             .id(node.id)
@@ -299,6 +309,25 @@ struct SharedStoryView: View {
             }
         }
         .buttonStyle(.plain)
+        }
+    }
+
+    /// Every question sways its options twice so it is obvious they can
+    /// be swiped sideways. Reduce Motion keeps the static hint text only.
+    private func swayHint() async {
+        swayOffset = 0
+        guard showsOptions, !reduced else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(450))
+            for _ in 0..<2 {
+                withAnimation(.easeInOut(duration: 0.32)) { swayOffset = -9 }
+                try await Task.sleep(for: .milliseconds(320))
+                withAnimation(.easeInOut(duration: 0.32)) { swayOffset = 9 }
+                try await Task.sleep(for: .milliseconds(320))
+            }
+            withAnimation(.easeInOut(duration: 0.32)) { swayOffset = 0 }
+        } catch {
+            swayOffset = 0
         }
     }
 
