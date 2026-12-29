@@ -157,9 +157,9 @@ final class PreparedRemoteEpisode {
         func reference(_ assetId: String?) -> String? {
             guard let assetId, let asset = episode.asset(assetId) else { return nil }
             if let file = files[assetId] { return file.path }
-            if let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: GatewayBaseURL.current) {
-                return resolved.absoluteString
-            }
+            // Only intentionally streamed large files may bypass prefetch.
+            // Never retry a failed integrity check as an unverified URL.
+            guard (asset.bytes ?? 0) > 32 * 1024 * 1024 else { return nil }
             return SpaceEpisode.assetEndpointURL(
                 baseURL: GatewayBaseURL.current, episodeId: episode.episodeId,
                 assetId: assetId, version: episode.version)?.absoluteString

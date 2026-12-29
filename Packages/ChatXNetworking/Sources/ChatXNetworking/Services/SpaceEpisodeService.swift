@@ -10,11 +10,8 @@ public enum SpaceEpisodeServiceError: Error, Sendable {
 
 /// Read-only client for published remote space episodes.
 ///
-/// The app never holds studio credentials: requests carry the normal
-/// account session when signed in and nothing when signed out. Every
-/// failure is the caller's cue to keep the bundled acts — this service
-/// throws instead of inventing content, and serves its disk cache when
-/// the network is gone so a downloaded episode stays playable offline.
+/// Public catalogue requests omit account credentials. Use verified
+/// local assets offline, but never treat an explicit withdrawal as offline.
 public actor SpaceEpisodeService {
     public static let shared = SpaceEpisodeService()
 
@@ -82,48 +79,31 @@ public actor SpaceEpisodeService {
         return url
     }
 
-    /// Download (or reuse) one asset, verifying size and SHA-256 when the
-    /// package declares them. Tries the package's relative `url` first,
-    /// then the canonical asset endpoint.
+    /// The gateway contract always exposes a version-pinned public asset
+    /// endpoint. Do not route account credentials to package-supplied URLs.
     public func downloadAsset(episode: SpaceEpisode, asset: SpaceEpisode.Asset) async throws -> URL {
         if let cached = cachedAssetURL(episode: episode, asset: asset) { return cached }
-        var candidates: [URL] = []
-        if let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: baseURL) {
-            candidates.append(resolved)
+        guard let url = SpaceEpisode.assetEndpointURL(
+            baseURL: baseURL, episodeId: episode.episodeId, assetId: asset.id, version: episode.version)
+        else { throw SpaceEpisodeServiceError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SpaceEpisodeServiceError.invalidResponse
         }
-        if let endpoint = SpaceEpisode.assetEndpointURL(
-            baseURL: baseURL, episodeId: episode.episodeId,
-            assetId: asset.id, version: episode.version),
-           !candidates.contains(endpoint) {
-            candidates.append(endpoint)
+        guard (200...299).contains(http.statusCode) else {
+            throw SpaceEpisodeServiceError.server(status: http.statusCode)
         }
-        var lastError: Error = SpaceEpisodeServiceError.invalidResponse
-        for url in candidates {
-            do {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 60
-                BackendAuth.attach(to: &request)
-                let (data, response) = try await session.data(for: request)
-                guard let http = response as? HTTPURLResponse else {
-                    throw SpaceEpisodeServiceError.invalidResponse
-                }
-                guard (200...299).contains(http.statusCode) else {
-                    throw SpaceEpisodeServiceError.server(status: http.statusCode)
-                }
-                guard verify(data: data, asset: asset) else {
-                    throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: asset.id)
-                }
-                let destination = assetFileURL(episode: episode, asset: asset)
-                try FileManager.default.createDirectory(
-                    at: destination.deletingLastPathComponent(),
-                    withIntermediateDirectories: true)
-                try data.write(to: destination, options: .atomic)
-                return destination
-            } catch {
-                lastError = error
-            }
+        guard verify(data: data, asset: asset) else {
+            throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: asset.id)
         }
-        throw lastError
+        let destination = assetFileURL(episode: episode, asset: asset)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        return destination
     }
 
     // MARK: - Internals
@@ -145,7 +125,8 @@ public actor SpaceEpisodeService {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        BackendAuth.attach(to: &request)
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         if cachedBody != nil, let etag = try? String(contentsOf: etagURL, encoding: .utf8),
            !etag.isEmpty {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
@@ -156,6 +137,10 @@ public actor SpaceEpisodeService {
                 throw SpaceEpisodeServiceError.invalidResponse
             }
             if http.statusCode == 304, let cachedBody { return cachedBody }
+            if [401, 403, 404, 410].contains(http.statusCode) {
+                try? FileManager.default.removeItem(at: bodyURL)
+                try? FileManager.default.removeItem(at: etagURL)
+            }
             guard (200...299).contains(http.statusCode) else {
                 throw SpaceEpisodeServiceError.server(status: http.statusCode)
             }
@@ -167,8 +152,9 @@ public actor SpaceEpisodeService {
                 try? FileManager.default.removeItem(at: etagURL)
             }
             return data
-        } catch {
-            if let cachedBody { return cachedBody }
+        } catch let error as URLError {
+            if [.notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotConnectToHost,
+                .cannotFindHost, .dnsLookupFailed].contains(error.code), let cachedBody { return cachedBody }
             throw error
         }
     }
