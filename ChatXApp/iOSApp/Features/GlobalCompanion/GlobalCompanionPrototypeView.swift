@@ -6231,16 +6231,10 @@ private struct RemoteStorySpaceHost: View {
             if let role = companion.flagship, let prepared, let initial {
                 space(role, prepared: prepared, initial: initial)
             } else {
-                VStack(spacing: 16) {
-                    ProgressView().tint(.white)
-                    Text(episode.title.text(chinese: zh))
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.ignoresSafeArea())
-                .task { await prepare() }
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.ignoresSafeArea())
+                    .task { await prepare() }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }

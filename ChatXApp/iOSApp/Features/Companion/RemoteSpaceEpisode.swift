@@ -367,21 +367,14 @@ struct RemoteSpaceEpisodeSection: View {
             Button {
                 selected = SelectedEpisode(episode: episode)
             } label: {
+                // Same shape as the existing space invitation button:
+                // title over invitation copy, bordered, full width.
                 VStack(alignment: .leading, spacing: 5) {
-                    if latest {
-                        Text(zh ? "新篇章" : "New episode")
-                            .font(.caption.bold())
-                    }
                     Text(episode.title.text(chinese: zh))
                         .font(latest ? .subheadline.bold() : .subheadline)
-                    Text(episode.hook.text(chinese: zh))
+                    Text(episode.invitation.text(chinese: zh))
                         .font(.footnote)
                         .lineLimit(2)
-                    if let publishedAt = episode.publishedAt {
-                        Text(String(publishedAt.prefix(10)))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
