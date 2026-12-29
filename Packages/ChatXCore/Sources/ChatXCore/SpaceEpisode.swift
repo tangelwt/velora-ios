@@ -54,7 +54,16 @@ public struct SpaceEpisode: Codable, Sendable {
 
     public struct Layout: Codable, Sendable {
         public let theme: String?
-        public let options: Bool
+        /// Option presentation style from the package: "swipe" or "list".
+        /// Style only — it never hides the options. The player keeps the
+        /// existing swipe visuals for both styles (UI freeze: a "list"
+        /// package changes data, not the screen), so this is recorded
+        /// for the contract and deliberately not rendered differently.
+        public let optionsStyle: String
+        /// Whether options are shown at all. Separate from
+        /// `optionsStyle`: the gateway sends a style string, and only a
+        /// legacy boolean/string "hide" shape turns options off.
+        public let showsOptions: Bool
         public let composer: Bool
         public let call: Bool
         public let autoVoice: Bool
@@ -64,11 +73,13 @@ public struct SpaceEpisode: Codable, Sendable {
         /// array hides them, otherwise these exact lines are offered.
         public let endingSuggestions: [LocalizedText]?
 
-        public init(theme: String? = nil, options: Bool = true, composer: Bool = true,
+        public init(theme: String? = nil, optionsStyle: String = "swipe",
+                    showsOptions: Bool = true, composer: Bool = true,
                     call: Bool = true, autoVoice: Bool = true, sfx: Bool = true,
                     resume: Bool = true, endingSuggestions: [LocalizedText]? = nil) {
             self.theme = theme
-            self.options = options
+            self.optionsStyle = optionsStyle
+            self.showsOptions = showsOptions
             self.composer = composer
             self.call = call
             self.autoVoice = autoVoice
@@ -84,7 +95,21 @@ public struct SpaceEpisode: Codable, Sendable {
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             theme = Self.decodeTheme(box)
-            options = Self.decodeFlag(box, .options) ?? true
+            // Gateway contract: layout.options is the style string
+            // "swipe" | "list", not a visibility flag. Decoding it as a
+            // Bool dropped every option row for published packages.
+            if let style = try? box.decodeIfPresent(String.self, forKey: .options) {
+                switch style.lowercased() {
+                case "list": optionsStyle = "list"; showsOptions = true
+                case "swipe": optionsStyle = "swipe"; showsOptions = true
+                case "hide", "hidden", "off", "none", "false":
+                    optionsStyle = "swipe"; showsOptions = false
+                default: optionsStyle = "swipe"; showsOptions = true
+                }
+            } else {
+                optionsStyle = "swipe"
+                showsOptions = Self.decodeFlag(box, .options) ?? true
+            }
             composer = Self.decodeFlag(box, .composer) ?? true
             call = Self.decodeFlag(box, .call) ?? true
             autoVoice = Self.decodeFlag(box, .autoVoice) ?? true
@@ -96,7 +121,7 @@ public struct SpaceEpisode: Codable, Sendable {
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(theme, forKey: .theme)
-            try box.encode(options, forKey: .options)
+            try box.encode(showsOptions ? optionsStyle : "hide", forKey: .options)
             try box.encode(composer, forKey: .composer)
             try box.encode(call, forKey: .call)
             try box.encode(autoVoice, forKey: .autoVoice)
@@ -149,18 +174,51 @@ public struct SpaceEpisode: Codable, Sendable {
     }
 
     public struct Mix: Codable, Sendable {
-        public let musicAssetId: String?
-        public let volume: Double?
-        /// Fraction of `volume` kept under her voice (0...1).
-        public let duck: Double?
+        /// Package sound-effect asset ids, keyed by moment. Played only
+        /// when `layout.sfx` is on; a missing slot keeps the bundled
+        /// sound for that moment.
+        public struct SFX: Codable, Sendable, Equatable {
+            public let enter: String?
+            public let choice: String?
+            public let tap: String?
+            public let knock: String?
 
-        private enum CodingKeys: String, CodingKey { case musicAssetId, volume, duck, duckRatio }
+            public init(enter: String? = nil, choice: String? = nil,
+                        tap: String? = nil, knock: String? = nil) {
+                self.enter = enter
+                self.choice = choice
+                self.tap = tap
+                self.knock = knock
+            }
+
+            public var byMoment: [String: String] {
+                var result: [String: String] = [:]
+                if let enter, !enter.isEmpty { result["enter"] = enter }
+                if let choice, !choice.isEmpty { result["choice"] = choice }
+                if let tap, !tap.isEmpty { result["tap"] = tap }
+                if let knock, !knock.isEmpty { result["knock"] = knock }
+                return result
+            }
+        }
+
+        public let musicAssetId: String?
+        /// Bed level, normalized to 0...1. The gateway contract sends
+        /// integers 0-100 (38 means 0.38); legacy fractional values
+        /// (0.3) pass through unchanged.
+        public let volume: Double?
+        /// Fraction of `volume` kept under her voice (0...1), normalized
+        /// from the contract's 0-100 integer the same way.
+        public let duck: Double?
+        public let sfx: SFX?
+
+        private enum CodingKeys: String, CodingKey { case musicAssetId, volume, duck, duckRatio, sfx }
 
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             musicAssetId = try box.decodeIfPresent(String.self, forKey: .musicAssetId)
-            volume = Self.decodeNumber(box, .volume)
-            duck = Self.decodeNumber(box, .duck) ?? Self.decodeNumber(box, .duckRatio)
+            volume = Self.decodeLevel(box, .volume)
+            duck = Self.decodeLevel(box, .duck) ?? Self.decodeLevel(box, .duckRatio)
+            sfx = try? box.decodeIfPresent(SFX.self, forKey: .sfx) ?? nil
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -168,12 +226,24 @@ public struct SpaceEpisode: Codable, Sendable {
             try box.encodeIfPresent(musicAssetId, forKey: .musicAssetId)
             try box.encodeIfPresent(volume, forKey: .volume)
             try box.encodeIfPresent(duck, forKey: .duck)
+            try box.encodeIfPresent(sfx, forKey: .sfx)
         }
 
-        private static func decodeNumber(_ box: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Double? {
-            if let value = try? box.decodeIfPresent(Double.self, forKey: key) { return value }
-            if let word = try? box.decodeIfPresent(String.self, forKey: key) {
-                return Double(word)
+        /// Contract levels are integers 0-100. A whole number is a
+        /// percentage (38 -> 0.38, 100 -> 1); a fractional value at or
+        /// below 1 is a legacy 0...1 level and passes through.
+        static func normalizedLevel(_ value: Double) -> Double {
+            let level = (value == value.rounded() || value > 1) ? value / 100 : value
+            return min(1, max(0, level))
+        }
+
+        private static func decodeLevel(_ box: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Double? {
+            if let value = try? box.decodeIfPresent(Double.self, forKey: key) {
+                return normalizedLevel(value)
+            }
+            if let word = try? box.decodeIfPresent(String.self, forKey: key),
+               let value = Double(word) {
+                return normalizedLevel(value)
             }
             return nil
         }
@@ -208,15 +278,34 @@ public struct SpaceEpisode: Codable, Sendable {
         }
     }
 
-    /// What choosing an option should remember. Arrives as a plain string
-    /// or `{subject, value}`; either way the marker text is preserved.
+    /// What choosing an option should remember.
+    ///
+    /// Gateway contract: `memory` is "" (remember nothing) or one of
+    /// the marker kinds "choice" | "miss" | "stay" | "tomorrow". The
+    /// marker is an instruction, never memory copy — the selected
+    /// option text is what gets saved (see `recordChoice`). Legacy
+    /// shapes still decode: `{subject, value}` free text, and
+    /// `memory: true` ("remember the chosen line").
     public struct OptionMemory: Codable, Sendable, Equatable {
-        public let subject: String?
-        public let value: String
+        public static let markerKinds: Set<String> = ["choice", "miss", "stay", "tomorrow"]
 
-        public init(subject: String?, value: String) {
+        public let subject: String?
+        /// Marker kind for contract packages; free-text value for the
+        /// legacy object shape.
+        public let value: String
+        /// Legacy `memory: true`: remember the chosen line itself.
+        public let rememberChoice: Bool
+
+        public init(subject: String?, value: String, rememberChoice: Bool = false) {
             self.subject = subject
             self.value = value
+            self.rememberChoice = rememberChoice
+        }
+
+        /// The contract marker kind, when `value` is one.
+        public var markerKind: String? {
+            let kind = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return Self.markerKinds.contains(kind) ? kind : nil
         }
 
         private enum CodingKeys: String, CodingKey { case subject, value, text, memory, kind }
@@ -226,6 +315,7 @@ public struct SpaceEpisode: Codable, Sendable {
                let plain = try? single.decode(String.self) {
                 subject = nil
                 value = plain
+                rememberChoice = false
                 return
             }
             let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -233,7 +323,9 @@ public struct SpaceEpisode: Codable, Sendable {
             value = try box.decodeIfPresent(String.self, forKey: .value)
                 ?? box.decodeIfPresent(String.self, forKey: .text)
                 ?? box.decodeIfPresent(String.self, forKey: .memory)
+                ?? box.decodeIfPresent(String.self, forKey: .kind)
                 ?? ""
+            rememberChoice = false
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -276,27 +368,63 @@ public struct SpaceEpisode: Codable, Sendable {
 
     public struct Option: Codable, Sendable, Identifiable {
         public let id: String
-        public let tag: String?
+        /// Tone tag copy. Gateway contract sends `{en, zh?}`; a plain
+        /// string still decodes. Decoding it as a String dropped every
+        /// published tag.
+        public let tag: LocalizedText?
         public let text: LocalizedText
         public let reply: Reply?
+        /// Optional per-option image asset. Retained (and downloaded
+        /// with the package assets); the option row itself keeps the
+        /// existing visuals, so it is not rendered separately.
+        public let imageAssetId: String?
         /// Next node id; `nil`/empty means this choice ends the episode.
         public let next: String?
         public let memory: OptionMemory?
 
-        private enum CodingKeys: String, CodingKey { case id, tag, text, reply, next, memory }
+        /// Tag label for the option pill: English first, Chinese as the
+        /// fallback when English is empty. `nil` keeps the player's
+        /// built-in tone tag.
+        public var tagText: String? {
+            guard let tag else { return nil }
+            let en = tag.en.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !en.isEmpty { return en }
+            let zh = (tag.zh ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return zh.isEmpty ? nil : zh
+        }
+
+        /// Player action for this option. The signal markers map onto
+        /// the existing actions (stay drives `selectedStay` in the
+        /// player); "choice" and unmarked options are plain lines.
+        public var action: StorySpaceAct.Action {
+            switch memory?.markerKind {
+            case "stay": .stay
+            case "miss": .miss
+            case "tomorrow": .tomorrow
+            default: .say
+            }
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, tag, text, reply, imageAssetId, next, memory }
 
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             id = try box.decodeIfPresent(String.self, forKey: .id) ?? ""
-            tag = try? box.decodeIfPresent(String.self, forKey: .tag) ?? nil
+            tag = try? box.decodeIfPresent(LocalizedText.self, forKey: .tag) ?? nil
             text = try box.decodeIfPresent(LocalizedText.self, forKey: .text) ?? LocalizedText(en: "")
             reply = try? box.decodeIfPresent(Reply.self, forKey: .reply) ?? nil
+            imageAssetId = try? box.decodeIfPresent(String.self, forKey: .imageAssetId) ?? nil
             next = try? box.decodeIfPresent(String.self, forKey: .next) ?? nil
-            // `memory: true` means "remember this choice" with no copy.
+            // `memory: true` means "remember this choice" with no copy;
+            // `memory: ""` is the contract's "remember nothing".
             if let flag = try? box.decodeIfPresent(Bool.self, forKey: .memory) {
-                memory = flag ? OptionMemory(subject: nil, value: "") : nil
+                memory = flag ? OptionMemory(subject: nil, value: "", rememberChoice: true) : nil
+            } else if let decoded = try? box.decodeIfPresent(OptionMemory.self, forKey: .memory) {
+                let empty = decoded.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && (decoded.subject ?? "").isEmpty && !decoded.rememberChoice
+                memory = empty ? nil : decoded
             } else {
-                memory = try? box.decodeIfPresent(OptionMemory.self, forKey: .memory) ?? nil
+                memory = nil
             }
         }
 
@@ -306,6 +434,7 @@ public struct SpaceEpisode: Codable, Sendable {
             try box.encodeIfPresent(tag, forKey: .tag)
             try box.encode(text, forKey: .text)
             try box.encodeIfPresent(reply, forKey: .reply)
+            try box.encodeIfPresent(imageAssetId, forKey: .imageAssetId)
             try box.encodeIfPresent(next, forKey: .next)
             try box.encodeIfPresent(memory, forKey: .memory)
         }
@@ -323,6 +452,12 @@ public struct SpaceEpisode: Codable, Sendable {
         /// An ending has no scripted options left, or says so in `stage`.
         public var isEnding: Bool {
             options.isEmpty || stage?.lowercased() == "ending"
+        }
+
+        /// The signal question (`stage: "signal"`): its stay/miss/
+        /// tomorrow options drive the player's selectedStay semantics.
+        public var isSignal: Bool {
+            stage?.lowercased() == "signal" && !isEnding
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -407,43 +542,91 @@ public struct SpaceEpisode: Codable, Sendable {
     }
 
     public struct Voice: Codable, Sendable {
+        /// One pre-recorded English clip. `status: "pending"` (with a
+        /// null `assetId`) means the subtitle shows silently until the
+        /// clip is generated and the episode republished.
+        public struct Clip: Codable, Sendable {
+            public let id: String?
+            public let nodeId: String?
+            public let kind: String?
+            public let optionId: String?
+            public let text: String?
+            public let assetId: String?
+            public let status: String?
+
+            public var isReady: Bool {
+                status?.lowercased() == "ready" && !(assetId ?? "").isEmpty
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case id, nodeId, kind, optionId, text, assetId, audioAssetId, status
+            }
+
+            public init(from decoder: Decoder) throws {
+                if let single = try? decoder.singleValueContainer(),
+                   let plain = try? single.decode(String.self) {
+                    id = plain; nodeId = nil; kind = nil; optionId = nil
+                    text = nil; assetId = plain; status = "ready"
+                    return
+                }
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                id = try? box.decodeIfPresent(String.self, forKey: .id) ?? nil
+                nodeId = try? box.decodeIfPresent(String.self, forKey: .nodeId) ?? nil
+                kind = try? box.decodeIfPresent(String.self, forKey: .kind) ?? nil
+                optionId = try? box.decodeIfPresent(String.self, forKey: .optionId) ?? nil
+                text = try? box.decodeIfPresent(String.self, forKey: .text) ?? nil
+                assetId = (try? box.decodeIfPresent(String.self, forKey: .assetId)) ?? nil
+                    ?? ((try? box.decodeIfPresent(String.self, forKey: .audioAssetId)) ?? nil)
+                status = try? box.decodeIfPresent(String.self, forKey: .status) ?? nil
+            }
+
+            public func encode(to encoder: Encoder) throws {
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encodeIfPresent(id, forKey: .id)
+                try box.encodeIfPresent(nodeId, forKey: .nodeId)
+                try box.encodeIfPresent(kind, forKey: .kind)
+                try box.encodeIfPresent(optionId, forKey: .optionId)
+                try box.encodeIfPresent(text, forKey: .text)
+                try box.encodeIfPresent(assetId, forKey: .assetId)
+                try box.encodeIfPresent(status, forKey: .status)
+            }
+        }
+
         public let language: String?
         public let model: String?
-        /// Clip ids the package declares; playback itself keys off the
-        /// per-line / per-reply `audioAssetId`, so clip shape stays loose.
-        public let clipAssetIds: [String]
+        public let voiceId: String?
+        public let clips: [Clip]
 
-        private enum CodingKeys: String, CodingKey { case language, model, clips }
+        /// Ready clip asset ids; playback itself keys off the per-line /
+        /// per-reply `audioAssetId`.
+        public var clipAssetIds: [String] { clips.filter(\.isReady).compactMap(\.assetId) }
+        public var readyCount: Int { clips.filter(\.isReady).count }
+        public var pendingCount: Int { clips.filter { !$0.isReady }.count }
+
+        private enum CodingKeys: String, CodingKey { case language, model, voiceId, clips }
 
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             language = try? box.decodeIfPresent(String.self, forKey: .language) ?? nil
             model = try? box.decodeIfPresent(String.self, forKey: .model) ?? nil
-            struct Clip: Decodable {
-                let id: String?
-                let assetId: String?
-                let audioAssetId: String?
-            }
-            if let clips = try? box.decodeIfPresent([Clip].self, forKey: .clips) {
-                clipAssetIds = clips.compactMap { $0.assetId ?? $0.audioAssetId ?? $0.id }
-            } else if let clips = try? box.decodeIfPresent([String].self, forKey: .clips) {
-                clipAssetIds = clips
-            } else {
-                clipAssetIds = []
-            }
+            voiceId = try? box.decodeIfPresent(String.self, forKey: .voiceId) ?? nil
+            clips = (try? box.decodeIfPresent([Clip].self, forKey: .clips)) ?? nil ?? []
         }
 
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(language, forKey: .language)
             try box.encodeIfPresent(model, forKey: .model)
-            try box.encode(clipAssetIds, forKey: .clips)
+            try box.encodeIfPresent(voiceId, forKey: .voiceId)
+            try box.encode(clips, forKey: .clips)
         }
     }
 
     public let schema: String
     public let episodeId: String
     public let role: String
+    public let name: String?
+    public let templateId: String?
     public let version: Int
     public let status: String?
     public let publishedAt: String?
@@ -459,12 +642,14 @@ public struct SpaceEpisode: Codable, Sendable {
     public let nodes: [Node]
     public let assets: [Asset]
     public let voice: Voice?
+    /// Contract entry node; wins over any legacy start field.
+    public let entryNodeId: String?
     public let startNodeId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case schema, episodeId, id, role, version, status, publishedAt, contentHash
+        case schema, episodeId, id, role, name, templateId, version, status, publishedAt, contentHash
         case title, invitation, hook, signature, callback, choiceSubject
-        case layout, mix, nodes, assets, voice, startNodeId, start
+        case layout, mix, nodes, assets, voice, entryNodeId, startNodeId, start
     }
 
     public init(from decoder: Decoder) throws {
@@ -473,6 +658,8 @@ public struct SpaceEpisode: Codable, Sendable {
         episodeId = try box.decodeIfPresent(String.self, forKey: .episodeId)
             ?? box.decodeIfPresent(String.self, forKey: .id) ?? ""
         role = try box.decodeIfPresent(String.self, forKey: .role) ?? ""
+        name = try? box.decodeIfPresent(String.self, forKey: .name) ?? nil
+        templateId = try? box.decodeIfPresent(String.self, forKey: .templateId) ?? nil
         if let number = try? box.decodeIfPresent(Int.self, forKey: .version) {
             version = number
         } else if let word = try? box.decodeIfPresent(String.self, forKey: .version) {
@@ -500,6 +687,7 @@ public struct SpaceEpisode: Codable, Sendable {
         nodes = try box.decodeIfPresent([Node].self, forKey: .nodes) ?? []
         assets = (try? box.decodeIfPresent([Asset].self, forKey: .assets)) ?? nil ?? []
         voice = try? box.decodeIfPresent(Voice.self, forKey: .voice) ?? nil
+        entryNodeId = (try? box.decodeIfPresent(String.self, forKey: .entryNodeId)) ?? nil
         startNodeId = (try? box.decodeIfPresent(String.self, forKey: .startNodeId)) ?? nil
             ?? ((try? box.decodeIfPresent(String.self, forKey: .start)) ?? nil)
     }
@@ -509,6 +697,8 @@ public struct SpaceEpisode: Codable, Sendable {
         try box.encode(schema, forKey: .schema)
         try box.encode(episodeId, forKey: .episodeId)
         try box.encode(role, forKey: .role)
+        try box.encodeIfPresent(name, forKey: .name)
+        try box.encodeIfPresent(templateId, forKey: .templateId)
         try box.encode(version, forKey: .version)
         try box.encodeIfPresent(status, forKey: .status)
         try box.encodeIfPresent(publishedAt, forKey: .publishedAt)
@@ -524,6 +714,7 @@ public struct SpaceEpisode: Codable, Sendable {
         try box.encode(nodes, forKey: .nodes)
         try box.encode(assets, forKey: .assets)
         try box.encodeIfPresent(voice, forKey: .voice)
+        try box.encodeIfPresent(entryNodeId, forKey: .entryNodeId)
         try box.encodeIfPresent(startNodeId, forKey: .startNodeId)
     }
 
@@ -534,8 +725,33 @@ public struct SpaceEpisode: Codable, Sendable {
     }
 
     public var startNode: Node? {
+        // entryNodeId is the contract field and wins over node order
+        // and any legacy start field.
+        if let entryNodeId, let node = node(entryNodeId) { return node }
         if let startNodeId, let node = node(startNodeId) { return node }
         return nodes.first { $0.stage?.lowercased() == "opening" } ?? nodes.first
+    }
+
+    /// Any pre-recorded clip ready to play, per the voice manifest or
+    /// the per-line / per-reply audio references.
+    public var hasReadyVoice: Bool {
+        if let voice, voice.readyCount > 0 { return true }
+        return nodes.contains { node in
+            node.lines.contains { !($0.audioAssetId ?? "").isEmpty }
+                || node.options.contains { !($0.reply?.audioAssetId ?? "").isEmpty }
+        }
+    }
+
+    /// Whether scene lines and option replies speak automatically.
+    ///
+    /// A published package with ready pre-recorded audio always
+    /// speaks: the 18 preview episodes carry a leftover
+    /// `autoVoice: false` from authoring, and honouring it would mute
+    /// finished audio the user tapped to hear. `autoVoice: false`
+    /// only keeps a package subtitle-only when it has no ready audio
+    /// at all. Pending clips still show their subtitle silently.
+    public var effectiveAutoVoice: Bool {
+        layout.autoVoice || hasReadyVoice
     }
 
     public func node(_ id: String) -> Node? { nodes.first { $0.id == id } }
@@ -567,7 +783,21 @@ public struct SpaceEpisode: Codable, Sendable {
         return true
     }
 
+    /// Detail payload from `GET /v1/space-episodes/:episodeId`: the
+    /// gateway envelope `{code: 0, data: {full package}}`. A bare
+    /// package still decodes (disk cache from before the envelope);
+    /// a non-zero code never does.
     public static func decodePlayable(_ data: Data) -> SpaceEpisode? {
+        struct Envelope: Decodable {
+            let code: Int?
+            let data: SpaceEpisode?
+        }
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+           envelope.code != nil || envelope.data != nil {
+            guard envelope.code == nil || envelope.code == 0,
+                  let episode = envelope.data, episode.isPlayable else { return nil }
+            return episode
+        }
         guard let episode = try? JSONDecoder().decode(SpaceEpisode.self, from: data),
               episode.isPlayable else { return nil }
         return episode
@@ -609,7 +839,9 @@ public struct SpaceEpisode: Codable, Sendable {
                     StorySpaceAct.Option(
                         id: option.id,
                         text: copy(option.text),
-                        action: .say,
+                        // stay/miss/tomorrow markers keep their player
+                        // action so selectedStay follows the choice.
+                        action: option.action,
                         next: (option.next ?? "").isEmpty ? Self.syntheticEndingID : option.next!,
                         reply: option.reply.map { copy($0.text) }
                     )
@@ -620,7 +852,7 @@ public struct SpaceEpisode: Codable, Sendable {
                 voice: assetReference(node.lines.first?.audioAssetId),
                 video: nil,
                 camera: false,
-                isSignal: false,
+                isSignal: node.isSignal,
                 echo: nil
             )
         }
@@ -658,19 +890,24 @@ public struct SpaceEpisode: Codable, Sendable {
            scheme == "https" || scheme == "http", absolute.host?.isEmpty == false {
             return absolute
         }
+        // Split the query off before touching the path: asset URLs are
+        // version-pinned (`.../assets/<id>?version=1`) and the query
+        // must survive resolution exactly.
+        let rawParts = URLComponents(string: raw)
+        let rawPath = rawParts?.path ?? raw
         let basePath = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
         let path: String
-        if raw.hasPrefix("/") {
-            path = (!basePath.isEmpty && !raw.hasPrefix(basePath + "/")) ? basePath + raw : raw
+        if rawPath.hasPrefix("/") {
+            path = (!basePath.isEmpty && !rawPath.hasPrefix(basePath + "/")) ? basePath + rawPath : rawPath
         } else {
-            path = basePath + "/" + raw
+            path = basePath + "/" + rawPath
         }
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         // percentEncodedPath keeps existing escapes intact instead of
         // encoding the percent signs a second time.
         components?.percentEncodedPath =
             path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
-        components?.query = nil
+        components?.percentEncodedQuery = rawParts?.percentEncodedQuery
         components?.fragment = nil
         return components?.url
     }
@@ -696,38 +933,186 @@ public struct SpaceEpisode: Codable, Sendable {
     }
 }
 
-/// List payload from `GET /v1/space-episodes`. Accepts a bare array or an
-/// envelope, and drops individual unplayable packages instead of failing
-/// the whole list.
+/// One row of `GET /v1/space-episodes`: a summary, not a package.
+/// Summaries carry metadata, layout, mix and counts only — no nodes,
+/// no assets — so a summary can never be played. Selecting one
+/// fetches the full package from the detail endpoint first.
+public struct SpaceEpisodeSummary: Codable, Sendable, Identifiable {
+    public struct VoiceSummary: Codable, Sendable {
+        public let language: String?
+        public let model: String?
+        public let clipCount: Int?
+        public let pendingCount: Int?
+
+        private enum CodingKeys: String, CodingKey { case language, model, clipCount, pendingCount }
+
+        public init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            language = try? box.decodeIfPresent(String.self, forKey: .language) ?? nil
+            model = try? box.decodeIfPresent(String.self, forKey: .model) ?? nil
+            clipCount = try? box.decodeIfPresent(Int.self, forKey: .clipCount) ?? nil
+            pendingCount = try? box.decodeIfPresent(Int.self, forKey: .pendingCount) ?? nil
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(language, forKey: .language)
+            try box.encodeIfPresent(model, forKey: .model)
+            try box.encodeIfPresent(clipCount, forKey: .clipCount)
+            try box.encodeIfPresent(pendingCount, forKey: .pendingCount)
+        }
+    }
+
+    public let schema: String
+    public let episodeId: String
+    public let role: String
+    public let name: String?
+    public let templateId: String?
+    public let version: Int
+    public let status: String?
+    public let publishedAt: String?
+    public let contentHash: String?
+    public let title: SpaceEpisode.LocalizedText
+    public let invitation: SpaceEpisode.LocalizedText
+    public let hook: SpaceEpisode.LocalizedText
+    public let signature: SpaceEpisode.LocalizedText
+    public let callback: SpaceEpisode.LocalizedText
+    public let choiceSubject: SpaceEpisode.LocalizedText
+    public let entryNodeId: String?
+    public let layout: SpaceEpisode.Layout
+    public let mix: SpaceEpisode.Mix?
+    public let nodeCount: Int?
+    public let assetCount: Int?
+    public let voice: VoiceSummary?
+
+    public var id: String { "\(episodeId).v\(version)" }
+
+    public var flagshipRole: FlagshipRole? {
+        FlagshipRole(rawValue: role.lowercased()) ?? FlagshipRole(catalogID: role)
+    }
+
+    /// Safe to list. Anything else is dropped and the bundled act stays.
+    public var isListable: Bool {
+        schema == SpaceEpisode.supportedSchema
+            && !episodeId.trimmingCharacters(in: .whitespaces).isEmpty
+            && flagshipRole != nil && version > 0
+            && (status == nil || status?.lowercased() == "published")
+            && title.isValid
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema, episodeId, id, role, name, templateId, version, status
+        case publishedAt, contentHash, title, invitation, hook, signature
+        case callback, choiceSubject, entryNodeId, layout, mix
+        case nodeCount, assetCount, voice
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try box.decodeIfPresent(String.self, forKey: .schema) ?? ""
+        episodeId = try box.decodeIfPresent(String.self, forKey: .episodeId)
+            ?? box.decodeIfPresent(String.self, forKey: .id) ?? ""
+        role = try box.decodeIfPresent(String.self, forKey: .role) ?? ""
+        name = try? box.decodeIfPresent(String.self, forKey: .name) ?? nil
+        templateId = try? box.decodeIfPresent(String.self, forKey: .templateId) ?? nil
+        if let number = try? box.decodeIfPresent(Int.self, forKey: .version) {
+            version = number
+        } else if let word = try? box.decodeIfPresent(String.self, forKey: .version) {
+            version = Int(word) ?? 0
+        } else {
+            version = 0
+        }
+        status = try? box.decodeIfPresent(String.self, forKey: .status) ?? nil
+        publishedAt = try? box.decodeIfPresent(String.self, forKey: .publishedAt) ?? nil
+        contentHash = try? box.decodeIfPresent(String.self, forKey: .contentHash) ?? nil
+        title = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .title)
+            ?? SpaceEpisode.LocalizedText(en: "")
+        invitation = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .invitation) ?? title
+        hook = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .hook) ?? invitation
+        signature = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .signature) ?? hook
+        callback = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .callback) ?? hook
+        choiceSubject = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .choiceSubject) ?? title
+        entryNodeId = try? box.decodeIfPresent(String.self, forKey: .entryNodeId) ?? nil
+        layout = (try? box.decodeIfPresent(SpaceEpisode.Layout.self, forKey: .layout)) ?? nil
+            ?? SpaceEpisode.Layout()
+        mix = try? box.decodeIfPresent(SpaceEpisode.Mix.self, forKey: .mix) ?? nil
+        nodeCount = try? box.decodeIfPresent(Int.self, forKey: .nodeCount) ?? nil
+        assetCount = try? box.decodeIfPresent(Int.self, forKey: .assetCount) ?? nil
+        voice = try? box.decodeIfPresent(VoiceSummary.self, forKey: .voice) ?? nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(schema, forKey: .schema)
+        try box.encode(episodeId, forKey: .episodeId)
+        try box.encode(role, forKey: .role)
+        try box.encodeIfPresent(name, forKey: .name)
+        try box.encodeIfPresent(templateId, forKey: .templateId)
+        try box.encode(version, forKey: .version)
+        try box.encodeIfPresent(status, forKey: .status)
+        try box.encodeIfPresent(publishedAt, forKey: .publishedAt)
+        try box.encodeIfPresent(contentHash, forKey: .contentHash)
+        try box.encode(title, forKey: .title)
+        try box.encode(invitation, forKey: .invitation)
+        try box.encode(hook, forKey: .hook)
+        try box.encode(signature, forKey: .signature)
+        try box.encode(callback, forKey: .callback)
+        try box.encode(choiceSubject, forKey: .choiceSubject)
+        try box.encodeIfPresent(entryNodeId, forKey: .entryNodeId)
+        try box.encode(layout, forKey: .layout)
+        try box.encodeIfPresent(mix, forKey: .mix)
+        try box.encodeIfPresent(nodeCount, forKey: .nodeCount)
+        try box.encodeIfPresent(assetCount, forKey: .assetCount)
+        try box.encodeIfPresent(voice, forKey: .voice)
+    }
+}
+
+/// List payload from `GET /v1/space-episodes`: the gateway envelope
+/// `{code: 0, data: {items: [summaries], nextCursor}}`. Legacy bare
+/// shapes still decode, individual unlistable summaries are dropped,
+/// and a non-zero code fails the whole list so the caller falls back
+/// to the bundled acts.
 public struct SpaceEpisodeList: Decodable, Sendable {
-    public let episodes: [SpaceEpisode]
+    public let summaries: [SpaceEpisodeSummary]
     public let nextCursor: String?
 
-    public init(episodes: [SpaceEpisode], nextCursor: String? = nil) {
-        self.episodes = episodes
+    public init(summaries: [SpaceEpisodeSummary], nextCursor: String? = nil) {
+        self.summaries = summaries
         self.nextCursor = nextCursor
     }
 
     private enum CodingKeys: String, CodingKey {
-        case episodes, items, data, nextCursor, next_cursor, cursor
+        case code, data, episodes, items, nextCursor, next_cursor, cursor
     }
 
     public init(from decoder: Decoder) throws {
         if let bare = try? decoder.singleValueContainer(),
-           let raw = try? bare.decode([LossyEpisode].self) {
-            episodes = raw.compactMap(\.episode).filter(\.isPlayable)
+           let raw = try? bare.decode([LossySummary].self) {
+            summaries = raw.compactMap(\.summary).filter(\.isListable)
             nextCursor = nil
             return
         }
         let box = try decoder.container(keyedBy: CodingKeys.self)
-        var raw: [LossyEpisode] = []
-        for key in [CodingKeys.episodes, .items, .data] {
-            if let decoded = try? box.decodeIfPresent([LossyEpisode].self, forKey: key) {
+        if let code = try? box.decodeIfPresent(Int.self, forKey: .code), code != 0 {
+            throw DecodingError.dataCorruptedError(
+                forKey: .code, in: box,
+                debugDescription: "space-episodes list returned code \(code)")
+        }
+        // Envelope: data is {items, nextCursor}. Legacy: items/episodes
+        // at the top level, or data as a bare array.
+        if let payload = try? box.decodeIfPresent(Payload.self, forKey: .data) {
+            summaries = payload.items.compactMap(\.summary).filter(\.isListable)
+            nextCursor = payload.nextCursor
+            return
+        }
+        var raw: [LossySummary] = []
+        for key in [CodingKeys.items, .episodes, .data] {
+            if let decoded = try? box.decodeIfPresent([LossySummary].self, forKey: key) {
                 raw = decoded
                 break
             }
         }
-        episodes = raw.compactMap(\.episode).filter(\.isPlayable)
+        summaries = raw.compactMap(\.summary).filter(\.isListable)
         var cursor: String? = nil
         for key in [CodingKeys.nextCursor, .next_cursor, .cursor] {
             if let value = try? box.decodeIfPresent(String.self, forKey: key) {
@@ -738,10 +1123,27 @@ public struct SpaceEpisodeList: Decodable, Sendable {
         nextCursor = cursor
     }
 
-    private struct LossyEpisode: Decodable {
-        let episode: SpaceEpisode?
+    private struct Payload: Decodable {
+        let items: [LossySummary]
+        let nextCursor: String?
+
+        private enum CodingKeys: String, CodingKey { case items, episodes, nextCursor, next_cursor, cursor }
+
         init(from decoder: Decoder) throws {
-            episode = try? SpaceEpisode(from: decoder)
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            items = (try? box.decodeIfPresent([LossySummary].self, forKey: .items)) ?? nil
+                ?? ((try? box.decodeIfPresent([LossySummary].self, forKey: .episodes)) ?? nil)
+                ?? []
+            nextCursor = (try? box.decodeIfPresent(String.self, forKey: .nextCursor)) ?? nil
+                ?? ((try? box.decodeIfPresent(String.self, forKey: .next_cursor)) ?? nil)
+                ?? ((try? box.decodeIfPresent(String.self, forKey: .cursor)) ?? nil)
+        }
+    }
+
+    private struct LossySummary: Decodable {
+        let summary: SpaceEpisodeSummary?
+        init(from decoder: Decoder) throws {
+            summary = try? SpaceEpisodeSummary(from: decoder)
         }
     }
 }
@@ -754,15 +1156,22 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
         public let nodeId: String
         public let optionId: String
         public let text: String?
+        /// Memory copy to save — the selected text for contract
+        /// markers, never the marker literal itself.
         public let memory: String?
         public let memorySubject: String?
+        /// Contract marker kind ("choice"/"miss"/"stay"/"tomorrow"),
+        /// kept so a resumed episode knows a stay was chosen.
+        public let marker: String?
         public init(nodeId: String, optionId: String, text: String? = nil,
-                    memory: String? = nil, memorySubject: String? = nil) {
+                    memory: String? = nil, memorySubject: String? = nil,
+                    marker: String? = nil) {
             self.nodeId = nodeId
             self.optionId = optionId
             self.text = text
             self.memory = memory
             self.memorySubject = memorySubject
+            self.marker = marker
         }
     }
 
@@ -771,6 +1180,7 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
     public let version: Int
     public private(set) var nodeId: String?
     public private(set) var choices: [Choice]
+    /// Saved memory values (selected texts), kept across restarts.
     public private(set) var memoryMarkers: [String]
     public private(set) var startedAt: Date?
     public private(set) var completedAt: Date?
@@ -796,18 +1206,29 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
 
     public var isCompleted: Bool { completedAt != nil }
 
+    /// A stay was chosen at the signal question (restores the
+    /// player's stayed state on re-entry).
+    public var choseStay: Bool { choices.contains { $0.marker == "stay" } }
+
     public mutating func recordChoice(nodeId: String, option: SpaceEpisode.Option,
-                                      chinese: Bool, now: Date = .now) {
-        let marker = option.memory.flatMap { memory -> String? in
+                                      chinese: Bool, choiceSubject: String? = nil,
+                                      now: Date = .now) {
+        let selected = option.text.text(chinese: chinese)
+        // Contract markers are instructions, not copy: "choice" (and
+        // the signal markers) save the subject plus the selected text,
+        // "" saves nothing, and the literal marker never becomes a
+        // memory value. Legacy free-text values save as authored.
+        let saved: String? = option.memory.flatMap { memory -> String? in
+            if memory.markerKind != nil || memory.rememberChoice { return selected }
             let value = memory.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !value.isEmpty { return value }
-            // `memory: true` with no copy remembers the chosen line itself.
-            return option.text.text(chinese: chinese)
+            return value.isEmpty ? nil : value
         }
+        let subject = option.memory?.subject ?? choiceSubject
         choices.append(Choice(nodeId: nodeId, optionId: option.id,
-                              text: option.text.text(chinese: chinese), memory: marker,
-                              memorySubject: option.memory?.subject))
-        if let marker, !memoryMarkers.contains(marker) { memoryMarkers.append(marker) }
+                              text: selected, memory: saved,
+                              memorySubject: saved == nil ? nil : subject,
+                              marker: option.memory?.markerKind))
+        if let saved, !memoryMarkers.contains(saved) { memoryMarkers.append(saved) }
         self.nodeId = (option.next ?? "").isEmpty ? SpaceEpisode.syntheticEndingID : option.next
         updatedAt = now
     }

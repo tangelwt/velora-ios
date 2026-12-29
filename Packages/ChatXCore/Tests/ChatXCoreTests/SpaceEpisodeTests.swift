@@ -2,220 +2,482 @@ import Foundation
 import XCTest
 @testable import ChatXCore
 
+/// Fixtures mirror the gateway contract (`velora.space.episode/v1`,
+/// gateway PR #4) exactly as `convert-space-episodes.mjs` produces it:
+/// `{code: 0, data: ...}` envelopes, summary list items without
+/// nodes/assets, tag objects, `layout.options: "list"`, mix levels as
+/// 0-100 integers, `entryNodeId`, pending clips with null
+/// `audioAssetId`, and version-pinned asset URLs.
 final class SpaceEpisodeTests: XCTestCase {
-    /// Six nodes, twelve options, two endings — the template shape the
-    /// studio publishes, with unknown fields sprinkled at every level.
-    private func sampleJSON(schema: String = "velora.space.episode/v1",
-                            status: String = "published") -> Data {
-        func option(_ id: String, _ next: String) -> String {
-            """
-            {"id":"\(id)","tag":"Closer","text":{"en":"Pick \(id)","zh":"选 \(id)"},
-             "reply":{"text":{"en":"Reply \(id)"},"audioAssetId":"voice-\(id)"},
-             "next":"\(next)","memory":{"subject":"The rainy store","value":"Chose \(id)"},
-             "futureField":{"nested":true}}
+
+    // MARK: - Fixtures (backend shape)
+
+    /// Branching six scenes, two endings, signal question. Node order
+    /// deliberately puts "left" first so entryNodeId has to win.
+    /// `autoVoice: false` is the leftover preview value; ready clips
+    /// must still speak.
+    private func packageJSON(schema: String = "velora.space.episode/v1",
+                             status: String = "published",
+                             autoVoice: Bool = false,
+                             readyAudio: Bool = true) -> String {
+        func audio(_ id: String) -> String { readyAudio ? "\"\(id)\"" : "null" }
+        func option(_ id: String, tag: String, text: String, next: String,
+                    memory: String, replyAudio: String? = nil,
+                    image: String? = nil) -> String {
+            let imageField = image.map { ",\"imageAssetId\":\"\($0)\"" } ?? ""
+            return """
+            {"id":"\(id)","tag":\(tag),"text":{"en":"\(text)","zh":"选 \(id)"},
+             "reply":{"text":{"en":"Reply \(id)","zh":"回复 \(id)"},
+                      "audioAssetId":\(replyAudio.map { audio($0) } ?? "null")}\(imageField),
+             "next":"\(next)","memory":"\(memory)"}
             """
         }
         let nodes = """
         [
-          {"id":"open","stage":"opening","place":{"en":"Rainy store","zh":"雨夜便利店"},
-           "lines":[{"id":"l1","text":{"en":"You came.","zh":"你来了。"},"audioAssetId":"voice-open-1"},
-                    {"id":"l2","text":"Stay a minute.","audioAssetId":"voice-open-2"}],
-           "backgroundAssetId":"bg-open","handoff":null,
-           "options":[\(option("a1", "n2")),\(option("a2", "n3")),\(option("a3", "n4"))],
-           "unknownNodeField":42},
-          {"id":"n2","stage":"moment","place":"By the window",
-           "lines":[{"id":"l3","text":{"en":"The rain is loud."},"audioAssetId":"voice-n2"}],
-           "backgroundAssetId":"bg-n2",
-           "options":[\(option("b1", "n3")),\(option("b2", "n4")),\(option("b3", "end-warm"))]},
-          {"id":"n3","stage":"confession","place":{"en":"Under one umbrella"},
-           "lines":[{"id":"l4","text":{"en":"Closer."},"audioAssetId":"voice-n3"}],
-           "options":[\(option("c1", "n4")),\(option("c2", "end-warm")),\(option("c3", "end-quiet"))]},
-          {"id":"n4","stage":"moment","place":{"en":"The last train"},
-           "lines":[{"id":"l5","text":{"en":"Decide."},"audioAssetId":"voice-n4"}],
-           "options":[\(option("d1", "end-warm")),\(option("d2", "end-quiet")),\(option("d3", "n2"))]},
-          {"id":"end-warm","stage":"ending","place":{"en":"Walking home"},
-           "lines":[{"id":"l6","text":{"en":"Then walk with me."},"audioAssetId":"voice-end-warm"}],
-           "backgroundAssetId":"bg-end","handoff":{"en":"We shared one umbrella.","zh":"我们共撑一把伞。"},
-           "options":[]},
-          {"id":"end-quiet","stage":"ending","place":{"en":"The platform"},
-           "lines":[{"id":"l7","text":{"en":"Tomorrow, then."},"audioAssetId":"voice-end-quiet"}],
-           "handoff":"She kept the spare umbrella for you.","options":[]}
+          {"id":"left","stage":"moment","place":{"en":"At the wheel","zh":"转盘前"},
+           "lines":[{"id":"left-line-1","text":{"en":"It is turning into a hat."},"audioAssetId":null}],
+           "backgroundAssetId":"image-sua-rain-2","handoff":null,
+           "options":[
+             \(option("left-opt-1", tag: "{\"en\":\"Cue\",\"zh\":\"口令\"}", text: "Drop your shoulders.", next: "signal", memory: "choice", replyAudio: "voice-left-opt-1")),
+             \(option("left-opt-2", tag: "{\"en\":\"Praise\"}", text: "Excellent core stability.", next: "signal", memory: "choice")),
+             \(option("left-opt-3", tag: "{\"en\":\"Pause\"}", text: "Foot off the pedal.", next: "signal", memory: "choice"))]},
+          {"id":"arrival","stage":"opening","place":{"en":"Rainy store","zh":"雨夜便利店"},
+           "lines":[{"id":"arrival-line-1","text":{"en":"You came.","zh":"你来了。"},
+                     "audioAssetId":\(audio("voice-arrival-line"))}],
+           "backgroundAssetId":"image-sua-rain-1","handoff":null,
+           "options":[
+             \(option("arrival-opt-1", tag: "{\"en\":\"Challenge\",\"zh\":\"挑战\"}", text: "Copy the teacher.", next: "left", memory: "", replyAudio: "voice-arrival-opt-1", image: "image-option-a1")),
+             \(option("arrival-opt-2", tag: "{\"zh\":\"稳妥\"}", text: "Start with the handle.", next: "right", memory: "")),
+             \(option("arrival-opt-3", tag: "{\"en\":\"\"}", text: "Try the wheel.", next: "left", memory: ""))]},
+          {"id":"right","stage":"moment","place":{"en":"Worktable","zh":"木桌前"},
+           "lines":[{"id":"right-line-1","text":{"en":"Room for both hands."},"audioAssetId":null}],
+           "backgroundAssetId":"image-sua-rain-3","handoff":null,
+           "options":[
+             \(option("right-opt-1", tag: "{\"en\":\"Practical\"}", text: "Keep it wide.", next: "signal", memory: "choice")),
+             \(option("right-opt-2", tag: "{\"en\":\"Team up\"}", text: "One side each.", next: "signal", memory: "choice")),
+             \(option("right-opt-3", tag: "{\"en\":\"Invent\"}", text: "Make a small dish.", next: "signal", memory: "choice"))]},
+          {"id":"signal","stage":"signal","place":{"en":"Drying rack","zh":"晾架前"},
+           "lines":[{"id":"signal-line-1","text":{"en":"Which would you keep?"},
+                     "audioAssetId":\(audio("voice-signal-line"))}],
+           "backgroundAssetId":"image-sua-rain-4","handoff":null,
+           "options":[
+             \(option("signal-opt-1", tag: "{\"en\":\"The cup\"}", text: "The cup. It leans my way.", next: "finale-a", memory: "tomorrow", replyAudio: "voice-signal-opt-1")),
+             \(option("signal-opt-2", tag: "{\"en\":\"Stay\"}", text: "Stay a little longer.", next: "finale-b", memory: "stay")),
+             \(option("signal-opt-3", tag: "{\"en\":\"Miss\"}", text: "Miss me a little.", next: "finale-a", memory: "miss"))]},
+          {"id":"finale-a","stage":"ending","place":{"en":"Walking home"},
+           "lines":[{"id":"finale-a-line-1","text":{"en":"Then walk with me."},
+                     "audioAssetId":\(audio("voice-finale-a-line"))}],
+           "backgroundAssetId":"image-sua-rain-5",
+           "handoff":{"en":"We shared one umbrella.","zh":"我们共撑一把伞。"},"options":[]},
+          {"id":"finale-b","stage":"ending","place":{"en":"The platform"},
+           "lines":[{"id":"finale-b-line-1","text":{"en":"Tomorrow, then."},"audioAssetId":null}],
+           "backgroundAssetId":"image-sua-rain-6",
+           "handoff":{"en":"She kept the spare umbrella for you."},"options":[]}
         ]
         """
-        let json = """
+        func asset(_ id: String, _ kind: String, _ file: String, _ type: String) -> String {
+            """
+            {"id":"\(id)","kind":"\(kind)","fileName":"\(file)","contentType":"\(type)",
+             "bytes":12345,"sha256":"aa11",
+             "url":"/v1/space-episodes/sua-rain-01/assets/\(id)?version=1"}
+            """
+        }
+        // Every line and reply has a clip, as the gateway emits:
+        // ready clips carry an assetId, pending ones are null.
+        let clipSpecs: [(id: String, node: String, kind: String,
+                         option: String?, asset: String?)] = [
+            ("clip-arrival-line", "arrival", "line", nil, "voice-arrival-line"),
+            ("clip-arrival-opt-1", "arrival", "reply", "arrival-opt-1", "voice-arrival-opt-1"),
+            ("clip-arrival-opt-2", "arrival", "reply", "arrival-opt-2", nil),
+            ("clip-arrival-opt-3", "arrival", "reply", "arrival-opt-3", nil),
+            ("clip-left-line", "left", "line", nil, nil),
+            ("clip-left-opt-1", "left", "reply", "left-opt-1", "voice-left-opt-1"),
+            ("clip-left-opt-2", "left", "reply", "left-opt-2", nil),
+            ("clip-left-opt-3", "left", "reply", "left-opt-3", nil),
+            ("clip-right-line", "right", "line", nil, nil),
+            ("clip-right-opt-1", "right", "reply", "right-opt-1", nil),
+            ("clip-right-opt-2", "right", "reply", "right-opt-2", nil),
+            ("clip-right-opt-3", "right", "reply", "right-opt-3", nil),
+            ("clip-signal-line", "signal", "line", nil, "voice-signal-line"),
+            ("clip-signal-opt-1", "signal", "reply", "signal-opt-1", "voice-signal-opt-1"),
+            ("clip-signal-opt-2", "signal", "reply", "signal-opt-2", nil),
+            ("clip-signal-opt-3", "signal", "reply", "signal-opt-3", nil),
+            ("clip-finale-a-line", "finale-a", "line", nil, "voice-finale-a-line"),
+            ("clip-finale-b-line", "finale-b", "line", nil, nil)
+        ]
+        let clips = "[" + clipSpecs.map { spec -> String in
+            let ready = readyAudio && spec.asset != nil
+            let optionField = spec.option.map { ",\"optionId\":\"\($0)\"" } ?? ""
+            let assetField = ready ? "\"\(spec.asset ?? "")\"" : "null"
+            let status = ready ? "ready" : "pending"
+            return "{\"id\":\"\(spec.id)\",\"nodeId\":\"\(spec.node)\""
+                + ",\"kind\":\"\(spec.kind)\"\(optionField)"
+                + ",\"text\":\"\(spec.id)\",\"assetId\":\(assetField)"
+                + ",\"status\":\"\(status)\"}"
+        }.joined(separator: ",") + "]"
+        return """
         {
-          "schema":"\(schema)","episodeId":"sua-rain-01","role":"sua","version":3,
-          "status":"\(status)","publishedAt":"2026-12-29T00:00:00Z","contentHash":"abc123",
+          "schema":"\(schema)","episodeId":"sua-rain-01","role":"sua","name":"Sua",
+          "templateId":"branch-6","version":1,"status":"\(status)",
+          "publishedAt":"2026-12-29T00:00:00.000Z","contentHash":"abc123",
           "title":{"en":"One Umbrella","zh":"一把伞"},
-          "invitation":{"en":"Come in from the rain."},
-          "hook":"The store bell rings twice.",
+          "invitation":{"en":"Come in from the rain.","zh":"进来躲雨。"},
+          "hook":{"en":"The store bell rings twice."},
           "signature":{"en":"Half a beat, held."},
           "callback":{"en":"The umbrella is still by the door."},
           "choiceSubject":{"en":"Sharing the umbrella","zh":"共撑一把伞"},
-          "layout":{"theme":"rain","options":true,"composer":true,"call":false,
-                    "autoVoice":true,"sfx":false,"resume":true,
-                    "endingSuggestions":[{"en":"Walk me home."},"Same store tomorrow."],
-                    "futureLayout":true},
-          "mix":{"musicAssetId":"music-rain","volume":0.3,"duck":0.25},
+          "entryNodeId":"arrival",
+          "layout":{"theme":"iris","options":"list","composer":true,"call":true,
+                    "autoVoice":\(autoVoice),"sfx":true,"resume":true,
+                    "endingSuggestions":true},
+          "mix":{"musicAssetId":"music-rain","volume":38,"duck":22,
+                 "sfx":{"enter":"sfx-enter","choice":"sfx-choice",
+                        "tap":"sfx-tap","knock":"sfx-knock"}},
           "nodes":\(nodes),
           "assets":[
-            {"id":"bg-open","kind":"image","fileName":"open.jpg","contentType":"image/jpeg",
-             "bytes":12345,"sha256":"AA11","url":"/v1/space-episodes/sua-rain-01/assets/bg-open"},
-            {"id":"music-rain","kind":"music","fileName":"rain.m4a","contentType":"audio/mp4",
-             "bytes":"999","sha256":"bb22","url":"media/rain.m4a"},
-            {"id":"voice-open-1","kind":"voice","fileName":"open-1.m4a","url":"media/open-1.m4a"}
+            \(asset("image-sua-rain-1", "image", "sua-rain-1.jpg", "image/jpeg")),
+            \(asset("image-option-a1", "image", "option-a1.jpg", "image/jpeg")),
+            \(asset("music-rain", "music", "rain.m4a", "audio/mp4")),
+            \(asset("sfx-enter", "sfx", "space-enter.m4a", "audio/mp4")),
+            \(asset("sfx-choice", "sfx", "space-choice.m4a", "audio/mp4")),
+            \(asset("sfx-tap", "sfx", "space-tap.m4a", "audio/mp4")),
+            \(asset("sfx-knock", "sfx", "space-knock.m4a", "audio/mp4")),
+            \(asset("voice-arrival-line", "voice", "arrival.mp3", "audio/mpeg"))
           ],
-          "voice":{"language":"en","model":"fish-s2","clips":[{"assetId":"voice-open-1"}]},
+          "voice":{"language":"en","model":"s2.1-pro-free","voiceId":"flagship-sua",
+                   "clips":\(clips)},
           "brandNewTopLevelField":[1,2,3]
         }
         """
-        return Data(json.utf8)
     }
 
-    func testDecodesV1SampleWithUnknownFields() throws {
-        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(sampleJSON()))
+    private func detailData(schema: String = "velora.space.episode/v1",
+                            status: String = "published",
+                            autoVoice: Bool = false,
+                            readyAudio: Bool = true) -> Data {
+        Data("{\"code\":0,\"data\":\(packageJSON(schema: schema, status: status, autoVoice: autoVoice, readyAudio: readyAudio))}".utf8)
+    }
+
+    /// Summary exactly as `episodeSummary` emits it: no nodes, no assets.
+    private func summaryJSON() -> String {
+        """
+        {"schema":"velora.space.episode/v1","episodeId":"sua-rain-01","role":"sua",
+         "name":"Sua","templateId":"branch-6","version":1,"status":"published",
+         "publishedAt":"2026-12-29T00:00:00.000Z","contentHash":"abc123",
+         "title":{"en":"One Umbrella","zh":"一把伞"},
+         "invitation":{"en":"Come in from the rain."},
+         "hook":{"en":"The store bell rings twice."},
+         "signature":{"en":"Half a beat, held."},
+         "callback":{"en":"The umbrella is still by the door."},
+         "choiceSubject":{"en":"Sharing the umbrella"},
+         "entryNodeId":"arrival",
+         "layout":{"theme":"iris","options":"list","composer":true,"call":true,
+                   "autoVoice":false,"sfx":true,"resume":true,"endingSuggestions":true},
+         "mix":{"musicAssetId":"music-rain","volume":38,"duck":22},
+         "nodeCount":6,"assetCount":8,
+         "voice":{"language":"en","model":"s2.1-pro-free","clipCount":18,"pendingCount":5}}
+        """
+    }
+
+    private func mutatedPackage(_ change: (inout [String: Any]) -> Void) throws -> Data {
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(packageJSON().utf8)) as? [String: Any])
+        change(&object)
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    // MARK: - Envelope and summaries
+
+    func testDecodesGatewayDetailEnvelopeRealShape() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         XCTAssertEqual(episode.episodeId, "sua-rain-01")
         XCTAssertEqual(episode.flagshipRole, .sua)
-        XCTAssertEqual(episode.version, 3)
+        XCTAssertEqual(episode.version, 1)
         XCTAssertEqual(episode.nodes.count, 6)
         XCTAssertEqual(episode.nodes.reduce(0) { $0 + $1.options.count }, 12)
-        XCTAssertEqual(episode.endingNodes.map(\.id), ["end-warm", "end-quiet"])
-        XCTAssertEqual(episode.startNode?.id, "open")
+        XCTAssertEqual(episode.endingNodes.map(\.id), ["finale-a", "finale-b"])
         XCTAssertEqual(episode.title.text(chinese: true), "一把伞")
-        // Missing zh falls back to English instead of failing.
-        XCTAssertEqual(episode.invitation.text(chinese: true), "Come in from the rain.")
-        XCTAssertEqual(episode.hook.en, "The store bell rings twice.")
-        XCTAssertFalse(episode.layout.call)
-        XCTAssertFalse(episode.layout.sfx)
-        XCTAssertTrue(episode.layout.composer)
-        XCTAssertEqual(episode.layout.endingSuggestions?.count, 2)
-        XCTAssertEqual(episode.mix?.musicAssetId, "music-rain")
-        XCTAssertEqual(episode.mix?.volume, 0.3)
-        XCTAssertEqual(episode.mix?.duck, 0.25)
         XCTAssertEqual(episode.voice?.language, "en")
-        XCTAssertEqual(episode.voice?.clipAssetIds, ["voice-open-1"])
-        XCTAssertEqual(episode.asset("music-rain")?.bytes, 999)
-        let first = try XCTUnwrap(episode.node("open")?.options.first)
-        XCTAssertEqual(first.tag, "Closer")
-        XCTAssertEqual(first.memory?.value, "Chose a1")
-        XCTAssertEqual(first.reply?.audioAssetId, "voice-a1")
+        XCTAssertEqual(episode.voice?.clips.count, 18)
+        XCTAssertEqual(episode.voice?.readyCount, 6)
+        XCTAssertEqual(episode.voice?.pendingCount, 12)
+        XCTAssertEqual(episode.asset("music-rain")?.url,
+                       "/v1/space-episodes/sua-rain-01/assets/music-rain?version=1")
+        // Pending line: subtitle copy present, audio explicitly null.
+        let left = try XCTUnwrap(episode.node("left"))
+        XCTAssertNil(left.lines.first?.audioAssetId)
+        XCTAssertEqual(left.lines.first?.text.en, "It is turning into a hat.")
     }
 
-    func testUnsupportedSchemaAndDraftAreIgnored() {
-        XCTAssertNil(SpaceEpisode.decodePlayable(sampleJSON(schema: "velora.space.episode/v2")))
-        XCTAssertNil(SpaceEpisode.decodePlayable(sampleJSON(status: "draft")))
+    func testDetailEnvelopeFailuresAreIgnored() {
+        let nonZero = Data("{\"code\":404,\"message\":\"Not found\"}".utf8)
+        XCTAssertNil(SpaceEpisode.decodePlayable(nonZero))
+        XCTAssertNil(SpaceEpisode.decodePlayable(detailData(schema: "velora.space.episode/v2")))
+        XCTAssertNil(SpaceEpisode.decodePlayable(detailData(status: "unpublished")))
         XCTAssertNil(SpaceEpisode.decodePlayable(Data("{}".utf8)))
         XCTAssertNil(SpaceEpisode.decodePlayable(Data("not json".utf8)))
+        // A summary is not a package: no nodes, never playable.
+        XCTAssertNil(SpaceEpisode.decodePlayable(
+            Data("{\"code\":0,\"data\":\(summaryJSON())}".utf8)))
+        // Bare package (pre-envelope cache) still decodes.
+        XCTAssertNotNil(SpaceEpisode.decodePlayable(Data(packageJSON().utf8)))
+    }
+
+    func testListEnvelopeDecodesSummariesNotPackages() throws {
+        let envelope = """
+        {"code":0,"data":{"items":[\(summaryJSON()),
+          {"schema":"other/v9","episodeId":"x","role":"sua","version":1,
+           "title":{"en":"Nope"}}],"nextCursor":"page-2"}}
+        """
+        let list = try JSONDecoder().decode(SpaceEpisodeList.self, from: Data(envelope.utf8))
+        XCTAssertEqual(list.summaries.map(\.episodeId), ["sua-rain-01"])
+        XCTAssertEqual(list.nextCursor, "page-2")
+        let summary = try XCTUnwrap(list.summaries.first)
+        XCTAssertEqual(summary.flagshipRole, .sua)
+        XCTAssertEqual(summary.nodeCount, 6)
+        XCTAssertEqual(summary.assetCount, 8)
+        XCTAssertEqual(summary.entryNodeId, "arrival")
+        XCTAssertEqual(summary.voice?.pendingCount, 5)
+        XCTAssertEqual(summary.layout.optionsStyle, "list")
+        XCTAssertTrue(summary.layout.showsOptions)
+        XCTAssertEqual(summary.mix?.volume ?? -1, 0.38, accuracy: 0.001)
+
+        let lastPage = """
+        {"code":0,"data":{"items":[\(summaryJSON())],"nextCursor":null}}
+        """
+        let decoded = try JSONDecoder().decode(SpaceEpisodeList.self, from: Data(lastPage.utf8))
+        XCTAssertEqual(decoded.summaries.count, 1)
+        XCTAssertNil(decoded.nextCursor)
+    }
+
+    func testListNonZeroCodeThrows() {
+        let data = Data("{\"code\":500,\"message\":\"boom\"}".utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(SpaceEpisodeList.self, from: data))
+    }
+
+    // MARK: - Contract fields
+
+    func testTagObjectEnglishFirstChineseFallback() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let arrival = try XCTUnwrap(episode.node("arrival"))
+        XCTAssertEqual(arrival.options[0].tagText, "Challenge")
+        XCTAssertEqual(arrival.options[0].tag?.zh, "挑战")
+        // No English tag: Chinese is the fallback, not a dropped label.
+        XCTAssertEqual(arrival.options[1].tagText, "稳妥")
+        // Empty tag keeps the player's built-in tone tag.
+        XCTAssertNil(arrival.options[2].tagText)
+    }
+
+    func testLayoutOptionsStyleSeparateFromVisibility() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertEqual(episode.layout.optionsStyle, "list")
+        XCTAssertTrue(episode.layout.showsOptions)
+
+        let swipe = try mutatedPackage { object in
+            var layout = object["layout"] as? [String: Any] ?? [:]
+            layout["options"] = "swipe"
+            object["layout"] = layout
+        }
+        let swipeEpisode = try XCTUnwrap(SpaceEpisode.decodePlayable(swipe))
+        XCTAssertEqual(swipeEpisode.layout.optionsStyle, "swipe")
+        XCTAssertTrue(swipeEpisode.layout.showsOptions)
+
+        // Legacy boolean false is the only shape that hides options.
+        let hidden = try mutatedPackage { object in
+            var layout = object["layout"] as? [String: Any] ?? [:]
+            layout["options"] = false
+            object["layout"] = layout
+        }
+        XCTAssertFalse(try XCTUnwrap(SpaceEpisode.decodePlayable(hidden)).layout.showsOptions)
+    }
+
+    func testMixLevelsNormalizeFromPercentAndKeepSFX() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertEqual(episode.mix?.volume ?? -1, 0.38, accuracy: 0.001)
+        XCTAssertEqual(episode.mix?.duck ?? -1, 0.22, accuracy: 0.001)
+        XCTAssertEqual(episode.mix?.sfx?.byMoment, [
+            "enter": "sfx-enter", "choice": "sfx-choice",
+            "tap": "sfx-tap", "knock": "sfx-knock"
+        ])
+
+        // Legacy fractional levels pass through unchanged.
+        let legacy = try mutatedPackage { object in
+            object["mix"] = ["musicAssetId": "music-rain", "volume": 0.3, "duck": 0.25]
+        }
+        let legacyEpisode = try XCTUnwrap(SpaceEpisode.decodePlayable(legacy))
+        XCTAssertEqual(legacyEpisode.mix?.volume ?? -1, 0.3, accuracy: 0.001)
+        XCTAssertEqual(legacyEpisode.mix?.duck ?? -1, 0.25, accuracy: 0.001)
+        XCTAssertNil(legacyEpisode.mix?.sfx)
+    }
+
+    func testAutoVoiceFalseWithReadyAudioStillSpeaks() throws {
+        // The 18 preview episodes carry autoVoice: false; ready
+        // pre-recorded audio must not be muted by it.
+        let ready = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertFalse(ready.layout.autoVoice)
+        XCTAssertTrue(ready.hasReadyVoice)
+        XCTAssertTrue(ready.effectiveAutoVoice)
+
+        // No ready audio at all: autoVoice false stays subtitle-only.
+        let pending = try XCTUnwrap(SpaceEpisode.decodePlayable(
+            detailData(autoVoice: false, readyAudio: false)))
+        XCTAssertFalse(pending.hasReadyVoice)
+        XCTAssertFalse(pending.effectiveAutoVoice)
+
+        let authored = try XCTUnwrap(SpaceEpisode.decodePlayable(
+            detailData(autoVoice: true, readyAudio: false)))
+        XCTAssertTrue(authored.effectiveAutoVoice)
+    }
+
+    func testEntryNodeIdWinsOverNodeOrder() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertEqual(episode.nodes.first?.id, "left")
+        XCTAssertEqual(episode.entryNodeId, "arrival")
+        XCTAssertEqual(episode.startNode?.id, "arrival")
+        let act = episode.makeAct { $0 }
+        XCTAssertEqual(act.start, "arrival")
+    }
+
+    func testOptionImageAssetIdIsRetained() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let option = try XCTUnwrap(episode.node("arrival")?.options.first)
+        XCTAssertEqual(option.imageAssetId, "image-option-a1")
+        XCTAssertNotNil(episode.asset(option.imageAssetId))
+        XCTAssertNil(episode.node("arrival")?.options[1].imageAssetId)
+    }
+
+    // MARK: - Player mapping
+
+    func testMapsSignalStayMissTomorrowOntoPlayer() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let act = episode.makeAct { assetId in assetId.map { "/cache/\($0).bin" } }
+        XCTAssertEqual(act.storyID, "remote.sua-rain-01")
+        XCTAssertEqual(act.nodes.filter { $0.stage == .ending }.count, 2)
+        XCTAssertEqual(act.node("arrival")?.background, "/cache/image-sua-rain-1.bin")
+        XCTAssertEqual(act.node("finale-a")?.handoff?.en, "We shared one umbrella.")
+        XCTAssertEqual(act.mix?.bgm, "/cache/music-rain.bin")
+        XCTAssertEqual(Double(act.mix?.gain(speaking: false) ?? 0), 0.38, accuracy: 0.001)
+        XCTAssertEqual(Double(act.mix?.gain(speaking: true) ?? 0), 0.38 * 0.22, accuracy: 0.001)
+
+        let signal = try XCTUnwrap(act.node("signal"))
+        XCTAssertTrue(signal.isSignal)
+        XCTAssertEqual(signal.stage, .signal)
+        XCTAssertEqual(signal.options.map(\.action), [.tomorrow, .stay, .miss])
+        XCTAssertEqual(signal.options.map(\.next), ["finale-a", "finale-b", "finale-a"])
+        XCTAssertEqual(act.nodes.filter(\.isSignal).map(\.id), ["signal"])
+        // Choice-marked and unmarked options stay plain lines.
+        XCTAssertEqual(act.node("left")?.options.map(\.action), [.say, .say, .say])
+        XCTAssertEqual(act.node("arrival")?.options.map(\.action), [.say, .say, .say])
     }
 
     func testBrokenGraphFailsSafely() throws {
-        var object = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: sampleJSON()) as? [String: Any])
-        var nodes = try XCTUnwrap(object["nodes"] as? [[String: Any]])
-        var options = try XCTUnwrap(nodes[0]["options"] as? [[String: Any]])
-        options[0]["next"] = "missing-node"
-        nodes[0]["options"] = options
-        object["nodes"] = nodes
-        let data = try JSONSerialization.data(withJSONObject: object)
+        let data = try mutatedPackage { object in
+            var nodes = object["nodes"] as? [[String: Any]] ?? []
+            var options = nodes[1]["options"] as? [[String: Any]] ?? []
+            options[0]["next"] = "missing-node"
+            nodes[1]["options"] = options
+            object["nodes"] = nodes
+        }
         XCTAssertNil(SpaceEpisode.decodePlayable(data))
     }
 
-    func testMapsOntoExistingPlayerAct() throws {
-        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(sampleJSON()))
-        let act = episode.makeAct { assetId in assetId.map { "/cache/\($0).bin" } }
-        XCTAssertEqual(act.storyID, "remote.sua-rain-01")
-        XCTAssertEqual(act.version, 3)
-        XCTAssertEqual(act.start, "open")
-        XCTAssertEqual(act.nodes.count, 6)
-        XCTAssertEqual(act.nodes.filter { $0.stage == .ending }.count, 2)
-        XCTAssertEqual(act.node("open")?.background, "/cache/bg-open.bin")
-        XCTAssertEqual(act.node("open")?.lines.count, 2)
-        XCTAssertEqual(act.node("open")?.options.first?.reply?.en, "Reply a1")
-        XCTAssertEqual(act.node("end-warm")?.handoff?.en, "We shared one umbrella.")
-        XCTAssertEqual(act.node("end-quiet")?.handoff?.en, "She kept the spare umbrella for you.")
-        XCTAssertEqual(act.mix?.bgm, "/cache/music-rain.bin")
-        XCTAssertEqual(Double(act.mix?.gain(speaking: false) ?? 0), 0.3, accuracy: 0.001)
-        XCTAssertEqual(Double(act.mix?.gain(speaking: true) ?? 0), 0.075, accuracy: 0.001)
-        XCTAssertTrue(act.nodes.allSatisfy { !$0.isSignal })
-    }
-
-    func testListEnvelopeDropsUnplayablePackages() throws {
-        let good = String(decoding: sampleJSON(), as: UTF8.self)
-        let envelope = """
-        {"episodes":[\(good),{"schema":"other/v9","episodeId":"x"}],"nextCursor":"page-2"}
-        """
-        let list = try JSONDecoder().decode(SpaceEpisodeList.self, from: Data(envelope.utf8))
-        XCTAssertEqual(list.episodes.map(\.episodeId), ["sua-rain-01"])
-        XCTAssertEqual(list.nextCursor, "page-2")
-
-        let bare = try JSONDecoder().decode(SpaceEpisodeList.self, from: Data("[\(good)]".utf8))
-        XCTAssertEqual(bare.episodes.count, 1)
-        XCTAssertNil(bare.nextCursor)
-    }
+    // MARK: - Progress and memory
 
     func testProgressKeyIsolation() {
         let base = SpaceEpisodeProgress.storageKey(
-            account: "user-1", role: .sua, episodeId: "sua-rain-01", version: 3)
+            account: "user-1", role: .sua, episodeId: "sua-rain-01", version: 1)
         XCTAssertNotEqual(base, SpaceEpisodeProgress.storageKey(
-            account: "user-2", role: .sua, episodeId: "sua-rain-01", version: 3))
+            account: "user-2", role: .sua, episodeId: "sua-rain-01", version: 1))
         XCTAssertNotEqual(base, SpaceEpisodeProgress.storageKey(
-            account: "user-1", role: .vivienne, episodeId: "sua-rain-01", version: 3))
+            account: "user-1", role: .vivienne, episodeId: "sua-rain-01", version: 1))
         XCTAssertNotEqual(base, SpaceEpisodeProgress.storageKey(
-            account: "user-1", role: .sua, episodeId: "sua-rain-02", version: 3))
+            account: "user-1", role: .sua, episodeId: "sua-rain-02", version: 1))
         XCTAssertNotEqual(base, SpaceEpisodeProgress.storageKey(
-            account: "user-1", role: .sua, episodeId: "sua-rain-01", version: 4))
-        // Dots inside components cannot forge another account's key.
+            account: "user-1", role: .sua, episodeId: "sua-rain-01", version: 2))
         XCTAssertNotEqual(
             SpaceEpisodeProgress.storageKey(account: "a.b", role: .sua, episodeId: "e", version: 1),
             SpaceEpisodeProgress.storageKey(account: "a", role: .sua, episodeId: "b.e", version: 1))
         XCTAssertTrue(base.hasPrefix("velora.account.user-1."))
     }
 
-    func testProgressRecordsChoicesMemoryAndCompletion() throws {
-        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(sampleJSON()))
+    func testMarkersSaveSelectedTextNotLiteral() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         var progress = SpaceEpisodeProgress(episode: episode, now: Date(timeIntervalSince1970: 10))
-        XCTAssertEqual(progress.nodeId, "open")
-        let option = try XCTUnwrap(episode.node("open")?.options.first)
-        progress.recordChoice(nodeId: "open", option: option, chinese: false,
-                              now: Date(timeIntervalSince1970: 20))
-        XCTAssertEqual(progress.nodeId, "n2")
-        XCTAssertEqual(progress.choices.map(\.optionId), ["a1"])
-        XCTAssertEqual(progress.memoryMarkers, ["Chose a1"])
-        progress.complete(endingNodeId: "end-warm", handoff: "We shared one umbrella.",
-                          choiceSubject: "Sharing the umbrella",
-                          now: Date(timeIntervalSince1970: 30))
-        XCTAssertTrue(progress.isCompleted)
-        XCTAssertEqual(progress.handoffText, "We shared one umbrella.")
-        XCTAssertEqual(progress.choiceSubjectText, "Sharing the umbrella")
+        XCTAssertEqual(progress.nodeId, "arrival")
 
+        // memory: "" remembers nothing.
+        let unmarked = try XCTUnwrap(episode.node("arrival")?.options.first)
+        progress.recordChoice(nodeId: "arrival", option: unmarked, chinese: false,
+                              choiceSubject: "Sharing the umbrella",
+                              now: Date(timeIntervalSince1970: 20))
+        XCTAssertEqual(progress.nodeId, "left")
+        XCTAssertNil(progress.choices.last?.memory)
+        XCTAssertTrue(progress.memoryMarkers.isEmpty)
+
+        // memory: "choice" saves subject + selected text.
+        let choice = try XCTUnwrap(episode.node("left")?.options.first)
+        progress.recordChoice(nodeId: "left", option: choice, chinese: false,
+                              choiceSubject: "Sharing the umbrella",
+                              now: Date(timeIntervalSince1970: 30))
+        XCTAssertEqual(progress.choices.last?.marker, "choice")
+        XCTAssertEqual(progress.choices.last?.memory, "Drop your shoulders.")
+        XCTAssertEqual(progress.choices.last?.memorySubject, "Sharing the umbrella")
+        XCTAssertFalse(progress.choseStay)
+
+        // memory: "stay" saves the selected text, never the literal,
+        // and is remembered as a stay for re-entry.
+        let stay = try XCTUnwrap(episode.node("signal")?.options[1])
+        progress.recordChoice(nodeId: "signal", option: stay, chinese: false,
+                              choiceSubject: "Sharing the umbrella",
+                              now: Date(timeIntervalSince1970: 40))
+        XCTAssertEqual(progress.choices.last?.marker, "stay")
+        XCTAssertEqual(progress.choices.last?.memory, "Stay a little longer.")
+        XCTAssertTrue(progress.choseStay)
+        XCTAssertEqual(progress.memoryMarkers,
+                       ["Drop your shoulders.", "Stay a little longer."])
+        XCTAssertFalse(progress.memoryMarkers.contains("stay"))
+        XCTAssertFalse(progress.memoryMarkers.contains("choice"))
+
+        progress.complete(endingNodeId: "finale-b", handoff: "She kept the spare umbrella for you.",
+                          choiceSubject: "Sharing the umbrella",
+                          now: Date(timeIntervalSince1970: 50))
+        XCTAssertTrue(progress.isCompleted)
         let restored = try JSONDecoder().decode(
             SpaceEpisodeProgress.self, from: JSONEncoder().encode(progress))
         XCTAssertEqual(restored, progress)
+        XCTAssertTrue(restored.choseStay)
 
-        progress.restart(startNodeId: "open", now: Date(timeIntervalSince1970: 40))
+        progress.restart(startNodeId: "arrival", now: Date(timeIntervalSince1970: 60))
         XCTAssertFalse(progress.isCompleted)
-        XCTAssertEqual(progress.nodeId, "open")
+        XCTAssertEqual(progress.nodeId, "arrival")
         XCTAssertTrue(progress.choices.isEmpty)
         // Replaying never un-remembers.
-        XCTAssertEqual(progress.memoryMarkers, ["Chose a1"])
-        XCTAssertEqual(progress.handoffText, "We shared one umbrella.")
+        XCTAssertEqual(progress.memoryMarkers,
+                       ["Drop your shoulders.", "Stay a little longer."])
     }
 
-    func testAssetURLResolution() throws {
+    // MARK: - Assets
+
+    func testAssetURLResolutionPreservesVersionQuery() throws {
         let production = try XCTUnwrap(URL(string: "https://www.velora.black"))
         let candidate = try XCTUnwrap(URL(string: "https://www.velora.black/candidate"))
         XCTAssertEqual(
-            SpaceEpisode.resolvedAssetURL("/v1/space-episodes/e/assets/a", baseURL: production)?.absoluteString,
-            "https://www.velora.black/v1/space-episodes/e/assets/a")
+            SpaceEpisode.resolvedAssetURL(
+                "/v1/space-episodes/sua-rain-01/assets/image-sua-rain-1?version=1",
+                baseURL: production)?.absoluteString,
+            "https://www.velora.black/v1/space-episodes/sua-rain-01/assets/image-sua-rain-1?version=1")
         XCTAssertEqual(
-            SpaceEpisode.resolvedAssetURL("/v1/space-episodes/e/assets/a", baseURL: candidate)?.absoluteString,
-            "https://www.velora.black/candidate/v1/space-episodes/e/assets/a")
+            SpaceEpisode.resolvedAssetURL(
+                "/v1/space-episodes/sua-rain-01/assets/image-sua-rain-1?version=1",
+                baseURL: candidate)?.absoluteString,
+            "https://www.velora.black/candidate/v1/space-episodes/sua-rain-01/assets/image-sua-rain-1?version=1")
         XCTAssertEqual(
             SpaceEpisode.resolvedAssetURL("media/rain.m4a", baseURL: candidate)?.absoluteString,
             "https://www.velora.black/candidate/media/rain.m4a")
         XCTAssertEqual(
-            SpaceEpisode.resolvedAssetURL("https://cdn.example.com/x.jpg", baseURL: production)?.absoluteString,
-            "https://cdn.example.com/x.jpg")
+            SpaceEpisode.resolvedAssetURL("https://cdn.example.com/x.jpg?version=2",
+                                          baseURL: production)?.absoluteString,
+            "https://cdn.example.com/x.jpg?version=2")
         XCTAssertNil(SpaceEpisode.resolvedAssetURL(nil, baseURL: production))
         XCTAssertNil(SpaceEpisode.resolvedAssetURL("  ", baseURL: production))
 
@@ -233,13 +495,13 @@ final class SpaceEpisodeTests: XCTestCase {
     }
 
     func testLayoutDefaultsWhenAbsent() throws {
-        var object = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: sampleJSON()) as? [String: Any])
-        object["layout"] = nil
-        object["mix"] = nil
-        let data = try JSONSerialization.data(withJSONObject: object)
+        let data = try mutatedPackage { object in
+            object["layout"] = nil
+            object["mix"] = nil
+        }
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(data))
-        XCTAssertTrue(episode.layout.options)
+        XCTAssertEqual(episode.layout.optionsStyle, "swipe")
+        XCTAssertTrue(episode.layout.showsOptions)
         XCTAssertTrue(episode.layout.composer)
         XCTAssertTrue(episode.layout.call)
         XCTAssertTrue(episode.layout.autoVoice)

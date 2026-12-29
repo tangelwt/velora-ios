@@ -17,11 +17,26 @@ import ChatXStorage
 enum RemoteSpaceEpisodeProgressStore {
     static func load(account: String, role: FlagshipRole,
                      episode: SpaceEpisode) -> SpaceEpisodeProgress? {
+        load(account: account, role: role,
+             episodeId: episode.episodeId, version: episode.version)
+    }
+
+    /// Progress lookup from a list summary, before the full package
+    /// is fetched: the key needs only account + role + episode +
+    /// version, all of which the summary carries.
+    static func load(account: String, role: FlagshipRole,
+                     summary: SpaceEpisodeSummary) -> SpaceEpisodeProgress? {
+        load(account: account, role: role,
+             episodeId: summary.episodeId, version: summary.version)
+    }
+
+    private static func load(account: String, role: FlagshipRole,
+                             episodeId: String, version: Int) -> SpaceEpisodeProgress? {
         let key = SpaceEpisodeProgress.storageKey(
-            account: account, role: role, episodeId: episode.episodeId, version: episode.version)
+            account: account, role: role, episodeId: episodeId, version: version)
         guard let data = UserDefaults.standard.data(forKey: key),
               let progress = try? JSONDecoder().decode(SpaceEpisodeProgress.self, from: data),
-              progress.episodeId == episode.episodeId, progress.version == episode.version
+              progress.episodeId == episodeId, progress.version == version
         else { return nil }
         return progress
     }
@@ -36,11 +51,11 @@ enum RemoteSpaceEpisodeProgressStore {
         UserDefaults.standard.set(data, forKey: key)
     }
 
-    static func reset(account: String, role: FlagshipRole, episode: SpaceEpisode) {
-        guard AccountLocalCache.isStillCurrent(account) else { return }
-        var progress = load(account: account, role: role, episode: episode)
-            ?? SpaceEpisodeProgress(episode: episode)
-        progress.restart(startNodeId: episode.startNode?.id)
+    static func reset(account: String, role: FlagshipRole, summary: SpaceEpisodeSummary) {
+        guard AccountLocalCache.isStillCurrent(account),
+              var progress = load(account: account, role: role, summary: summary)
+        else { return }
+        progress.restart(startNodeId: summary.entryNodeId)
         save(progress, account: account, role: role)
     }
 }
@@ -92,18 +107,30 @@ final class PreparedRemoteEpisode {
     let episode: SpaceEpisode
     let act: StorySpaceAct
     let musicReference: String?
+    /// Downloaded package sound effects by moment ("enter"/"choice"/
+    /// "tap"/"knock"), as local file paths. A moment whose download
+    /// failed is absent and keeps the bundled sound.
+    let sfxReferences: [String: String]
     private let voiceSequences: [String: [URL]]
     private let onDemandVoice: [String: SpaceEpisode.Asset]
+    /// Every fixed line/reply subtitle in the package, both languages.
+    /// A known line with no ready clip is pending audio: subtitle
+    /// only, silently — not a missing-voice error.
+    private let knownTexts: Set<String>
     private let player = RemoteVoicePlayer()
 
     private init(episode: SpaceEpisode, act: StorySpaceAct, musicReference: String?,
+                 sfxReferences: [String: String],
                  voiceSequences: [String: [URL]],
-                 onDemandVoice: [String: SpaceEpisode.Asset]) {
+                 onDemandVoice: [String: SpaceEpisode.Asset],
+                 knownTexts: Set<String>) {
         self.episode = episode
         self.act = act
         self.musicReference = musicReference
+        self.sfxReferences = sfxReferences
         self.voiceSequences = voiceSequences
         self.onDemandVoice = onDemandVoice
+        self.knownTexts = knownTexts
     }
 
     static func prepare(_ episode: SpaceEpisode) async -> PreparedRemoteEpisode {
@@ -144,11 +171,13 @@ final class PreparedRemoteEpisode {
         // scene's lines play as one sequence.
         var sequences: [String: [URL]] = [:]
         var onDemand: [String: SpaceEpisode.Asset] = [:]
+        var known: Set<String> = []
         func register(text: SpaceEpisode.LocalizedText, urls: [URL],
                       asset: SpaceEpisode.Asset?) {
             for variant in [text.en, text.zh].compactMap({ $0 }) {
                 let key = variant.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty else { continue }
+                known.insert(key)
                 if !urls.isEmpty, sequences[key] == nil { sequences[key] = urls }
                 if urls.isEmpty, let asset, onDemand[key] == nil { onDemand[key] = asset }
             }
@@ -174,28 +203,41 @@ final class PreparedRemoteEpisode {
             }
         }
 
+        // Package sound effects, downloaded with every other asset
+        // above (option images included). Only local files map: a
+        // gateway URL cannot feed AVAudioPlayer, so a failed download
+        // keeps the bundled sound for that moment.
+        var sfx: [String: String] = [:]
+        for (moment, assetId) in episode.mix?.sfx?.byMoment ?? [:] {
+            if let file = files[assetId] { sfx[moment] = file.path }
+        }
+
         return PreparedRemoteEpisode(
             episode: episode,
             act: episode.makeAct(assetReference: reference),
             musicReference: reference(episode.mix?.musicAssetId),
+            sfxReferences: sfx,
             voiceSequences: sequences,
-            onDemandVoice: onDemand
+            onDemandVoice: onDemand,
+            knownTexts: known
         )
     }
 
-    /// Fixed lines only. Returns false when no clip exists so the player
-    /// can note the missing voice while keeping the subtitle up.
+    /// Fixed lines only. A ready clip plays; a known line whose clip
+    /// is still pending (audioAssetId null) reports success so the
+    /// subtitle stands silently, per the contract. False only for a
+    /// ready clip that could not be fetched or an unknown line.
     func speak(_ text: String) async -> Bool {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let urls = voiceSequences[key], !urls.isEmpty {
             return await player.play(urls)
         }
-        if let asset = onDemandVoice[key],
-           let file = try? await SpaceEpisodeService.shared.downloadAsset(
-               episode: episode, asset: asset) {
+        if let asset = onDemandVoice[key] {
+            guard let file = try? await SpaceEpisodeService.shared.downloadAsset(
+                episode: episode, asset: asset) else { return false }
             return await player.play([file])
         }
-        return false
+        return knownTexts.contains(key)
     }
 
     func prefetch(_ text: String) async {
@@ -309,32 +351,29 @@ enum RemoteSpaceEpisodeMemory {
 // MARK: - Episode list entry
 
 /// Latest published episode first, then the back catalogue, beside the
-/// bundled space entry. Renders nothing until episodes arrive, and
-/// nothing at all when the network or the catalogue is empty — the
-/// bundled space stays the only entry, with no blocking error.
+/// bundled space entry. The list endpoint returns summaries only;
+/// selecting one hands the summary to the host, which fetches the
+/// full package before playing. Renders nothing until summaries
+/// arrive, and nothing at all when the network or the catalogue is
+/// empty — the bundled space stays the only entry, no blocking error.
 struct RemoteSpaceEpisodeSection: View {
     let companion: CompanionProfile
     let account: String
     var bottomPadding: CGFloat = 0
-    let makeHost: (SpaceEpisode, String) -> AnyView
+    let makeHost: (SpaceEpisodeSummary, String) -> AnyView
 
-    @State private var episodes: [SpaceEpisode] = []
-    @State private var selected: SelectedEpisode?
+    @State private var summaries: [SpaceEpisodeSummary] = []
+    @State private var selected: SpaceEpisodeSummary?
     @State private var tick = 0
-
-    private struct SelectedEpisode: Identifiable {
-        let episode: SpaceEpisode
-        var id: String { "\(episode.episodeId).v\(episode.version)" }
-    }
 
     private var zh: Bool { Locale.current.language.languageCode?.identifier == "zh" }
 
     var body: some View {
         Group {
-            if let role = companion.flagship, !episodes.isEmpty {
+            if let role = companion.flagship, !summaries.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(episodes.indices, id: \.self) { index in
-                        row(episodes[index], role: role, latest: index == 0)
+                    ForEach(summaries.indices, id: \.self) { index in
+                        row(summaries[index], role: role, latest: index == 0)
                     }
                 }
                 .padding(.bottom, bottomPadding)
@@ -342,8 +381,8 @@ struct RemoteSpaceEpisodeSection: View {
             }
         }
         .task(id: "\(account)-\(companion.id)") { await load() }
-        .fullScreenCover(item: $selected, onDismiss: { tick += 1 }) { selection in
-            makeHost(selection.episode, account)
+        .fullScreenCover(item: $selected, onDismiss: { tick += 1 }) { summary in
+            makeHost(summary, account)
         }
     }
 
@@ -352,27 +391,27 @@ struct RemoteSpaceEpisodeSection: View {
         let captured = account
         guard let list = try? await SpaceEpisodeService.shared.episodes(role: role, limit: 10),
               AccountLocalCache.isStillCurrent(captured) else { return }
-        var fetched = list.episodes.filter { $0.flagshipRole == role }
+        var fetched = list.summaries.filter { $0.flagshipRole == role }
         if fetched.allSatisfy({ $0.publishedAt != nil }) {
             fetched.sort { ($0.publishedAt ?? "") > ($1.publishedAt ?? "") }
         }
-        episodes = fetched
+        summaries = fetched
     }
 
     @ViewBuilder
-    private func row(_ episode: SpaceEpisode, role: FlagshipRole, latest: Bool) -> some View {
+    private func row(_ summary: SpaceEpisodeSummary, role: FlagshipRole, latest: Bool) -> some View {
         let progress = RemoteSpaceEpisodeProgressStore.load(
-            account: account, role: role, episode: episode)
+            account: account, role: role, summary: summary)
         HStack(spacing: 8) {
             Button {
-                selected = SelectedEpisode(episode: episode)
+                selected = summary
             } label: {
                 // Same shape as the existing space invitation button:
                 // title over invitation copy, bordered, full width.
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(episode.title.text(chinese: zh))
+                    Text(summary.title.text(chinese: zh))
                         .font(latest ? .subheadline.bold() : .subheadline)
-                    Text(episode.invitation.text(chinese: zh))
+                    Text(summary.invitation.text(chinese: zh))
                         .font(.footnote)
                         .lineLimit(2)
                 }
@@ -380,7 +419,7 @@ struct RemoteSpaceEpisodeSection: View {
                 .padding(12)
             }
             .buttonStyle(.bordered)
-            .accessibilityIdentifier(role.screenID + ".remoteEpisode." + episode.episodeId)
+            .accessibilityIdentifier(role.screenID + ".remoteEpisode." + summary.episodeId)
 
             if let progress {
                 VStack(spacing: 6) {
@@ -391,7 +430,7 @@ struct RemoteSpaceEpisodeSection: View {
                             : (zh ? "进行中" : "In progress"))
                     Button {
                         RemoteSpaceEpisodeProgressStore.reset(
-                            account: account, role: role, episode: episode)
+                            account: account, role: role, summary: summary)
                         tick += 1
                     } label: {
                         Image(systemName: "arrow.counterclockwise")

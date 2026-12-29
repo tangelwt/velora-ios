@@ -34,6 +34,9 @@ public actor SpaceEpisodeService {
 
     // MARK: - Episodes
 
+    /// List summaries from the `{code: 0, data: {items, nextCursor}}`
+    /// envelope. Summaries have no nodes/assets and cannot be played;
+    /// fetch the full package with `episode(id:version:)` on selection.
     public func episodes(role: FlagshipRole, since: String? = nil,
                          limit: Int = 10, cursor: String? = nil) async throws -> SpaceEpisodeList {
         var components = URLComponents(url: endpoint("v1/space-episodes"),
@@ -48,6 +51,9 @@ public actor SpaceEpisodeService {
         return try JSONDecoder().decode(SpaceEpisodeList.self, from: data)
     }
 
+    /// Full package from the `{code: 0, data: {package}}` envelope.
+    /// Throws on network failure, a non-zero code, or an unplayable
+    /// package, so the host can leave instead of spinning.
     public func episode(id: String, version: Int? = nil) async throws -> SpaceEpisode {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
         guard let escaped = id.addingPercentEncoding(withAllowedCharacters: allowed) else {

@@ -24,10 +24,23 @@ struct SharedStoryView: View {
     var prefetch: @MainActor (String) async -> Void = { _ in }
     /// Remote episode layout switches. Defaults reproduce the bundled
     /// acts exactly; a published package may hide pieces of the chrome.
+    /// Visibility only: a package whose layout.options style is "list"
+    /// still plays in this existing swipe player — the style is data,
+    /// the screen does not change (UI freeze).
     var showsOptions = true
     var showsComposer = true
     var showsCall = true
     var sfxEnabled = true
+    /// Package sound effects by moment ("enter"/"choice"/"tap"/
+    /// "knock") as local file paths; absent moments keep the bundled
+    /// sounds. All of them obey `sfxEnabled`.
+    var sfxReferences: [String: String] = [:]
+    /// The bundled acts replace the ending with their stay lines,
+    /// place and boudoir shot when she was asked to stay. A remote
+    /// episode authors its own endings, so the host turns this off:
+    /// selectedStay still follows the stay option, but the package's
+    /// ending lines, place and background stay as published.
+    var usesBundledStayEnding = true
     /// `nil` keeps the built-in ending suggestions, `[]` hides them.
     var endingSuggestions: [String]? = nil
     /// Per-option tone tags from the package, keyed by "nodeId/optionId".
@@ -71,7 +84,7 @@ struct SharedStoryView: View {
     private var allowedShots: [String] { StoryShot.allowed(role: role, stage: node.stage, stayed: stayed) }
     private var portraitReference: String? {
         if let shot, let reference = StoryShot.reference(role: role, shot: shot) { return reference }
-        if stayed, node.stage == .ending, let reference = StoryShot.reference(role: role, shot: "boudoir") { return reference }
+        if usesBundledStayEnding, stayed, node.stage == .ending, let reference = StoryShot.reference(role: role, shot: "boudoir") { return reference }
         return node.background
     }
     private var quote: String {
@@ -106,10 +119,10 @@ struct SharedStoryView: View {
     }
 
     private var place: String {
-        if stayed, node.stage == .ending, role == .vivienne {
+        if usesBundledStayEnding, stayed, node.stage == .ending, role == .vivienne {
             return zh ? "楼上 · 她把灯留给你" : "Upstairs · she left the lamp on"
         }
-        if stayed, node.stage == .ending, role == .odette {
+        if usesBundledStayEnding, stayed, node.stage == .ending, role == .odette {
             return zh ? "锁了门的健身房 · 这一分钟归你" : "Locked gym · this minute is yours"
         }
         return node.scene.text(chinese: zh)
@@ -179,9 +192,11 @@ struct SharedStoryView: View {
         }
         if respectActMusic {
             media.start(act.mix, bgmOverride: self.bgmOverride,
-                        allowBundledFallback: false, respectMixVolume: true)
+                        allowBundledFallback: false, respectMixVolume: true,
+                        sfxEnabled: sfxEnabled, sfxReferences: sfxReferences)
         } else {
-            media.start(act.mix, bgmOverride: bgmOverride)
+            media.start(act.mix, bgmOverride: bgmOverride,
+                        sfxEnabled: sfxEnabled, sfxReferences: sfxReferences)
         }
         media.enter(node, playVoice: false)
     }
@@ -449,7 +464,13 @@ struct SharedStoryView: View {
         guard !ready, !Task.isCancelled, scene.id == node.id else { return }
         shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
         var lines = scene.lines.map { $0.text(chinese: zh) }
-        let special = stayed && scene.stage == .ending ? StorySpaceAct.stayEnding(role: role, chinese: zh) : nil
+        let special = usesBundledStayEnding && stayed && scene.stage == .ending
+            ? StorySpaceAct.stayEnding(role: role, chinese: zh) : nil
+        // Package knock at the signal question, when the package
+        // ships one; the bundled acts keep their current silence here.
+        if scene.isSignal, sfxEnabled, sfxReferences["knock"] != nil {
+            media.playKnock()
+        }
         if let special { lines = special }
         if scene.stage == .ending {
             do { try advanceScene(scene, zh) }

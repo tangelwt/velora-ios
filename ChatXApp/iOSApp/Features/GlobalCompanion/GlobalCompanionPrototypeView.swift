@@ -6206,14 +6206,17 @@ private struct StorySpaceHost: View {
 }
 
 /// Remote published episode in the same space player as the bundled
-/// acts. Assets are prepared before entry; progress, memory markers and
-/// the closing handoff follow the bundled paths, isolated per account,
-/// role, episode and version.
+/// acts. Entry starts from a list summary: the full package is
+/// fetched from the detail endpoint first (a summary has no nodes to
+/// play), then assets are prepared. Progress, memory markers and the
+/// closing handoff follow the bundled paths, isolated per account,
+/// role, episode and version. Any failure leaves the space instead
+/// of spinning — the bundled acts remain the fallback.
 private struct RemoteStorySpaceHost: View {
     let account: String
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
-    let episode: SpaceEpisode
+    let summary: SpaceEpisodeSummary
     @Environment(\.catalogAvatarFiles) private var files
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -6222,6 +6225,7 @@ private struct RemoteStorySpaceHost: View {
     @State private var progress: SpaceEpisodeProgress?
     @State private var showEnergyStore = false
     @State private var showVoiceCall = false
+    @State private var failed = false
     @State private var voiceCache = SpaceVoiceCache()
 
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
@@ -6244,7 +6248,30 @@ private struct RemoteStorySpaceHost: View {
     }
 
     private func prepare() async {
-        guard let role = companion.flagship, prepared == nil else { return }
+        guard let role = companion.flagship, prepared == nil, !failed else {
+            if companion.flagship == nil { dismiss() }
+            return
+        }
+        // Summary in, full package out. A failed or mismatched detail
+        // fetch dismisses back to the entry list rather than leaving
+        // a ProgressView up forever.
+        let episode: SpaceEpisode
+        do {
+            episode = try await SpaceEpisodeService.shared.episode(
+                id: summary.episodeId, version: summary.version)
+        } catch {
+            failed = true
+            dismiss()
+            return
+        }
+        guard episode.episodeId == summary.episodeId,
+              episode.version == summary.version,
+              episode.flagshipRole == role,
+              AccountLocalCache.isStillCurrent(account) else {
+            failed = true
+            dismiss()
+            return
+        }
         let loaded = await PreparedRemoteEpisode.prepare(episode)
         guard AccountLocalCache.isStillCurrent(account) else { return }
         var state = RemoteSpaceEpisodeProgressStore.load(
@@ -6272,10 +6299,11 @@ private struct RemoteStorySpaceHost: View {
 
     private func space(_ role: FlagshipRole, prepared: PreparedRemoteEpisode,
                        initial: StorySpaceAct.Node) -> some View {
+        let episode = prepared.episode
         let layout = episode.layout
         return SharedStoryView(
             role: role, act: prepared.act, initial: initial, artwork: artwork(role),
-            stayedInitially: false,
+            stayedInitially: progress?.choseStay ?? false,
             commit: { option, text, _ in
                 try commit(option: option, text: text, role: role)
             }, advanceScene: { node, chinese in
@@ -6288,22 +6316,31 @@ private struct RemoteStorySpaceHost: View {
                     return await voiceCache.speak(text, live: true,
                                                   companion: companion, runtime: runtime)
                 }
-                // Auto-voice off means subtitle-only by design, not a
-                // missing clip, so report success and stay quiet.
-                guard layout.autoVoice else { return true }
+                // Ready pre-recorded audio always speaks, even when
+                // the package carries a leftover autoVoice: false from
+                // preview authoring (see effectiveAutoVoice). Only a
+                // package with no ready audio stays subtitle-only, and
+                // then silently, not as a missing clip.
+                guard episode.effectiveAutoVoice else { return true }
                 return await prepared.speak(text)
             }, prefetch: { text in
                 await prepared.prefetch(text)
             },
-            showsOptions: layout.options,
+            // Visibility only. layout.optionsStyle ("swipe"/"list")
+            // is recorded from the package but intentionally does not
+            // change the player: both styles use the existing swipe
+            // visuals (UI freeze).
+            showsOptions: layout.showsOptions,
             showsComposer: layout.composer,
             showsCall: layout.call,
             sfxEnabled: layout.sfx,
+            sfxReferences: prepared.sfxReferences,
+            usesBundledStayEnding: false,
             endingSuggestions: layout.endingSuggestions?.map { $0.text(chinese: zh) },
             optionTags: Dictionary(
                 episode.nodes.flatMap { node in
                     node.options.compactMap { option in
-                        option.tag.map { (node.id + "/" + option.id, $0) }
+                        option.tagText.map { (node.id + "/" + option.id, $0) }
                     }
                 },
                 uniquingKeysWith: { first, _ in first }),
@@ -6342,7 +6379,9 @@ private struct RemoteStorySpaceHost: View {
     }
 
     private func commit(option: StorySpaceAct.Option, text: String, role: FlagshipRole) throws {
-        guard var state = progress else { throw CocoaError(.fileWriteUnknown) }
+        guard var state = progress, let episode = prepared?.episode else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         // The saved node is authoritative; fall back to any node carrying
         // this option id so a resumed save can never wedge the space.
         let node = episode.nodes.first {
@@ -6351,7 +6390,8 @@ private struct RemoteStorySpaceHost: View {
         guard let node, let actual = node.options.first(where: { $0.id == option.id }) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        state.recordChoice(nodeId: node.id, option: actual, chinese: zh)
+        state.recordChoice(nodeId: node.id, option: actual, chinese: zh,
+                           choiceSubject: episode.choiceSubject.text(chinese: zh))
         progress = state
         RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
         RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
@@ -6360,7 +6400,8 @@ private struct RemoteStorySpaceHost: View {
 
     private func advanceScene(node: StorySpaceAct.Node, chinese: Bool,
                               role: FlagshipRole, act: StorySpaceAct) throws {
-        guard node.stage == .ending, var state = progress else {
+        guard node.stage == .ending, var state = progress,
+              let episode = prepared?.episode else {
             throw CocoaError(.fileWriteUnknown)
         }
         if state.isCompleted, state.endingNodeId == node.id { return }
@@ -7439,9 +7480,9 @@ private struct CharacterDetailScreen: View {
                     companion: companion,
                     account: AccountLocalCache.localNamespaceID,
                     bottomPadding: 16
-                ) { episode, account in
+                ) { summary, account in
                     AnyView(RemoteStorySpaceHost(account: account, companion: companion,
-                                                 runtime: runtime, episode: episode))
+                                                 runtime: runtime, summary: summary))
                 }
             }
             mediaPanel.padding(.bottom, 16)
@@ -11137,9 +11178,9 @@ private struct ChatConvoScreen: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(role.screenID + ".inbox")
-                RemoteSpaceEpisodeSection(companion: companion, account: account) { episode, account in
+                RemoteSpaceEpisodeSection(companion: companion, account: account) { summary, account in
                     AnyView(RemoteStorySpaceHost(account: account, companion: companion,
-                                                 runtime: runtime, episode: episode))
+                                                 runtime: runtime, summary: summary))
                 }
             }
             .padding(.horizontal, 16)

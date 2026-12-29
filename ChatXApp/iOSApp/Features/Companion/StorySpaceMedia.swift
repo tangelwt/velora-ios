@@ -55,7 +55,8 @@ final class StorySpaceMedia: ObservableObject {
     private var setupTask: Task<Void, Never>?
 
     func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil,
-               allowBundledFallback: Bool = true, respectMixVolume: Bool = false) {
+               allowBundledFallback: Bool = true, respectMixVolume: Bool = false,
+               sfxEnabled: Bool = true, sfxReferences: [String: String] = [:]) {
         stop()
         self.mix = mix
         self.respectMixVolume = respectMixVolume
@@ -69,17 +70,22 @@ final class StorySpaceMedia: ObservableObject {
             // coexist; ducking is handled by volume, not interruption.
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? AVAudioSession.sharedInstance().setActive(true)
-            let tap = Self.player("space-tap")
-            let choice = Self.player("space-choice")
-            let knock = Self.player("space-knock")
-            let enter = Self.player("space-enter")
+            // Package sound effects replace the bundled ones moment by
+            // moment; a moment the package does not ship (or whose
+            // download failed) keeps its bundled sound.
+            let tap = Self.player(reference: sfxReferences["tap"]) ?? Self.player("space-tap")
+            let choice = Self.player(reference: sfxReferences["choice"]) ?? Self.player("space-choice")
+            let knock = Self.player(reference: sfxReferences["knock"]) ?? Self.player("space-knock")
+            let enter = Self.player(reference: sfxReferences["enter"]) ?? Self.player("space-enter")
             await MainActor.run { [weak self] in
                 guard let self, self.startGeneration == generation else { return }
                 self.tapPlayer = tap
                 self.choicePlayer = choice
                 self.knockPlayer = knock
                 self.enterPlayer = enter
-                self.replay(enter)
+                // The enter sound obeys the same sfx switch as tap and
+                // choice; a package with sfx off enters silently.
+                if sfxEnabled { self.replay(enter) }
             }
         }
         let fallback = allowBundledFallback
@@ -204,6 +210,16 @@ final class StorySpaceMedia: ObservableObject {
 
     private nonisolated static func player(_ name: String) -> AVAudioPlayer? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "m4a") else { return nil }
+        return player(contentsOf: url)
+    }
+
+    /// Downloaded package sound effect (local file path or file URL).
+    private nonisolated static func player(reference: String?) -> AVAudioPlayer? {
+        guard let reference, let url = StoryArtwork.url(reference), url.isFileURL else { return nil }
+        return player(contentsOf: url)
+    }
+
+    private nonisolated static func player(contentsOf url: URL) -> AVAudioPlayer? {
         let player = try? AVAudioPlayer(contentsOf: url)
         player?.prepareToPlay()
         player?.volume = 0.9
