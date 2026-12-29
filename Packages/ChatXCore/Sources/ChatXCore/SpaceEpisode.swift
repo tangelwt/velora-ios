@@ -893,9 +893,18 @@ public struct SpaceEpisode: Codable, Sendable {
               host == baseURL.host?.lowercased(),
               url.user == nil, url.password == nil else { return false }
         let scheme = url.scheme?.lowercased()
+        let baseScheme = baseURL.scheme?.lowercased()
+        // Origin means scheme + host + port: the same host on another
+        // port is a different origin (another service entirely), so
+        // the effective port must match the gateway base exactly.
+        func effectivePort(_ candidate: URL, scheme: String?) -> Int? {
+            candidate.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+        }
+        guard effectivePort(url, scheme: scheme)
+                == effectivePort(baseURL, scheme: baseScheme) else { return false }
         if scheme == "https" { return true }
         // Local gateway (Info.plist override): http on the same host only.
-        return scheme == "http" && baseURL.scheme?.lowercased() == "http"
+        return scheme == "http" && baseScheme == "http"
     }
 
     /// Redirect policy for asset/API fetches: a redirect may only stay
@@ -953,12 +962,23 @@ public struct SpaceEpisode: Codable, Sendable {
         return components?.url
     }
 
-    /// `nil`/empty expected hash means the package declared none; the bytes
-    /// are then accepted unverified rather than blocking playback.
+    /// A remote package asset must declare its SHA-256: a missing or
+    /// empty declaration never matches, so unverified bytes are
+    /// refused rather than played. The slot stays empty (avatar /
+    /// bundled sound / silent subtitle) instead.
     public static func sha256Matches(expected: String?, actualHex: String) -> Bool {
         guard let expected = expected?.trimmingCharacters(in: .whitespaces).lowercased(),
-              !expected.isEmpty else { return true }
+              !expected.isEmpty else { return false }
         return expected == actualHex.lowercased()
+    }
+
+    /// Whether an asset declares a usable SHA-256 (64 hex digits).
+    /// Assets without one are not downloadable at all.
+    public static func declaresSHA256(_ asset: Asset) -> Bool {
+        guard let hash = asset.sha256?
+            .trimmingCharacters(in: .whitespaces).lowercased(),
+              hash.count == 64 else { return false }
+        return hash.allSatisfy { $0.isHexDigit }
     }
 }
 
@@ -1396,6 +1416,19 @@ extension SpaceEpisode {
         return ordered
     }
 
+    /// Background prefetch order after entry: the entry assets first
+    /// (any whose entry wait timed out and was cancelled are retried
+    /// here instead of being excluded for the whole session; ones
+    /// that already landed are cache hits), then every remaining
+    /// asset in scene order.
+    public func backgroundPrefetchAssetIDs(entryIDs: [String]) -> [String] {
+        var ordered = entryIDs.filter { asset($0) != nil }
+        for id in prefetchAssetIDs(after: entryIDs) where !ordered.contains(id) {
+            ordered.append(id)
+        }
+        return ordered
+    }
+
     /// Every remaining downloadable asset in scene order, for the
     /// cancellable background prefetch after entry.
     public func prefetchAssetIDs(after entryIDs: [String]) -> [String] {
@@ -1440,5 +1473,113 @@ public enum SubtitleDwell {
             units += (0x4E00...0x9FFF).contains(Int(scalar.value)) ? 2.2 : 1
         }
         return min(6, max(1.4, 0.9 + units * 0.055))
+    }
+}
+
+/// What completing a remote episode writes to memory, and what stale
+/// records it clears first. One layer only, matching the bundled
+/// acts (one choice summary + the date, written together at the
+/// end): per-question choice records are never written, and legacy
+/// per-question records from earlier builds are cleared on
+/// completion so a replay that changes an answer cannot leave the
+/// old answer remembered. An all-do-not-save completion writes
+/// nothing at all — no summary and no date — and clears any summary
+/// or date an earlier run of this episode version left behind.
+/// Nothing is written or cleared before completion, so a replay in
+/// progress keeps the previous run's memory until it finishes.
+public struct SpaceEpisodeMemoryPlan: Equatable, Sendable {
+    public struct Entry: Equatable, Sendable {
+        /// Deterministic-id purpose ("choiceSubject" / "date").
+        public let purpose: String
+        public let kind: CompanionMemory.Kind
+        public let subject: String
+        public let value: String
+    }
+
+    public let entries: [Entry]
+    /// Legacy per-question purposes to delete (remembered as deleted,
+    /// so a stale server snapshot cannot resurrect them).
+    public let legacyPurposes: [String]
+    /// Summary/date purposes to delete because this completion saved
+    /// nothing. Not remembered as deleted: a later replay that does
+    /// save must be able to write them again under the same ids.
+    public let clearedPurposes: [String]
+
+    public static func plan(episode: SpaceEpisode, progress: SpaceEpisodeProgress,
+                            chinese: Bool, day: String?) -> SpaceEpisodeMemoryPlan {
+        guard progress.isCompleted else {
+            return SpaceEpisodeMemoryPlan(entries: [], legacyPurposes: [],
+                                          clearedPurposes: [])
+        }
+        let legacy = episode.nodes.flatMap { node in
+            node.options.map { "choice.\(node.id).\($0.id)" }
+        }
+        guard let summary = progress.completionSummary else {
+            return SpaceEpisodeMemoryPlan(
+                entries: [], legacyPurposes: legacy,
+                clearedPurposes: ["choiceSubject", "date"])
+        }
+        var entries = [Entry(
+            purpose: "choiceSubject", kind: .choice,
+            subject: progress.choiceSubjectText
+                ?? episode.choiceSubject.text(chinese: chinese),
+            value: summary)]
+        if let day {
+            entries.append(Entry(
+                purpose: "date", kind: .date,
+                subject: episode.title.text(chinese: chinese), value: day))
+        }
+        return SpaceEpisodeMemoryPlan(entries: entries, legacyPurposes: legacy,
+                                      clearedPurposes: [])
+    }
+}
+
+/// Waits for a downloaded scene picture to land, however long the
+/// background prefetch takes. The previous bounded wait (~20s)
+/// stranded a picture that arrived later on the avatar for the rest
+/// of the scene. Polling stops only on arrival or cancellation
+/// (scene change / space close cancels the view task).
+public enum LateAssetWait {
+    public static func waitUntilPresent(
+        exists: @Sendable () -> Bool,
+        sleep: @Sendable () async -> Void
+    ) async -> Bool {
+        while !Task.isCancelled {
+            if exists() { return true }
+            await sleep()
+        }
+        return false
+    }
+}
+
+/// Cancellation gate for background prefetch. Closing the space
+/// during loading cancels the gate; a prepare that finishes after
+/// the host disappeared must not start a prefetch nobody can cancel.
+public struct PrefetchGate: Equatable, Sendable {
+    public private(set) var isCancelled = false
+    public init() {}
+    public mutating func cancel() { isCancelled = true }
+    public func mayStart(taskIsCancelled: Bool) -> Bool {
+        !isCancelled && !taskIsCancelled
+    }
+}
+
+/// Which space the root presenter is showing. Bundled and remote
+/// episodes share the one root-level presenter and close path; a
+/// late close from an older presentation must never pop a newer one.
+public enum SpacePresentationRoute: Equatable, Sendable {
+    case bundled
+    case remote(episodeId: String, version: Int)
+
+    public init(summary: SpaceEpisodeSummary?) {
+        if let summary {
+            self = .remote(episodeId: summary.episodeId, version: summary.version)
+        } else {
+            self = .bundled
+        }
+    }
+
+    public static func shouldClose(currentID: UUID?, closingID: UUID) -> Bool {
+        currentID == closingID
     }
 }

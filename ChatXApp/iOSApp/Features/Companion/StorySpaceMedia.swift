@@ -252,28 +252,34 @@ struct StoryCardPortrait: View {
             let url = art.imageURL(reference)
             // A remote scene picture is referenced by its verified
             // local file path before the background prefetch lands
-            // it. Wait for that file (bounded) instead of flashing
-            // the avatar or an old bundled shot; the avatar only
-            // stands in while waiting, and for good if the download
-            // ultimately fails verification or never arrives.
-            for attempt in 0..<40 {
-                if Task.isCancelled { return }
-                if let url, let loaded = await load(url), !Task.isCancelled,
-                   loaded.size.width > 0, loaded.size.height > 0 {
-                    image = loaded
-                    return
-                }
-                guard let url, url.isFileURL, attempt < 39 else { break }
+            // it. Wait for that file however long it takes — a
+            // bounded wait stranded a picture arriving after ~20s
+            // on the avatar for the rest of the scene. The avatar
+            // stands in while waiting; scene change or closing the
+            // space cancels this task and ends the wait.
+            if let url, let loaded = await load(url), !Task.isCancelled,
+               loaded.size.width > 0, loaded.size.height > 0 {
+                image = loaded
+                return
+            }
+            guard let url, url.isFileURL else {
                 if image == nil, let avatar = art.avatar,
                    let loaded = await load(avatar), !Task.isCancelled {
                     image = loaded
                 }
-                try? await Task.sleep(for: .milliseconds(500))
+                return
             }
             if image == nil, let avatar = art.avatar,
                let loaded = await load(avatar), !Task.isCancelled {
                 image = loaded
             }
+            let arrived = await LateAssetWait.waitUntilPresent(
+                exists: { FileManager.default.fileExists(atPath: url.path) },
+                sleep: { try? await Task.sleep(for: .milliseconds(500)) })
+            guard arrived, !Task.isCancelled,
+                  let loaded = await load(url), !Task.isCancelled,
+                  loaded.size.width > 0, loaded.size.height > 0 else { return }
+            image = loaded
         }
     }
 
@@ -391,8 +397,21 @@ struct StorySpaceBackdrop: View {
             let url = art.imageURL(node.background)
             let fallback = node.fallbackAsset.flatMap { UIImage(named: $0) }
             show(Shot(id: node.id, background: fallback, person: nil, zoom: zoom))
-            if let url, url != art.avatar, let image = await portrait(url), !Task.isCancelled {
-                show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+            if let url, url != art.avatar {
+                if let image = await portrait(url), !Task.isCancelled {
+                    show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+                } else if url.isFileURL {
+                    // Remote picture still downloading: keep waiting
+                    // past any fixed deadline and swap it in the
+                    // moment it lands, instead of leaving the avatar
+                    // up for the whole scene.
+                    let arrived = await LateAssetWait.waitUntilPresent(
+                        exists: { FileManager.default.fileExists(atPath: url.path) },
+                        sleep: { try? await Task.sleep(for: .milliseconds(500)) })
+                    if arrived, let image = await portrait(url), !Task.isCancelled {
+                        show(Shot(id: node.id + ".still", background: image, person: nil, zoom: zoom))
+                    }
+                }
             }
             if let layers = node.layers, let back = art.imageURL(layers.background),
                let front = art.imageURL(layers.person), !Task.isCancelled,

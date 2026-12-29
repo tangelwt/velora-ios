@@ -1298,9 +1298,23 @@ private final class VeloraRuntimeState {
         presentedSpace = StorySpaceDestination(account: account, companion: companion)
     }
 
+    /// Remote episodes open through the same root presenter as the
+    /// bundled space — never a fullScreenCover owned by the entry
+    /// list, which an entry refresh could dismiss mid-episode.
+    func openRemoteSpace(_ companion: CompanionProfile, account: String,
+                         summary: SpaceEpisodeSummary) {
+        guard presentedSpace == nil,
+              SharedStoryPilot.shared.canPlay(companion, account: account),
+              summary.flagshipRole == companion.flagship else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        presentedSpace = StorySpaceDestination(account: account, companion: companion,
+                                               remoteSummary: summary)
+    }
+
     // A late close from an older view must never pop a newly opened space.
     func closeSpace(id: UUID) {
-        guard presentedSpace?.id == id else { return }
+        guard SpacePresentationRoute.shouldClose(currentID: presentedSpace?.id,
+                                                closingID: id) else { return }
         presentedSpace = nil
         stopSpeaking()
     }
@@ -6118,6 +6132,10 @@ private struct StorySpaceDestination: Identifiable {
     let id = UUID()
     let account: String
     let companion: CompanionProfile
+    /// Non-nil for a published remote episode; nil is the bundled act.
+    var remoteSummary: SpaceEpisodeSummary? = nil
+
+    var route: SpacePresentationRoute { SpacePresentationRoute(summary: remoteSummary) }
 }
 
 /// Own the presentation in the root hierarchy. A paged TabView, account
@@ -6132,13 +6150,21 @@ private struct StorySpacePresenter: ViewModifier {
                 .allowsHitTesting(route == nil)
                 .accessibilityHidden(route != nil)
             if let route {
-                StorySpaceHost(account: route.account, companion: route.companion, runtime: runtime,
-                               close: { runtime.closeSpace(id: route.id) })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black.ignoresSafeArea())
-                    .accessibilityAction(.escape) { runtime.closeSpace(id: route.id) }
-                    .id(route.id)
-                    .zIndex(1)
+                Group {
+                    if let summary = route.remoteSummary {
+                        RemoteStorySpaceHost(account: route.account, companion: route.companion,
+                                             runtime: runtime, summary: summary,
+                                             close: { runtime.closeSpace(id: route.id) })
+                    } else {
+                        StorySpaceHost(account: route.account, companion: route.companion, runtime: runtime,
+                                       close: { runtime.closeSpace(id: route.id) })
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.ignoresSafeArea())
+                .accessibilityAction(.escape) { runtime.closeSpace(id: route.id) }
+                .id(route.id)
+                .zIndex(1)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
@@ -6290,8 +6316,10 @@ private struct RemoteStorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     let summary: SpaceEpisodeSummary
+    /// Same close path as the bundled space: the root presenter
+    /// clears the route (id-guarded) and stops speech.
+    let close: () -> Void
     @Environment(\.catalogAvatarFiles) private var files
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @State private var prepared: PreparedRemoteEpisode?
     @State private var initial: StorySpaceAct.Node?
@@ -6302,6 +6330,10 @@ private struct RemoteStorySpaceHost: View {
     @State private var unpublished = false
     @State private var attempt = 0
     @State private var voiceCache = SpaceVoiceCache()
+    /// Set when the host leaves the hierarchy, including while the
+    /// episode is still loading: a prepare finishing afterwards
+    /// must not start a prefetch nobody can cancel.
+    @State private var hostGone = false
 
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
 
@@ -6311,7 +6343,7 @@ private struct RemoteStorySpaceHost: View {
                 space(role, prepared: prepared, initial: initial)
             } else if failed {
                 // Weak network / unpublished: exit or retry, never a
-                // spinner with no way out. Dismissing reloads the
+                // spinner with no way out. Closing reloads the
                 // list, so an unpublished row disappears there too.
                 VStack(spacing: 16) {
                     Text(unpublished
@@ -6326,7 +6358,7 @@ private struct RemoteStorySpaceHost: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                    Button(zh ? "关闭" : "Close") { dismiss() }
+                    Button(zh ? "关闭" : "Close") { close() }
                         .buttonStyle(.bordered)
                 }
                 .foregroundStyle(.white)
@@ -6336,7 +6368,7 @@ private struct RemoteStorySpaceHost: View {
             } else {
                 VStack(spacing: 16) {
                     ProgressView()
-                    Button(zh ? "取消" : "Cancel") { dismiss() }
+                    Button(zh ? "取消" : "Cancel") { close() }
                         .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -6344,15 +6376,23 @@ private struct RemoteStorySpaceHost: View {
                 .task(id: attempt) { await prepare() }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in close() }
         .onChange(of: ProactivePreferencesStore.shared.account) { _, _ in
-            if !AccountLocalCache.isStillCurrent(account) { dismiss() }
+            if !AccountLocalCache.isStillCurrent(account) { close() }
+        }
+        .onDisappear {
+            // Also fires while still loading, before `prepared`
+            // exists: hostGone stops the finishing prepare from
+            // starting an orphan prefetch (see prepare()).
+            hostGone = true
+            prepared?.stopVoice()
+            prepared?.cancelPrefetch()
         }
     }
 
     private func prepare() async {
         guard let role = companion.flagship, prepared == nil, !failed else {
-            if companion.flagship == nil { dismiss() }
+            if companion.flagship == nil { close() }
             return
         }
         // Summary in, full package out. A failed fetch offers retry
@@ -6396,7 +6436,8 @@ private struct RemoteStorySpaceHost: View {
         }
         let loaded = await PreparedRemoteEpisode.prepare(
             episode, initialNodeId: initialNodeId)
-        guard AccountLocalCache.isStillCurrent(account) else {
+        guard !hostGone, !Task.isCancelled,
+              AccountLocalCache.isStillCurrent(account) else {
             loaded.cancelPrefetch()
             return
         }
@@ -6462,7 +6503,7 @@ private struct RemoteStorySpaceHost: View {
             voiceTimeoutSeconds: 60,
             remoteEpisode: true,
             callPresented: $showVoiceCall,
-            close: { dismiss() })
+            close: close)
             .id([account, episode.episodeId, String(episode.version)])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear {
@@ -7556,10 +7597,10 @@ private struct CharacterDetailScreen: View {
                 RemoteSpaceEpisodeSection(
                     companion: companion,
                     account: AccountLocalCache.localNamespaceID,
-                    bottomPadding: 16
+                    bottomPadding: 16,
+                    spacePresented: runtime.presentedSpace != nil
                 ) { summary, account in
-                    AnyView(RemoteStorySpaceHost(account: account, companion: companion,
-                                                 runtime: runtime, summary: summary))
+                    runtime.openRemoteSpace(companion, account: account, summary: summary)
                 }
             }
             mediaPanel.padding(.bottom, 16)
@@ -11245,9 +11286,11 @@ private struct ChatConvoScreen: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier(role.screenID + ".inbox")
-                RemoteSpaceEpisodeSection(companion: companion, account: account) { summary, account in
-                    AnyView(RemoteStorySpaceHost(account: account, companion: companion,
-                                                 runtime: runtime, summary: summary))
+                RemoteSpaceEpisodeSection(
+                    companion: companion, account: account,
+                    spacePresented: runtime.presentedSpace != nil
+                ) { summary, account in
+                    runtime.openRemoteSpace(companion, account: account, summary: summary)
                 }
             }
             .padding(.horizontal, 16)
