@@ -59,11 +59,12 @@ public struct StorySpaceAct: Codable, Sendable {
         /// Per-option scene picture, shown the moment this answer is
         /// chosen (owner 2026-12-31: every option has its own image).
         /// Same reference format as `Node.background`. Bundled acts
-        /// point at https URLs on www.velora.black (the option images
-        /// are pre-downloaded to the phone at launch, not shipped in
-        /// the app bundle); remote episodes resolve to a downloaded
-        /// local file path. `nil` (older packages) keeps the node
-        /// picture during the reply.
+        /// map each option onto one of the character's existing scene
+        /// shots (owner 2026-12-31: no new option images) — Vivienne
+        /// `bundle:` files, Sua/Odette https shots pre-downloaded to
+        /// the phone at launch; remote episodes resolve to a
+        /// downloaded local file path. `nil` (older packages) keeps
+        /// the node picture during the reply.
         public let background: String?
         public init(id: String, text: Copy, action: Action, next: String, reply: Copy?,
                     background: String? = nil) {
@@ -267,8 +268,8 @@ public struct StorySpaceAct: Codable, Sendable {
         return text
     }
 
-    /// Bundled option pictures are https URLs (or, hypothetically,
-    /// bundle files); anything else is a typo that would silently
+    /// Bundled option pictures are existing shots: bundle files or
+    /// https URLs. Anything else is a typo that would silently
     /// never show.
     static func validBundledReference(_ reference: String) -> Bool {
         if reference.hasPrefix("bundle:") {

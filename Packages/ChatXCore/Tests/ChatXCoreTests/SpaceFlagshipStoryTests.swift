@@ -228,19 +228,39 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         return node
     }
 
-    /// Owner 2026-12-31: every option has its own picture. The 36
-    /// images live on the server (too heavy for the app bundle) at
-    /// /portraits/story/<role>-opt-<optionId>.jpg, pre-download to
-    /// the phone at launch, and the player falls back to the node
-    /// picture until each file has landed.
-    func testEveryBundledOptionHasItsOwnPictureReference() throws {
+    /// Owner 2026-12-31: every option switches the picture when her
+    /// reply starts, reusing the character's existing scene shots
+    /// (no new option images). Each option's shot differs from its
+    /// node's picture, and the three options of a question differ
+    /// from each other, so the switch is always visible.
+    func testEveryBundledOptionMapsToADifferentExistingShot() throws {
+        let vivienneShots: Set<String> = ["arrival", "close", "near", "knocks",
+                                          "trust", "meaning", "answer", "door", "boudoir"]
+        let remoteShots: Set<String> = ["arrival", "close", "trust",
+                                        "meaning", "answer", "tomorrow"]
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             for node in act.nodes {
+                var seen = Set<String>()
                 for option in node.options {
-                    XCTAssertEqual(option.background,
-                                   "https://www.velora.black/portraits/story/\(role.rawValue)-opt-\(option.id).jpg",
-                                   "\(role.rawValue) \(node.id)/\(option.id)")
+                    let background = try XCTUnwrap(
+                        option.background, "\(role.rawValue) \(node.id)/\(option.id)")
+                    XCTAssertNotEqual(background, node.background,
+                                      "\(role.rawValue) \(node.id)/\(option.id)")
+                    XCTAssertTrue(seen.insert(background).inserted,
+                                  "\(role.rawValue) \(node.id) duplicate option shot")
+                    if role == .vivienne {
+                        XCTAssertTrue(background.hasPrefix("bundle:vivienne-"))
+                        let shot = String(background.dropFirst("bundle:vivienne-".count)
+                            .dropLast(".jpg".count))
+                        XCTAssertTrue(vivienneShots.contains(shot), background)
+                    } else {
+                        let prefix = "https://www.velora.black/portraits/story/\(role.rawValue)-"
+                        XCTAssertTrue(background.hasPrefix(prefix), background)
+                        let shot = String(background.dropFirst(prefix.count)
+                            .dropLast(".jpg".count))
+                        XCTAssertTrue(remoteShots.contains(shot), background)
+                    }
                 }
             }
         }

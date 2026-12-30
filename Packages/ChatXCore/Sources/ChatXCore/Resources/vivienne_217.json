@@ -78,7 +78,7 @@
             "en": "Come closer. Listen.",
             "zh": "靠近一点。听。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-arrive1.jpg"
+          "background": "bundle:vivienne-close.jpg"
         },
         {
           "id": "arrive2",
@@ -92,7 +92,7 @@
             "en": "Last drink of the night. It’s on me.",
             "zh": "今晚最后一杯，我请。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-arrive2.jpg"
+          "background": "bundle:vivienne-near.jpg"
         },
         {
           "id": "arrive3",
@@ -106,7 +106,7 @@
             "en": "When you’re done, you have to hear me out.",
             "zh": "喝完，你得听我说话。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-arrive3.jpg"
+          "background": "bundle:vivienne-trust.jpg"
         }
       ]
     },
@@ -151,7 +151,7 @@
             "en": "Come closer. Listen.",
             "zh": "靠近一点。听。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-close1.jpg"
+          "background": "bundle:vivienne-near.jpg"
         },
         {
           "id": "close2",
@@ -165,7 +165,7 @@
             "en": "That sure of yourself? Listen.",
             "zh": "这么有把握？听。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-close2.jpg"
+          "background": "bundle:vivienne-trust.jpg"
         },
         {
           "id": "close3",
@@ -179,7 +179,7 @@
             "en": "That sure of yourself? Listen.",
             "zh": "这么有把握？听。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-close3.jpg"
+          "background": "bundle:vivienne-answer.jpg"
         }
       ]
     },
@@ -228,7 +228,7 @@
             "en": "Then I’m glad I let you stay.",
             "zh": "那今晚留你，算是留对了。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-trust1.jpg"
+          "background": "bundle:vivienne-meaning.jpg"
         },
         {
           "id": "trust2",
@@ -242,7 +242,7 @@
             "en": "I might hold you to that.",
             "zh": "这话，我可当真了。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-trust2.jpg"
+          "background": "bundle:vivienne-knocks.jpg"
         },
         {
           "id": "trust3",
@@ -256,7 +256,7 @@
             "en": "I might hold you to that.",
             "zh": "这话，我可当真了。"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-trust3.jpg"
+          "background": "bundle:vivienne-near.jpg"
         }
       ]
     },
@@ -297,7 +297,7 @@
             "en": "Tap, tap, tap. “I’m here.”",
             "zh": "笃、笃、笃。「我在。」"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-preset1.jpg"
+          "background": "bundle:vivienne-answer.jpg"
         },
         {
           "id": "preset2",
@@ -311,7 +311,7 @@
             "en": "Tap, tap, tap. “Stay tonight.”",
             "zh": "笃、笃、笃。「今晚别走。」"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-preset2.jpg"
+          "background": "bundle:vivienne-boudoir.jpg"
         },
         {
           "id": "preset3",
@@ -325,7 +325,7 @@
             "en": "Tap, tap, tap. “A seat just for you.”",
             "zh": "笃、笃、笃。「只给你留的座位。」"
           },
-          "background": "https://www.velora.black/portraits/story/vivienne-opt-preset3.jpg"
+          "background": "bundle:vivienne-door.jpg"
         }
       ]
     },

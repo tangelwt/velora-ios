@@ -73,7 +73,7 @@
             "en": "Shh… you really came.",
             "zh": "嘘……你真的来了。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-arrive1.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-close.jpg"
         },
         {
           "id": "arrive2",
@@ -87,7 +87,7 @@
             "en": "Your umbrella's tiny. Move closer.",
             "zh": "你的伞好小，再靠近点。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-arrive2.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-trust.jpg"
         },
         {
           "id": "arrive3",
@@ -101,7 +101,7 @@
             "en": "Don't look at me like that…",
             "zh": "别这样看我……"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-arrive3.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-meaning.jpg"
         }
       ]
     },
@@ -150,7 +150,7 @@
             "en": "Because you came. In this rain.",
             "zh": "因为你来了。下这么大雨。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-close1.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-trust.jpg"
         },
         {
           "id": "close2",
@@ -164,7 +164,7 @@
             "en": "Slowly is good. Wait, sit with me a second.",
             "zh": "慢慢走好。等一下，先陪我站会儿。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-close2.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-meaning.jpg"
         },
         {
           "id": "close3",
@@ -178,7 +178,7 @@
             "en": "Slowly is good. Wait, sit with me a second.",
             "zh": "慢慢走好。等一下，先陪我站会儿。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-close3.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-answer.jpg"
         }
       ]
     },
@@ -227,7 +227,7 @@
             "en": "Then I know where to look first.",
             "zh": "那我就知道第一眼往哪儿看了。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-trust1.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-meaning.jpg"
         },
         {
           "id": "trust2",
@@ -241,7 +241,7 @@
             "en": "Three taps? Like this?",
             "zh": "三下？像这样吗？"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-trust2.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-answer.jpg"
         },
         {
           "id": "trust3",
@@ -255,7 +255,7 @@
             "en": "Then I know where to look first.",
             "zh": "那我就知道第一眼往哪儿看了。"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-trust3.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-close.jpg"
         }
       ]
     },
@@ -300,7 +300,7 @@
             "en": "Tap, tap, tap… “I’m still here.”",
             "zh": "嗒、嗒、嗒……「我还在。」"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-preset1.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-answer.jpg"
         },
         {
           "id": "preset2",
@@ -314,7 +314,7 @@
             "en": "Tap, tap, tap… “Don’t go.”",
             "zh": "嗒、嗒、嗒……「别走。」"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-preset2.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-close.jpg"
         },
         {
           "id": "preset3",
@@ -328,7 +328,7 @@
             "en": "Tap, tap, tap… “See you tomorrow.”",
             "zh": "嗒、嗒、嗒……「明天见。」"
           },
-          "background": "https://www.velora.black/portraits/story/sua-opt-preset3.jpg"
+          "background": "https://www.velora.black/portraits/story/sua-tomorrow.jpg"
         }
       ]
     },
