@@ -209,9 +209,7 @@ final class BackendLLMSessionTests: XCTestCase {
             sessionInstallationID: installation.uuidString.lowercased(),
             generation: BackendSession.shared.credentialGeneration))
         defer { BackendSession.shared.clearCredentials() }
-        let script = Script([.init(status: 200, body: \"\"\"
-            {"code":0,"data":{"mode":"guest_local","guest_local":true}}
-            \"\"\")])
+        let script = Script([.init(status: 200, body: "{\"code\":0,\"data\":{\"mode\":\"guest_local\",\"guest_local\":true}}")])
         let (url, session) = makeSession(script: script)
         do {
             _ = try await BackendSession.shared.bootstrap(
