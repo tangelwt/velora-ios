@@ -41,6 +41,18 @@ final class BackendLLMSessionTests: XCTestCase {
         XCTAssertNil(BackendAuth.sessionUserID)
     }
 
+    func testFreeChatResetHeaderPreservesServerInstant() async throws {
+        let script = Script([.init(status: 429, body: #"{"code":42910}"#,
+                                   extraHeaders: ["X-Velora-Chat-Reset": "1798675200"])])
+        let service = makeService(script: script) { _ in throw BackendSessionError.invalidResponse }
+        do {
+            for try await _ in service.chatStream(Self.chat) {}
+            XCTFail("Expected reset time")
+        } catch BackendSessionError.freeChatResets(let reset) {
+            XCTAssertEqual(reset.timeIntervalSince1970, 1798675200)
+        }
+    }
+
     func testQuotaCodeIsDistinctFromRateLimit() async throws {
         let script = Script([.init(status: 429, body: #"{"code":42910,"message":"Daily limit"}"#)])
         let service = makeService(script: script) { _ in throw BackendSessionError.invalidResponse }
@@ -223,6 +235,7 @@ private extension BackendChatCredential {
 private struct Reply: Sendable {
     let status: Int
     let body: String
+    var extraHeaders: [String: String] = [:]
 
     static func unauthorized(_ message: String) -> Self {
         Self(status: 401, body: "{\"code\":401,\"message\":\"\(message)\"}")
@@ -257,7 +270,7 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         guard let url = request.url, let host = url.host, let reply = Self.registry.script(for: host)?.reply(to: request),
               let response = HTTPURLResponse(
                 url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": reply.status == 200 ? "text/event-stream" : "application/json"]
+                headerFields: ["Content-Type": reply.status == 200 ? "text/event-stream" : "application/json"].merging(reply.extraHeaders) { _, new in new }
               ) else {
             client?.urlProtocol(self, didFailWithError: TestFailure.unexpectedRequest)
             return

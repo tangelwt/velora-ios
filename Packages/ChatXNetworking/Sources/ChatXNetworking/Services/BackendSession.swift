@@ -49,6 +49,7 @@ public enum BackendSessionError: Error, LocalizedError {
     /// Free daily chat allowance exhausted (local counter or backend
     /// app_transaction_id counter). Callers prompt sign-in / subscribe.
     case freeChatLimitReached
+    case freeChatResets(Date)
     case server(status: Int, message: String)
 
     public var errorDescription: String? {
@@ -62,7 +63,9 @@ public enum BackendSessionError: Error, LocalizedError {
         case .guestNotSupported:
             return "Sign in with Apple to use this feature."
         case .freeChatLimitReached:
-            return "Free daily chat limit reached. Sign in or subscribe to keep chatting."
+            return "Free daily chat limit reached."
+        case .freeChatResets(let reset):
+            return "Free daily chat limit reached. Resets " + reset.formatted(date: .abbreviated, time: .shortened)
         case .server(_, let message):
             return message
         }

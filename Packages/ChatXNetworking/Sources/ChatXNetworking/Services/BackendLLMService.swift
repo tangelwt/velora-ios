@@ -233,6 +233,10 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                 continue
             }
             if error?.isFreeChatLimit == true {
+                if let raw = response.value(forHTTPHeaderField: "X-Velora-Chat-Reset"),
+                   let seconds = Int64(raw), seconds > 0, seconds < 4102444800 {
+                    throw BackendSessionError.freeChatResets(Date(timeIntervalSince1970: Double(seconds)))
+                }
                 throw BackendSessionError.freeChatLimitReached
             }
             if error?.isGuestNotSupported == true {

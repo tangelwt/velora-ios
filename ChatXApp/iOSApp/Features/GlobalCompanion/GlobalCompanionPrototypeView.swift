@@ -1360,6 +1360,12 @@ private final class VeloraRuntimeState {
     /// root view observes it and presents the paywall. A counter (not a Bool)
     /// so repeated hits re-trigger even if the user dismissed the paywall.
     var upgradePromptCount = 0
+    var chatLimitNotice: (owner: String, until: Date)?
+    var chatReset: Date? {
+        guard let notice = chatLimitNotice, notice.owner == AccountLocalCache.localNamespaceID,
+              tier == .free, notice.until > .now else { return nil }
+        return notice.until
+    }
     /// Incremented when an action is blocked purely by an empty Energy wallet
     /// (as opposed to the wrong tier). The root view routes this to the Energy
     /// store — running out mid-call used to leave nothing but the English
@@ -2493,11 +2499,18 @@ private final class VeloraRuntimeState {
         } catch is CancellationError {
             if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
+        } catch BackendSessionError.freeChatResets(let reset) {
+            if AccountLocalCache.isStillCurrent(account) {
+                chatLimitNotice = (AccountLocalCache.localNamespaceID, reset)
+                statusMessage = String(localized: "Free daily chat limit reached.")
+                upgradePromptCount += 1
+            }
+            return false
         } catch BackendSessionError.freeChatLimitReached {
             // Backend allowance (app_transaction_id counter) exhausted:
             // prompt sign-in/subscribe, never fail silently.
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Free daily chat limit reached. Sign in or subscribe to keep chatting.")
+                statusMessage = String(localized: "Free daily chat limit reached.")
                 upgradePromptCount += 1
             }
             return false
@@ -14181,6 +14194,15 @@ private struct PaywallScreen: View {
                 }
                 benefitsView
                 if showsPurchaseOptions {
+                    if let reset = runtime.chatReset {
+                        VStack(spacing: 4) {
+                            Text("Free messages reset at")
+                            Text(reset.formatted(date: .abbreviated, time: .shortened))
+                        }
+                        .font(VeloraRedesign.sans(14, .bold))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .padding(.top, 12)
+                    }
                     if AccountLocalCache.isGuestLocal {
                         Text("Unlimited text works as a guest. Sign in with Apple to use Energy, voice replies and images.")
                             .font(VeloraRedesign.sans(14, .medium))
@@ -14191,7 +14213,7 @@ private struct PaywallScreen: View {
                     plansView.onAppear {
                         guard !recordedOffer else { return }
                         recordedOffer = true
-                        VeloraAnalytics.paywallViewed(source: showsCurrentPlan ? "subscription" : "upgrade")
+                        VeloraAnalytics.paywallViewed(source: showsCurrentPlan ? "subscription" : (runtime.chatReset == nil ? "upgrade" : "chat_limit"))
                     }
                     cta
                 }

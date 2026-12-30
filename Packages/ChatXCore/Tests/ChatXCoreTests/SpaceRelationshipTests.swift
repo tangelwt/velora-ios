@@ -90,6 +90,15 @@ final class SpaceRelationshipTests: XCTestCase {
         XCTAssertNil(line.chat(at: start, prompted: false))
     }
 
+    func testIndependentDaySevenBoundaries() {
+        for hour in [167, 168, 191, 192] {
+            var line = SpaceRelationship()
+            _ = line.finishOpening(at: start)
+            let event = line.chat(at: start.addingTimeInterval(Double(hour * 3600)), prompted: false)
+            XCTAssertEqual(event, (168..<192).contains(hour) ? .daySeven : nil)
+        }
+    }
+
     func testD7OnlyOnceAndOnlyForUnpromptedSuccessfulChat() throws {
         var line = SpaceRelationship()
         _ = line.finishOpening(at: start)
