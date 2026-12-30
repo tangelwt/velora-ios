@@ -106,3 +106,14 @@ final class CompanionMemorySyncTests: XCTestCase {
         }
     }
 }
+
+extension CompanionMemorySyncTests {
+    func testOnlyExplicitFinalPageCanConfirmAbsence() async throws {
+        let old = try await service(json: #"{"code":0,"data":{"memories":[]}}"#)
+            .fetchMemorySnapshot(userId:"test-account", companionId:"one", expectedAccount:"test-account")
+        XCTAssertFalse(old.complete)
+        let final = try await service(json: #"{"code":0,"data":{"memories":[],"has_more":false}}"#)
+            .fetchMemorySnapshot(userId:"test-account", companionId:"one", expectedAccount:"test-account")
+        XCTAssertTrue(final.complete)
+    }
+}

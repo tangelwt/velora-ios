@@ -50,7 +50,7 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                     var messages: [[String: Any]] = [
                         ["role": "system", "content": systemContent]
                     ]
-                    for msg in request.messages {
+                    for msg in try ChatContextWindow.select(request.messages, system: systemContent) {
                         if let imageBase64 = msg.imageBase64, !imageBase64.isEmpty {
                             messages.append([
                                 "role": msg.role.rawValue,
@@ -80,7 +80,7 @@ public final class BackendLLMService: LLMService, @unchecked Sendable {
                         body["app_transaction_id"] = identity.appTransactionID
                         body["signed_app_transaction"] = identity.signedAppTransaction
                     }
-                    urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+                    urlRequest.httpBody = try ChatContextWindow.encode(body, messages: messages)
 
                     let bytes = try await self.responseBytes(for: urlRequest)
 

@@ -155,6 +155,7 @@ struct MemoryListView: View {
         let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let parsed = MemoryLayer.parse(item.text)
+        CompanionMemorySync.shared.invalidate(namespace, previous: [item.text], ids: [item.id])
         if parsed?.kind == .story {
             item.text = trimmed
         } else {
@@ -167,30 +168,11 @@ struct MemoryListView: View {
     }
 
     private func delete(_ item: StoredMemoryItem) {
-        let memoryId = item.id.uuidString
-        MemoryLayer.rememberForgotten(text: item.text, namespace: namespace)
-        context.delete(item)
-        try? context.save()
-        let cid = companionId
-        let account = BackendAuth.sessionUserID
-        Task {
-            await PushNotificationManager.shared.deleteMemory(companionId: cid, memoryId: memoryId, expectedAccount: account)
-        }
+        try? CompanionMemorySync.shared.stage([item], for: companionId, deleting: true)
     }
 
     private func syncSingleMemory(_ item: StoredMemoryItem) {
-        let payload: [[String: String]] = [[
-            "id": item.id.uuidString,
-            "text": item.text,
-            "source": item.source,
-            "created_at": ISO8601DateFormatter().string(from: item.createdAt),
-            "updated_at": ISO8601DateFormatter().string(from: item.updatedAt)
-        ]]
-        let cid = companionId
-        let account = BackendAuth.sessionUserID
-        Task {
-            await PushNotificationManager.shared.syncMemories(companionId: cid, memories: payload, expectedAccount: account)
-        }
+        try? CompanionMemorySync.shared.stage([item], for: companionId)
     }
 }
 

@@ -33,6 +33,8 @@ final class MemoryExtractor {
     }
 
     func extractMemories(userMessage: String, companionResponse: String) {
+        guard AccountLocalCache.memoryNamespace(companionID: companionId) == namespace else { return }
+        let segment = CompanionMemorySync.shared.completeTurn(namespace)
         let trimmed = userMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 5 else { return }
 
@@ -44,14 +46,14 @@ final class MemoryExtractor {
                     guard BackendAuth.sessionUserID == expectedAccount,
                           revision == CompanionMemorySync.shared.revision(namespace) else { return }
                     for memory in memories {
-                        try saveLayeredMemory(memory)
+                        try saveLayeredMemory(memory, segment: segment)
                     }
                 } else {
                     let memories = try await callLLMForExtraction(userMessage: trimmed, companionResponse: companionResponse)
                     guard BackendAuth.sessionUserID == expectedAccount,
                           revision == CompanionMemorySync.shared.revision(namespace) else { return }
                     for memory in memories {
-                        try saveMemory(memory)
+                        try saveMemory(memory, segment: segment)
                     }
                 }
             } catch {
@@ -169,7 +171,8 @@ final class MemoryExtractor {
         }
     }
 
-    private func saveLayeredMemory(_ extracted: MemoryLayer.Extracted) throws {
+    private func saveLayeredMemory(_ extracted: MemoryLayer.Extracted, segment: Int) throws {
+        guard !CompanionMemorySync.shared.isForgotten(extracted.text, scope: namespace) else { return }
         let memoryNamespace = namespace
         let descriptor = FetchDescriptor<StoredMemoryItem>(
             predicate: #Predicate { $0.namespace == memoryNamespace && !$0.pendingDeletion }
@@ -187,15 +190,18 @@ final class MemoryExtractor {
             let item = StoredMemoryItem(text: plan.text, namespace: memoryNamespace, source: "auto")
             modelContext.insert(item)
             try CompanionMemorySync.shared.stage([item], for: companionId)
+            CompanionMemorySync.shared.index(item.id, segment: segment, scope: namespace)
         case .update:
             guard let id = plan.id, let item = existing.first(where: { $0.id == id }) else { return }
             item.text = plan.text
             item.updatedAt = .now
             try CompanionMemorySync.shared.stage([item], for: companionId)
+            CompanionMemorySync.shared.index(item.id, segment: segment, scope: namespace)
         }
     }
 
-    private func saveMemory(_ text: String) throws {
+    private func saveMemory(_ text: String, segment: Int) throws {
+        guard !CompanionMemorySync.shared.isForgotten(text, scope: namespace) else { return }
         let memoryNamespace = namespace
         let descriptor = FetchDescriptor<StoredMemoryItem>(
             predicate: #Predicate { $0.namespace == memoryNamespace && !$0.pendingDeletion },
@@ -213,6 +219,7 @@ final class MemoryExtractor {
         let item = StoredMemoryItem(text: text, namespace: memoryNamespace, source: "auto")
         modelContext.insert(item)
         try CompanionMemorySync.shared.stage([item], for: companionId)
+        CompanionMemorySync.shared.index(item.id, segment: segment, scope: namespace)
     }
 
     private func characterOverlap(_ a: String, _ b: String) -> Double {

@@ -1,4 +1,6 @@
 import Foundation
+import ChatXCore
+import CryptoKit
 import SwiftData
 import Observation
 import ChatXNetworking
@@ -18,6 +20,58 @@ final class CompanionMemorySync {
     private var revisions: [String: UUID] = [:]
 
     func revision(_ namespace: String) -> UUID? { revisions[namespace] }
+
+    private func journalKey(_ scope: String) -> String { scope + ".memorySegments" }
+
+    func journal(_ scope: String) -> MemoryJournal {
+        guard let data = UserDefaults.standard.data(forKey: journalKey(scope)),
+              let value = try? JSONDecoder().decode(MemoryJournal.self, from: data) else { return MemoryJournal() }
+        return value
+    }
+
+    private func persist(_ value: MemoryJournal, _ scope: String) {
+        if let data = try? JSONEncoder().encode(value) {
+            UserDefaults.standard.set(data, forKey: journalKey(scope))
+        }
+    }
+
+    func completeTurn(_ scope: String) -> Int {
+        var value = journal(scope)
+        let number = value.completeTurn()
+        persist(value, scope)
+        return number
+    }
+
+    func index(_ id: UUID, segment: Int, scope: String) {
+        var value = journal(scope)
+        value.record(id, in: segment)
+        persist(value, scope)
+    }
+
+    private func fingerprint(_ text: String) -> String {
+        let normalized = MemoryLayer.normalize(MemoryLayer.parse(text)?.text ?? text)
+        return Data(SHA256.hash(data: Data(normalized.utf8))).base64EncodedString()
+    }
+
+    func isForgotten(_ text: String, scope: String) -> Bool {
+        let ids = UserDefaults.standard.stringArray(forKey: scope + ".blockedAuto") ?? []
+        return ids.contains(fingerprint(text)) ||
+            MemoryLayer.forgottenTexts(namespace: scope).contains(MemoryLayer.normalize(text))
+    }
+
+    /// Cut prompt history at a user correction without deleting the visible chat.
+    /// In-flight extractors must not restore pre-edit data after this point.
+    func invalidate(_ scope: String, previous: [String], ids: Set<UUID>) {
+        revisions[scope] = UUID()
+        let defaults = UserDefaults.standard
+        defaults.set(Date.now, forKey: scope + ".contextAfter")
+        var blocked = Set(defaults.stringArray(forKey: scope + ".blockedAuto") ?? [])
+        blocked.formUnion(previous.filter { !$0.isEmpty }.map { fingerprint($0) })
+        defaults.set(blocked.sorted(), forKey: scope + ".blockedAuto")
+        var value = journal(scope)
+        value.forget(ids)
+        persist(value, scope)
+    }
 
     func wasDeleted(_ id: UUID, namespace: String) -> Bool {
         UserDefaults.standard.stringArray(forKey: namespace + ".forgotten")?.contains(id.uuidString) == true
@@ -42,11 +96,15 @@ final class CompanionMemorySync {
               items.allSatisfy({ $0.namespace == scope && !$0.pendingDeletion }) else {
             throw ProactiveError.serverError(401)
         }
+        let previous = deleting && rememberDeleted ? items.map(\.text) : []
         for item in items { item.stageSync(for: id, deleting: deleting) }
         try context.save()
         if deleting {
             revisions[scope] = UUID()
-            if rememberDeleted { self.rememberDeleted(items.map(\.id), namespace: scope) }
+            if rememberDeleted {
+                invalidate(scope, previous: previous, ids: Set(items.map(\.id)))
+                self.rememberDeleted(items.map(\.id), namespace: scope)
+            }
         }
         if !items.isEmpty { refresh(id) }
     }
@@ -103,17 +161,26 @@ final class CompanionMemorySync {
         }
         guard AccountLocalCache.isStillCurrent(account) else { return }
         if !writes.isEmpty {
-            try await service.syncMemories(userId: account, companionId: id, memories: writes, expectedAccount: account)
+            for start in stride(from: 0, to: writes.count, by: 200) {
+                guard AccountLocalCache.isStillCurrent(account) else { return }
+                let batch = Array(writes[start..<min(start + 200, writes.count)])
+                try await service.syncMemories(userId: account, companionId: id, memories: batch, expectedAccount: account)
+            }
         }
         guard AccountLocalCache.isStillCurrent(account) else { return }
-        let snapshot = try await service.fetchMemories(userId: account, companionId: id, expectedAccount: account)
+        let snapshot = try await service.fetchMemorySnapshot(userId: account, companionId: id, expectedAccount: account)
         guard AccountLocalCache.isStillCurrent(account) else { return }
         var remote: [UUID: ServerMemory] = [:]
         let guestIDs = SharedStoryPilot.shared.guestMemoryMap(target: account)
-        for row in snapshot {
+        for row in snapshot.rows {
             if let key = UUID(uuidString: row.id), guestIDs[key] == nil { remote[key] = row }
         }
 
+        let confirmedKey = scope + ".confirmedMemories"
+        let known = Set(UserDefaults.standard.stringArray(forKey: confirmedKey) ?? [])
+        let current = Set(remote.keys.map(\.uuidString))
+        var removed: [UUID] = []
+        var obsolete: [String] = []
         var unconfirmed = false
         for item in try context.fetch(query) {
             let server = remote.removeValue(forKey: item.id)
@@ -131,12 +198,18 @@ final class CompanionMemorySync {
                 item.syncCompanionID = id
                 let updated = Self.date(server.updated_at)
                 guard let updated, updated > item.updatedAt else { continue }
+                if item.text != server.text { obsolete.append(item.text) }
                 item.text = server.text
                 item.source = server.source ?? item.source
                 item.updatedAt = updated
+            } else if snapshot.complete, known.contains(item.id.uuidString),
+                      item.syncCompanionID == id, revision(scope) == initialRevision {
+                // Only a previously confirmed, non-pending row in a fully paged
+                // snapshot can be removed. Old gateways can truncate at 200.
+                removed.append(item.id)
+                obsolete.append(item.text)
+                context.delete(item)
             }
-            // Absence is not a delete receipt. Older gateways silently cap
-            // snapshots at 200. Only confirm an explicit pending delete above.
         }
         // A delayed snapshot cannot re-populate a cleared conversation.
         if deleting || revision(scope) != initialRevision { remote.removeAll() }
@@ -151,6 +224,13 @@ final class CompanionMemorySync {
             context.insert(item)
         }
         try context.save()
+        if snapshot.complete && revision(scope) == initialRevision {
+            UserDefaults.standard.set(current.sorted(), forKey: confirmedKey)
+        }
+        if !obsolete.isEmpty {
+            rememberDeleted(removed, namespace: scope)
+            invalidate(scope, previous: obsolete, ids: Set(removed))
+        }
         if unconfirmed { throw ProactiveError.serverError(-1) }
     }
 

@@ -2437,6 +2437,7 @@ private final class VeloraRuntimeState {
         guard let container else { return false }
         let account = AccountLocalCache.accountID
         let memoryNamespace = AccountLocalCache.memoryNamespace(for: companion)
+        let startingRevision = memoryNamespace.flatMap { CompanionMemorySync.shared.revision($0) }
         let text = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || imageData != nil else { return false }
 
@@ -2453,7 +2454,7 @@ private final class VeloraRuntimeState {
         reportUsageOnce(companion: companion)
 
         var assistantReply = ""
-        let history = messages.compactMap(\.chatDTO)
+        let history = promptHistory(messages, for: companion)
         let currentMessage = ChatMessageDTO(
             role: .user,
             content: text,
@@ -2464,7 +2465,7 @@ private final class VeloraRuntimeState {
             messages: history + [currentMessage],
             modelTierLabel: tier == .pro ? .smart : .fast,
             companionContext: CompanionContext(companion: companion),
-            memories: recentMemories(for: companion),
+            memories: recentMemories(for: companion, query: text),
             sceneInstruction: sceneInstruction
         )
 
@@ -2483,7 +2484,7 @@ private final class VeloraRuntimeState {
                     continue
                 case .done:
                     if AccountLocalCache.isStillCurrent(account) {
-                        extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
+                        extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account, startingRevision: startingRevision)
                         await refresh()
                     }
                     return true
@@ -2493,7 +2494,7 @@ private final class VeloraRuntimeState {
             guard !requireDone, !Task.isCancelled, !assistantReply.isEmpty else { return false }
             if AccountLocalCache.isStillCurrent(account) {
                 await refresh()
-                extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account)
+                extractMemories(userMessage: text, companionResponse: assistantReply, companion: companion, namespace: memoryNamespace, account: account, startingRevision: startingRevision)
             }
             return true
         } catch is CancellationError {
@@ -2573,7 +2574,7 @@ private final class VeloraRuntimeState {
         """
 
         var assistantReply = ""
-        let history = messages.compactMap(\.chatDTO)
+        let history = promptHistory(messages, for: companion)
         // sceneInstruction rides as its own field, merged server-side into
         // the one system message the Gateway allows — NOT appended to
         // `messages` as a second role:"system" entry, which the Gateway's
@@ -2644,7 +2645,7 @@ private final class VeloraRuntimeState {
         """
 
         var assistantReply = ""
-        let history = messages.compactMap(\.chatDTO)
+        let history = promptHistory(messages, for: companion)
         // Same fix as streamOpening: sceneInstruction merges into the single
         // system message server-side instead of riding as a second
         // role:"system" entry, which the Gateway rejects outright.
@@ -3445,7 +3446,17 @@ private final class VeloraRuntimeState {
         return uuid
     }
 
-    private func recentMemories(for companion: CompanionProfile) -> [MemoryItem] {
+    private func promptHistory(_ messages: [FigmaChatMessage], for companion: CompanionProfile) -> [ChatMessageDTO] {
+        let cutoff = AccountLocalCache.memoryNamespace(for: companion).flatMap {
+            UserDefaults.standard.object(forKey: $0 + ".contextAfter") as? Date
+        }
+        return messages.suffix(80).compactMap { message in
+            if let cutoff, message.restoredFromServer == true || (message.contextDate ?? .distantPast) <= cutoff { return nil }
+            return message.chatDTO
+        }
+    }
+
+    private func recentMemories(for companion: CompanionProfile, query: String = "") -> [MemoryItem] {
         guard let modelContext,
               let namespace = AccountLocalCache.memoryNamespace(for: companion) else { return [] }
         let storyIDs = SharedStoryPilot.shared.storyMemoryIDs(companion: companion)
@@ -3453,13 +3464,12 @@ private final class VeloraRuntimeState {
         let layered = companion.flagship != nil || MemoryLayer.inScope(companionID: companion.id, deepestID: deepest)
         let descriptor = StoredMemoryItem.recentDescriptor(
             namespace: namespace,
-            limit: layered ? nil : 50 + storyIDs.count
+            limit: nil
         )
         let rows = ((try? modelContext.fetch(descriptor)) ?? [])
             .filter { !storyIDs.contains($0.id) }
             .map { $0.toValue() }
-        if layered { return MemoryInjection.layered(rows) }
-        return Array(rows.prefix(50))
+        return CompanionMemorySync.shared.journal(namespace).prompt(items: rows, layered: layered, query: query)
     }
 
     private func extractMemories(
@@ -3467,9 +3477,11 @@ private final class VeloraRuntimeState {
         companionResponse: String,
         companion: CompanionProfile,
         namespace: String?,
-        account: String?
+        account: String?,
+        startingRevision: UUID?
     ) {
         guard let container, let modelContext, let namespace,
+              startingRevision == CompanionMemorySync.shared.revision(namespace),
               AccountLocalCache.isStillCurrent(account) else { return }
         guard !companionResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let extractor = MemoryExtractor(
@@ -12474,6 +12486,7 @@ struct FigmaChatMessage: Identifiable, Codable, Sendable {
     // A spoken closing line remains ordinary assistant context for the user's reply.
     var spaceClosingID: String? = nil
     // A local display id may be renumbered when two histories merge.
+    var contextDate: Date? = .now
     var syncID: String? = UUID().uuidString
     var restoredFromServer: Bool? = nil
     var syncIncomplete: Bool? = nil
@@ -15560,7 +15573,9 @@ private struct VeloraMemoryList: View {
     }
 
     @ViewBuilder private var syncStatus: some View {
-        if sync.active.contains(namespace) {
+        if AccountLocalCache.isGuestLocal {
+            Text("Guest memories stay on this device until sign-in.").foregroundStyle(VeloraPalette.muted)
+        } else if sync.active.contains(namespace) {
             ProgressView().accessibilityLabel(Text("Syncing memories"))
         } else if sync.failed.contains(namespace) || stored.contains(where: { $0.pendingRevision != nil }) {
             HStack {
@@ -15690,6 +15705,7 @@ private struct VeloraMemoryList: View {
         if draft.content != nil {
             guard let existing = visible.first(where: { $0.id == draft.id }) else { localError = true; return }
             item = existing
+            if item.text != text { sync.invalidate(namespace, previous: [item.text], ids: [item.id]) }
             item.text = text
             item.updatedAt = .now
             item.source = "user"
@@ -17677,6 +17693,11 @@ enum AccountLocalCache {
             let suffix = String(key.dropFirst(sourcePrefix.count))
             let targetKey = targetPrefix + suffix
             guard let incoming = defaults.object(forKey: key) else { continue }
+            if suffix.hasSuffix(".confirmedMemories") {
+                // Guest sync status never confirms server ownership.
+                defaults.removeObject(forKey: key)
+                continue
+            }
             if let existing = defaults.object(forKey: targetKey) {
                 defaults.set(mergedLocalValue(suffix: suffix, existing: existing, incoming: incoming),
                              forKey: targetKey)
@@ -17722,6 +17743,10 @@ enum AccountLocalCache {
     }
 
     private static func mergedLocalValue(suffix: String, existing: Any, incoming: Any) -> Any {
+        if suffix.hasSuffix(".memorySegments") { return existing }
+        if suffix.hasSuffix(".contextAfter"), let first = existing as? Date, let second = incoming as? Date {
+            return max(first, second)
+        }
         if let a = existing as? Data, let b = incoming as? Data,
            let merged = StorySave.merge(suffix: suffix, existing: a, incoming: b) { return merged }
         if suffix.hasPrefix("dailyChat."), let a = existing as? Int, let b = incoming as? Int {
@@ -17755,7 +17780,7 @@ enum AccountLocalCache {
                     didCompleteUserTurn: message.didCompleteUserTurn,
                     isVivienneStoryEcho: message.isVivienneStoryEcho,
                     vivienneStoryEvent: message.vivienneStoryEvent,
-                    spaceClosingID: message.spaceClosingID,
+                    spaceClosingID: message.spaceClosingID, contextDate: message.contextDate,
                     syncID: message.syncID, restoredFromServer: message.restoredFromServer,
                     syncIncomplete: message.syncIncomplete
                 )

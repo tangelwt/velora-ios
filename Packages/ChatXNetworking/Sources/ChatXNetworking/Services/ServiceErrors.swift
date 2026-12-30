@@ -20,6 +20,8 @@ public enum LLMError: Error, LocalizedError {
             return detail.isEmpty
                 ? "The server sent a response Velora couldn't read."
                 : "The server sent a response Velora couldn't read (\(detail))."
+        case .httpError(413):
+            return "This message or image is too large. Shorten the text or choose a smaller photo."
         case .httpError(let code):
             return "The server rejected the request (HTTP \(code))."
         }

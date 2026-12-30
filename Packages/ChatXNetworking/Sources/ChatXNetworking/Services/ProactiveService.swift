@@ -264,6 +264,12 @@ public final class ProactiveService: Sendable {
     }
 
     public func fetchMemories(userId: String, companionId: String, expectedAccount: String? = nil) async throws -> [ServerMemory] {
+        try await fetchMemorySnapshot(userId: userId, companionId: companionId, expectedAccount: expectedAccount).rows
+    }
+
+    public func fetchMemorySnapshot(userId: String, companionId: String,
+                                    expectedAccount: String? = nil) async throws -> (rows: [ServerMemory], complete: Bool) {
+        var complete = true
         var result: [ServerMemory] = []
         var ids = Set<UUID>()
         var cursors = Set<String>()
@@ -282,6 +288,7 @@ public final class ProactiveService: Sendable {
                       ids.insert(id).inserted else { throw ProactiveError.serverError(-1) }
             }
             result.append(contentsOf: rows)
+            if snapshot.has_more == nil { complete = false }
             if snapshot.has_more == true {
                 guard !rows.isEmpty, let next = snapshot.next_cursor, !next.isEmpty,
                       cursors.insert(next).inserted else { throw ProactiveError.serverError(-1) }
@@ -292,7 +299,7 @@ public final class ProactiveService: Sendable {
                 cursor = nil
             }
         } while cursor != nil
-        return result
+        return (result, complete)
     }
 
     // MARK: - Companion stats (social-proof counters, owner request 2026-07-17)
