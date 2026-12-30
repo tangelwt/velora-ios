@@ -5,23 +5,15 @@ import WebKit
 struct Live2DCharacterView: UIViewRepresentable {
 
     let modelName: String
-    /// Bundle subdirectory holding the model files. Ivy's model ships under
-    /// `Ibuki/`, so a root-only lookup finds nothing and the character never
-    /// appears.
+    /// Optional bundle folder for models with relative texture paths.
     let modelSubdirectory: String?
     let mouthOpenValue: Float
     let expression: String
-    /// Motion played once the model finishes loading — "login" for the
-    /// first-ever entry, "none" afterwards.
-    let initialMotion: String
-    let onInitialMotionPlayed: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             modelName: modelName,
-            modelSubdirectory: modelSubdirectory,
-            initialMotion: initialMotion,
-            onInitialMotionPlayed: onInitialMotionPlayed
+            modelSubdirectory: modelSubdirectory
         )
     }
 
@@ -72,19 +64,13 @@ struct Live2DCharacterView: UIViewRepresentable {
         let modelSubdirectory: String?
         var modelLoaded = false
         var lastExpression = ""
-        let initialMotion: String
-        let onInitialMotionPlayed: () -> Void
 
         init(
             modelName: String,
-            modelSubdirectory: String?,
-            initialMotion: String,
-            onInitialMotionPlayed: @escaping () -> Void
+            modelSubdirectory: String?
         ) {
             self.modelName = modelName
             self.modelSubdirectory = modelSubdirectory
-            self.initialMotion = initialMotion
-            self.onInitialMotionPlayed = onInitialMotionPlayed
             super.init()
         }
 
@@ -98,7 +84,7 @@ struct Live2DCharacterView: UIViewRepresentable {
             ) {
                 let path = modelURL.absoluteString
                 NSLog("[Live2D] Model path: %@", path)
-                webView.evaluateJavaScript("loadModel('\(path)', '\(self.initialMotion)');") { _, error in
+                webView.evaluateJavaScript("loadModel('\(path)');") { _, error in
                     if let error = error {
                         NSLog("[Live2D] JS eval error: %@", error.localizedDescription)
                     }
@@ -145,7 +131,6 @@ struct Live2DCharacterView: UIViewRepresentable {
             case "modelReady":
                 NSLog("[Live2D] Model ready!")
                 modelLoaded = true
-                onInitialMotionPlayed()
             case "appReady":
                 NSLog("[Live2D] WebView app ready")
             case "contextLost":
