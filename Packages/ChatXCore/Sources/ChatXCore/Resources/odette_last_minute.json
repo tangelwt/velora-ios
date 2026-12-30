@@ -72,8 +72,7 @@
           "reply": {
             "en": "Tonight, you call time.",
             "zh": "今晚换你喊停。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-close.jpg"
+          }
         },
         {
           "id": "arrive2",
@@ -86,8 +85,7 @@
           "reply": {
             "en": "Tonight, this last minute is just for you.",
             "zh": "今晚这最后一分钟，只给你。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-trust.jpg"
+          }
         },
         {
           "id": "arrive3",
@@ -100,8 +98,7 @@
           "reply": {
             "en": "The clock’s stopped. This minute is yours.",
             "zh": "表停了。这一分钟归你。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-meaning.jpg"
+          }
         }
       ]
     },
@@ -141,8 +138,7 @@
           "reply": {
             "en": "Just for a second, then.",
             "zh": "那就……扶一下。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-trust.jpg"
+          }
         },
         {
           "id": "close2",
@@ -155,8 +151,7 @@
           "reply": {
             "en": "Good. I’m tired of pretending.",
             "zh": "那就好。我也装累了。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-meaning.jpg"
+          }
         },
         {
           "id": "close3",
@@ -169,8 +164,7 @@
           "reply": {
             "en": "Just for a second, then.",
             "zh": "那就……扶一下。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-answer.jpg"
+          }
         }
       ]
     },
@@ -218,8 +212,7 @@
           "reply": {
             "en": "Keep the watch, then. I’ll stay right here.",
             "zh": "那表就交给你了。我坐这儿。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-meaning.jpg"
+          }
         },
         {
           "id": "trust2",
@@ -232,8 +225,7 @@
           "reply": {
             "en": "All right. A little closer.",
             "zh": "好。那我再靠近一点。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-answer.jpg"
+          }
         },
         {
           "id": "trust3",
@@ -246,8 +238,7 @@
           "reply": {
             "en": "All right. A little closer.",
             "zh": "好。那我再靠近一点。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-close.jpg"
+          }
         }
       ]
     },
@@ -287,8 +278,7 @@
           "reply": {
             "en": "I can finally unclench my hand.",
             "zh": "那我真的松手了。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-answer.jpg"
+          }
         },
         {
           "id": "preset2",
@@ -301,8 +291,7 @@
           "reply": {
             "en": "You count. I’ll breathe.",
             "zh": "你来数，我就只管呼吸。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-close.jpg"
+          }
         },
         {
           "id": "preset3",
@@ -315,8 +304,7 @@
           "reply": {
             "en": "I’ll take it. Stay close.",
             "zh": "好，我歇一会儿。你别走远。"
-          },
-          "background": "https://www.velora.black/portraits/story/odette-tomorrow.jpg"
+          }
         }
       ]
     },

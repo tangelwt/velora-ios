@@ -5177,25 +5177,6 @@ final class PublicAvatarImageCache {
         portraits.object(forKey: url as NSURL)
     }
 
-    /// Whether this picture is already on the phone (memory or the
-    /// disk cache the launch prefetch fills). The space player uses
-    /// it to show a per-option picture only once it has landed, and
-    /// keep the node picture until then instead of waiting on a
-    /// download mid-reply.
-    func hasLocalCopy(_ url: URL) -> Bool {
-        if cachedPortrait(url) != nil || cached(url) != nil { return true }
-        guard !url.isFileURL else {
-            return FileManager.default.fileExists(atPath: url.path)
-        }
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let file = URL.cachesDirectory
-            .appendingPathComponent("velora-public-avatars", isDirectory: true)
-            .appendingPathComponent(digest)
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
-        return (size ?? 0) > 0
-    }
-
     func discardLegacyFiles() async {
         thumbnails.removeAllObjects()
         portraits.removeAllObjects()
@@ -5244,9 +5225,9 @@ final class PublicAvatarImageCache {
 
 private actor PublicAvatarFiles {
     static let maxImageBytes = 8 * 1024 * 1024
-    // Sized for avatars plus the bundled spaces' node and per-option
-    // pictures pre-downloaded at launch (~tens of MB); too small a
-    // limit would evict space pictures and re-download every launch.
+    // Sized for avatars plus the bundled spaces' scene pictures
+    // pre-downloaded at launch; too small a limit would evict space
+    // pictures and re-download them every launch.
     private let diskLimit = 192 * 1024 * 1024
     private let directory = URL.cachesDirectory.appendingPathComponent("velora-public-avatars", isDirectory: true)
     private var storesLegacyFiles = true

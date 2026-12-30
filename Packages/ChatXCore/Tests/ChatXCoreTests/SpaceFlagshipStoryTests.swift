@@ -228,40 +228,43 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         return node
     }
 
-    /// Owner 2026-12-31: every option switches the picture when her
-    /// reply starts, reusing the character's existing scene shots
-    /// (no new option images). Each option's shot differs from its
-    /// node's picture, and the three options of a question differ
-    /// from each other, so the switch is always visible.
-    func testEveryBundledOptionMapsToADifferentExistingShot() throws {
-        let vivienneShots: Set<String> = ["arrival", "close", "near", "knocks",
-                                          "trust", "meaning", "answer", "door", "boudoir"]
-        let remoteShots: Set<String> = ["arrival", "close", "trust",
-                                        "meaning", "answer", "tomorrow"]
+    /// Owner 2026-12-31: one picture per question. Every bundled
+    /// node's portrait reference is that node's own background (or
+    /// its matching shot), never another scene's picture; the stay
+    /// ending is the boudoir for Vivienne and tomorrow otherwise.
+    func testEveryNodeShowsItsOwnPicture() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             for node in act.nodes {
-                var seen = Set<String>()
-                for option in node.options {
-                    let background = try XCTUnwrap(
-                        option.background, "\(role.rawValue) \(node.id)/\(option.id)")
-                    XCTAssertNotEqual(background, node.background,
-                                      "\(role.rawValue) \(node.id)/\(option.id)")
-                    XCTAssertTrue(seen.insert(background).inserted,
-                                  "\(role.rawValue) \(node.id) duplicate option shot")
+                for stayed in [false, true] {
+                    let shot = StoryShot.fallback(role: role, nodeID: node.id, stayed: stayed)
+                    let reference = StoryShot.portraitReference(
+                        remoteEpisode: false,
+                        sceneBackground: node.background,
+                        shotReference: shot.flatMap { StoryShot.reference(role: role, shot: $0) },
+                        stayEndingReference: stayed && node.stage == .ending
+                            ? StoryShot.reference(role: role, shot: "boudoir") : nil)
+                    let expected: String?
                     if role == .vivienne {
-                        XCTAssertTrue(background.hasPrefix("bundle:vivienne-"))
-                        let shot = String(background.dropFirst("bundle:vivienne-".count)
-                            .dropLast(".jpg".count))
-                        XCTAssertTrue(vivienneShots.contains(shot), background)
+                        expected = "bundle:vivienne-\(shot ?? node.id).jpg"
+                    } else if role == .odette {
+                        expected = "https://www.velora.black/portraits/story/odette-\(shot ?? node.id).jpg"
                     } else {
-                        let prefix = "https://www.velora.black/portraits/story/\(role.rawValue)-"
-                        XCTAssertTrue(background.hasPrefix(prefix), background)
-                        let shot = String(background.dropFirst(prefix.count)
-                            .dropLast(".jpg".count))
-                        XCTAssertTrue(remoteShots.contains(shot), background)
+                        // Sua has no shot layer: the node background itself.
+                        expected = node.background
                     }
+                    XCTAssertEqual(reference, expected,
+                                   "\(role.rawValue) \(node.id) stayed=\(stayed)")
                 }
+                // Remote episodes always show the scene's own picture,
+                // whatever legacy shot state exists.
+                XCTAssertEqual(
+                    StoryShot.portraitReference(
+                        remoteEpisode: true,
+                        sceneBackground: node.background,
+                        shotReference: "bundle:vivienne-boudoir.jpg",
+                        stayEndingReference: "bundle:vivienne-boudoir.jpg"),
+                    node.background, "\(role.rawValue) \(node.id) remote")
             }
         }
     }

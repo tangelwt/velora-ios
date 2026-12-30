@@ -247,6 +247,17 @@ struct StoryCardPortrait: View {
                 }
             }
         }
+        .onChange(of: reference) { _, _ in
+            // One picture per question: if the new scene's picture is
+            // already decoded (launch prefetch), swap in the same
+            // frame instead of letting the previous scene's picture
+            // stand in while the task below re-checks the cache.
+            guard let url = art.imageURL(reference) else { return }
+            let cache = PublicAvatarImageCache.shared
+            if let hit = detail ? cache.cachedPortrait(url) : cache.cached(url) {
+                image = hit
+            }
+        }
         .task(id: (reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") + (detail ? "#detail" : "#backdrop")) {
             if detail, let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
             let url = art.imageURL(reference)

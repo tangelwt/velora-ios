@@ -76,11 +76,6 @@ struct SharedStoryView: View {
     @State private var pending: StoryLine?
     @State private var notice: String?
     @State private var shot: String?
-    /// The chosen option's own picture, shown while her reply plays
-    /// (owner 2026-12-31). Cleared when the next node opens; a
-    /// reference whose file has not downloaded to the phone yet
-    /// simply keeps the node picture.
-    @State private var optionBackground: String?
     /// Any deliberate ending-page interaction cancels the automatic
     /// move to the next episode.
     @State private var endingInteraction = false
@@ -106,12 +101,13 @@ struct SharedStoryView: View {
         StoryShot.allowedShots(remoteEpisode: remoteEpisode, role: role,
                                stage: node.stage, stayed: stayed)
     }
+    /// One picture per question (owner 2026-12-31): the node's own
+    /// background, shown from the moment the question opens and held
+    /// through her reply. A free-input reply may switch the shot
+    /// within the question; entering the next node always restores
+    /// that node's picture (see `advance`/`present`).
     private var portraitReference: String? {
-        if let optionBackground, let url = StoryArtwork.url(optionBackground),
-           PublicAvatarImageCache.shared.hasLocalCopy(url) {
-            return optionBackground
-        }
-        return StoryShot.portraitReference(
+        StoryShot.portraitReference(
             remoteEpisode: remoteEpisode,
             sceneBackground: node.background,
             shotReference: shot.flatMap { StoryShot.reference(role: role, shot: $0) },
@@ -517,8 +513,6 @@ struct SharedStoryView: View {
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
             shownLines = reply.isEmpty ? [] : [reply]
-            // Her picture changes with the answer, not after it.
-            optionBackground = option.background
         }
         if !reply.isEmpty {
             await voice(reply, sceneID: node.id, live: false)
@@ -527,7 +521,6 @@ struct SharedStoryView: View {
             bubbles = []
             shownLines = []
             ready = false
-            optionBackground = nil
             selected = target
             shot = remoteEpisode ? nil
                 : StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
@@ -540,7 +533,11 @@ struct SharedStoryView: View {
     private func present(_ scene: Node) async {
         guard !ready, !Task.isCancelled, scene.id == node.id else { return }
         if !remoteEpisode {
-            shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed) ?? shot
+            // The question's own picture, unconditionally: a shot a
+            // free reply switched to in the previous question must
+            // never leak into this one (Sua has no fallback shot, so
+            // this also clears any residue there).
+            shot = StoryShot.fallback(role: role, nodeID: scene.id, stayed: stayed)
         }
         var lines = scene.lines.map { $0.text(chinese: zh) }
         let special = usesBundledStayEnding && stayed && scene.stage == .ending
@@ -601,7 +598,6 @@ struct SharedStoryView: View {
     private func send(_ text: String, suggestion: Bool) {
         guard canReply, !text.isEmpty else { return }
         endingInteraction = true
-        optionBackground = nil
         if suggestion {
             choiceSound()
             freeRound += 1

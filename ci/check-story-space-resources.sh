@@ -10,9 +10,8 @@
 #   - a `bundle:` reference in a bundled act JSON names a file that
 #     exists in that directory but is not in Resources.
 # Warns (does not fail) when a bundle: reference has no file yet.
-# Per-option pictures reuse existing shots (Vivienne bundle files,
-# Sua/Odette https shots pre-downloaded at launch), so every
-# bundle: reference here must resolve to a shipped file.
+# Scene pictures are one per question: Vivienne bundle files,
+# Sua/Odette https shots pre-downloaded at launch.
 set -u
 cd "$(dirname "$0")/.."
 PBX=Velora.xcodeproj/project.pbxproj

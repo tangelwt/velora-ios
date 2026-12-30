@@ -834,11 +834,18 @@ enum BundledSpaceAssetPrefetch {
         let chinese = Locale.current.language.languageCode?.identifier == "zh"
         for role in FlagshipRole.allCases {
             guard let act = try? StorySpaceAct.load(for: role) else { continue }
-            // Pictures first: they are what the eye waits on.
-            var references: [String] = []
-            for node in act.nodes {
-                if let background = node.background { references.append(background) }
-                references += node.options.compactMap(\.background)
+            // Pictures first: they are what the eye waits on. Every
+            // question's picture must already be on the phone when
+            // the question opens — the previous scene's picture must
+            // never stand in for it (owner 2026-12-31). Sua/Odette
+            // shots are remote: cover all six (node pictures plus
+            // the answer shot a free reply can switch to).
+            var references: [String] = act.nodes.compactMap(\.background)
+            if role != .vivienne {
+                for shot in ["arrival", "close", "trust", "meaning", "answer", "tomorrow"] {
+                    references.append(
+                        "https://www.velora.black/portraits/story/\(role.rawValue)-\(shot).jpg")
+                }
             }
             for reference in references {
                 guard !Task.isCancelled else { return }

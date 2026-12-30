@@ -77,8 +77,7 @@
           "reply": {
             "en": "Come closer. Listen.",
             "zh": "靠近一点。听。"
-          },
-          "background": "bundle:vivienne-close.jpg"
+          }
         },
         {
           "id": "arrive2",
@@ -91,8 +90,7 @@
           "reply": {
             "en": "Last drink of the night. It’s on me.",
             "zh": "今晚最后一杯，我请。"
-          },
-          "background": "bundle:vivienne-near.jpg"
+          }
         },
         {
           "id": "arrive3",
@@ -105,8 +103,7 @@
           "reply": {
             "en": "When you’re done, you have to hear me out.",
             "zh": "喝完，你得听我说话。"
-          },
-          "background": "bundle:vivienne-trust.jpg"
+          }
         }
       ]
     },
@@ -150,8 +147,7 @@
           "reply": {
             "en": "Come closer. Listen.",
             "zh": "靠近一点。听。"
-          },
-          "background": "bundle:vivienne-near.jpg"
+          }
         },
         {
           "id": "close2",
@@ -164,8 +160,7 @@
           "reply": {
             "en": "That sure of yourself? Listen.",
             "zh": "这么有把握？听。"
-          },
-          "background": "bundle:vivienne-trust.jpg"
+          }
         },
         {
           "id": "close3",
@@ -178,8 +173,7 @@
           "reply": {
             "en": "That sure of yourself? Listen.",
             "zh": "这么有把握？听。"
-          },
-          "background": "bundle:vivienne-answer.jpg"
+          }
         }
       ]
     },
@@ -227,8 +221,7 @@
           "reply": {
             "en": "Then I’m glad I let you stay.",
             "zh": "那今晚留你，算是留对了。"
-          },
-          "background": "bundle:vivienne-meaning.jpg"
+          }
         },
         {
           "id": "trust2",
@@ -241,8 +234,7 @@
           "reply": {
             "en": "I might hold you to that.",
             "zh": "这话，我可当真了。"
-          },
-          "background": "bundle:vivienne-knocks.jpg"
+          }
         },
         {
           "id": "trust3",
@@ -255,8 +247,7 @@
           "reply": {
             "en": "I might hold you to that.",
             "zh": "这话，我可当真了。"
-          },
-          "background": "bundle:vivienne-near.jpg"
+          }
         }
       ]
     },
@@ -296,8 +287,7 @@
           "reply": {
             "en": "Tap, tap, tap. “I’m here.”",
             "zh": "笃、笃、笃。「我在。」"
-          },
-          "background": "bundle:vivienne-answer.jpg"
+          }
         },
         {
           "id": "preset2",
@@ -310,8 +300,7 @@
           "reply": {
             "en": "Tap, tap, tap. “Stay tonight.”",
             "zh": "笃、笃、笃。「今晚别走。」"
-          },
-          "background": "bundle:vivienne-boudoir.jpg"
+          }
         },
         {
           "id": "preset3",
@@ -324,8 +313,7 @@
           "reply": {
             "en": "Tap, tap, tap. “A seat just for you.”",
             "zh": "笃、笃、笃。「只给你留的座位。」"
-          },
-          "background": "bundle:vivienne-door.jpg"
+          }
         }
       ]
     },

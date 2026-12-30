@@ -374,14 +374,10 @@ public struct SpaceEpisode: Codable, Sendable {
         public let tag: LocalizedText?
         public let text: LocalizedText
         public let reply: Reply?
-        /// Optional per-option image asset, shown as the scene picture
-        /// while her reply to this choice plays (owner 2026-12-31:
-        /// every option has its own image). Packages may spell it
-        /// `backgroundAssetId` (preferred, mirrors the node field) or
-        /// the older `imageAssetId`; both decode to the same asset and
-        /// it is downloaded with the package assets.
+        /// Optional per-option image asset. Retained (and downloaded
+        /// with the package assets); the option row itself keeps the
+        /// existing visuals, so it is not rendered separately.
         public let imageAssetId: String?
-        public let backgroundAssetId: String?
         /// Next node id; `nil`/empty means this choice ends the episode.
         public let next: String?
         public let memory: OptionMemory?
@@ -409,7 +405,7 @@ public struct SpaceEpisode: Codable, Sendable {
             }
         }
 
-        private enum CodingKeys: String, CodingKey { case id, tag, text, reply, imageAssetId, backgroundAssetId, next, memory }
+        private enum CodingKeys: String, CodingKey { case id, tag, text, reply, imageAssetId, next, memory }
 
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -417,10 +413,7 @@ public struct SpaceEpisode: Codable, Sendable {
             tag = try? box.decodeIfPresent(LocalizedText.self, forKey: .tag) ?? nil
             text = try box.decodeIfPresent(LocalizedText.self, forKey: .text) ?? LocalizedText(en: "")
             reply = try? box.decodeIfPresent(Reply.self, forKey: .reply) ?? nil
-            let background = try? box.decodeIfPresent(String.self, forKey: .backgroundAssetId) ?? nil
-            let image = try? box.decodeIfPresent(String.self, forKey: .imageAssetId) ?? nil
-            backgroundAssetId = background ?? image
-            imageAssetId = image ?? background
+            imageAssetId = try? box.decodeIfPresent(String.self, forKey: .imageAssetId) ?? nil
             next = try? box.decodeIfPresent(String.self, forKey: .next) ?? nil
             // `memory: true` means "remember this choice" with no copy;
             // `memory: ""` is the contract's "remember nothing".
@@ -442,7 +435,6 @@ public struct SpaceEpisode: Codable, Sendable {
             try box.encode(text, forKey: .text)
             try box.encodeIfPresent(reply, forKey: .reply)
             try box.encodeIfPresent(imageAssetId, forKey: .imageAssetId)
-            try box.encodeIfPresent(backgroundAssetId, forKey: .backgroundAssetId)
             try box.encodeIfPresent(next, forKey: .next)
             try box.encodeIfPresent(memory, forKey: .memory)
         }
@@ -851,8 +843,7 @@ public struct SpaceEpisode: Codable, Sendable {
                         // action so selectedStay follows the choice.
                         action: option.action,
                         next: (option.next ?? "").isEmpty ? Self.syntheticEndingID : option.next!,
-                        reply: option.reply.map { copy($0.text) },
-                        background: assetReference(option.backgroundAssetId ?? option.imageAssetId)
+                        reply: option.reply.map { copy($0.text) }
                     )
                 },
                 background: assetReference(node.backgroundAssetId),
@@ -1412,7 +1403,7 @@ extension SpaceEpisode {
         if let entry {
             for option in entry.options {
                 add(option.reply?.audioAssetId)
-                add(option.backgroundAssetId ?? option.imageAssetId)
+                add(option.imageAssetId)
             }
             // Where each choice leads next: its picture is the first
             // thing a tap would need.
@@ -1452,7 +1443,7 @@ extension SpaceEpisode {
             for line in node.lines { add(line.audioAssetId) }
             for option in node.options {
                 add(option.reply?.audioAssetId)
-                add(option.backgroundAssetId ?? option.imageAssetId)
+                add(option.imageAssetId)
             }
         }
         add(mix?.musicAssetId)

@@ -56,24 +56,12 @@ public struct StorySpaceAct: Codable, Sendable {
         public let action: Action
         public let next: String
         public let reply: Copy?
-        /// Per-option scene picture, shown the moment this answer is
-        /// chosen (owner 2026-12-31: every option has its own image).
-        /// Same reference format as `Node.background`. Bundled acts
-        /// map each option onto one of the character's existing scene
-        /// shots (owner 2026-12-31: no new option images) — Vivienne
-        /// `bundle:` files, Sua/Odette https shots pre-downloaded to
-        /// the phone at launch; remote episodes resolve to a
-        /// downloaded local file path. `nil` (older packages) keeps
-        /// the node picture during the reply.
-        public let background: String?
-        public init(id: String, text: Copy, action: Action, next: String, reply: Copy?,
-                    background: String? = nil) {
+        public init(id: String, text: Copy, action: Action, next: String, reply: Copy?) {
             self.id = id
             self.text = text
             self.action = action
             self.next = next
             self.reply = reply
-            self.background = background
         }
     }
 
@@ -268,17 +256,6 @@ public struct StorySpaceAct: Codable, Sendable {
         return text
     }
 
-    /// Bundled option pictures are existing shots: bundle files or
-    /// https URLs. Anything else is a typo that would silently
-    /// never show.
-    static func validBundledReference(_ reference: String) -> Bool {
-        if reference.hasPrefix("bundle:") {
-            let name = String(reference.dropFirst(7))
-            return !name.isEmpty && !name.contains("/") && !name.contains("..")
-        }
-        return secureURL(reference) != nil
-    }
-
     public static func secureURL(_ path: String?) -> URL? {
         guard let path, let url = URL(string: path), url.scheme == "https", url.host?.isEmpty == false,
               url.user == nil, url.password == nil else { return nil }
@@ -309,8 +286,7 @@ public struct StorySpaceAct: Codable, Sendable {
             if source.isSignal && Set(source.options.map(\.action)) != [.miss, .stay, .tomorrow] { return false }
             for option in source.options {
                 guard let target = node(option.next), !option.id.isEmpty, option.text.valid,
-                      option.reply?.valid == true,
-                      option.background.map(Self.validBundledReference) ?? true else { return false }
+                      option.reply?.valid == true else { return false }
                 if source.isSignal {
                     guard target.stage == .ending,
                           Self.shortSignal(option.text.en) != nil, Self.shortSignal(option.text.zh) != nil else { return false }

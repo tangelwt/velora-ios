@@ -342,39 +342,8 @@ final class SpaceEpisodeTests: XCTestCase {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         let option = try XCTUnwrap(episode.node("arrival")?.options.first)
         XCTAssertEqual(option.imageAssetId, "image-option-a1")
-        XCTAssertEqual(option.backgroundAssetId, "image-option-a1")
         XCTAssertNotNil(episode.asset(option.imageAssetId))
         XCTAssertNil(episode.node("arrival")?.options[1].imageAssetId)
-        XCTAssertNil(episode.node("arrival")?.options[1].backgroundAssetId)
-        // The option picture reaches the player model and the
-        // entry/prefetch asset lists.
-        let act = episode.makeAct { assetId in assetId.map { "/cache/\($0).bin" } }
-        XCTAssertEqual(act.node("arrival")?.options.first?.background,
-                       "/cache/image-option-a1.bin")
-        XCTAssertNil(act.node("arrival")?.options[1].background)
-        XCTAssertTrue(episode.entryAssetIDs(nodeId: "arrival")
-            .contains("image-option-a1"))
-    }
-
-    /// Packages may spell the per-option picture `backgroundAssetId`
-    /// (mirroring the node field); it decodes to the same asset, and
-    /// packages without either field keep the old behavior.
-    func testOptionBackgroundAssetIdAliasDecodes() throws {
-        let data = try mutatedPackage { object in
-            var nodes = object["nodes"] as? [[String: Any]] ?? []
-            var options = nodes[1]["options"] as? [[String: Any]] ?? []
-            options[0].removeValue(forKey: "imageAssetId")
-            options[0]["backgroundAssetId"] = "image-option-a1"
-            nodes[1]["options"] = options
-            object["nodes"] = nodes
-        }
-        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(data))
-        let option = try XCTUnwrap(episode.node("arrival")?.options.first)
-        XCTAssertEqual(option.backgroundAssetId, "image-option-a1")
-        XCTAssertEqual(option.imageAssetId, "image-option-a1")
-        let act = episode.makeAct { $0 }
-        XCTAssertEqual(act.node("arrival")?.options.first?.background,
-                       "image-option-a1")
     }
 
     // MARK: - Player mapping
