@@ -9,16 +9,7 @@ import ChatXStorage
 final class SharedStoryPilot {
     static let shared = SharedStoryPilot()
 
-    private struct State: Codable {
-        var story: SharedStory
-        var visit: SharedStoryVisit?
-        var relationship: SpaceRelationship?
-        var spaceNode: String?
-        var spaceVersion: Int?
-        var replyID: String?
-        var replyChinese: Bool?
-        var signalAction: StorySpaceAct.Action?
-    }
+    private typealias State = StorySave
 
     enum Entry: String {
         case profile
@@ -337,7 +328,8 @@ final class SharedStoryPilot {
                 let key = prefix + String(role.cacheKey.dropFirst("velora.".count)) + suffix
                 guard let data = defaults.data(forKey: key),
                       var save = try? JSONDecoder().decode(State.self, from: data),
-                      save.story.memoryIDs.contains(where: { ids[$0] != nil }) else { continue }
+                      (save.story.memoryIDs.contains(where: { ids[$0] != nil }) ||
+                       save.relationship?.keyMemoryID.flatMap { ids[$0] } != nil) else { continue }
                 save.story.rekeyMemories(ids)
                 save.relationship?.rekey(ids)
                 if let bytes = try? JSONEncoder().encode(save) {

@@ -2425,7 +2425,7 @@ private final class VeloraRuntimeState {
         guard !text.isEmpty || imageData != nil else { return false }
 
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+        if container.billingService == nil, case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
             statusMessage = String(localized: "Free daily chat limit reached.")
             upgradePromptCount += 1
             return false
@@ -2515,7 +2515,7 @@ private final class VeloraRuntimeState {
         if !hasLoadedEntitlements { await refresh() }
 
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+        if container.billingService == nil, case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
             // Status text only, no paywall: this greeting fires by itself when
             // the Live/Call screen opens. Presenting the paywall here made it
             // unclosable — dismissing returned to the screen, which greeted
@@ -3543,14 +3543,9 @@ private final class VeloraRuntimeState {
     /// seen instead of minting a fresh allowance. (The backend also
     /// counts by app_transaction_id; this is the on-device gate.)
     private func dailyChatDay() -> Int {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-        let today = (components.year ?? 0) * 10_000 + (components.month ?? 0) * 100 + (components.day ?? 0)
-        let lastSeen = AccountLocalCache.integer(forLegacyKey: "velora.dailyChat.lastDay")
-        return max(today, lastSeen)
+        ChatDay.utc(.now)
     }
 
-    /// Same key shape as the pre-existing dated counter, so an upgrade
-    /// mid-day keeps today's count instead of resetting it.
     private func dailyChatKey(day: Int) -> String {
         "velora.dailyChat.\(day / 10_000).\((day / 100) % 100).\(day % 100)"
     }
@@ -3561,7 +3556,6 @@ private final class VeloraRuntimeState {
 
     private func incrementDailyChatCount() {
         let day = dailyChatDay()
-        AccountLocalCache.set(day, forLegacyKey: "velora.dailyChat.lastDay")
         let key = dailyChatKey(day: day)
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
@@ -6636,8 +6630,7 @@ private extension VeloraRuntimeState {
                     history: [StoryLine], scene: String, shots: [String]) async -> String? {
         guard !isStreaming, AccountLocalCache.isStillCurrent(account), !Task.isCancelled else { return nil }
         // Space replies use the same chat turn and relationship context as ordinary talk.
-        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) { return nil }
+        // streamReply checks the allowance once for this turn.
         let context = history.enumerated().map { i, line in
             FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
         }
@@ -12191,7 +12184,7 @@ private struct ChatConvoScreen: View {
         // Resolve the scripted turn before the normal chat allowance check.
         let owner = AccountLocalCache.localNamespaceID
         let submittedAt = Date.now
-        let prompted = displayedMessageID != nil || replyToMessageID != nil
+        let prompted = replyToMessageID != nil
         let freeEcho = imageData == nil
             ? storyPilot.takeEcho(for: text, companion: companion, account: owner)
             : nil
@@ -17660,6 +17653,11 @@ enum AccountLocalCache {
     }
 
     private static func mergedLocalValue(suffix: String, existing: Any, incoming: Any) -> Any {
+        if let a = existing as? Data, let b = incoming as? Data,
+           let merged = StorySave.merge(suffix: suffix, existing: a, incoming: b) { return merged }
+        if suffix.hasPrefix("dailyChat."), let a = existing as? Int, let b = incoming as? Int {
+            return max(a, b)
+        }
         // Chat history: union both threads, guest (most recent device
         // activity) appended after the real account's older thread.
         if suffix.hasPrefix("chatHistory."),

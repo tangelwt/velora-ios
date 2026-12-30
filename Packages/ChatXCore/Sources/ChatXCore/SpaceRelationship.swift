@@ -209,3 +209,18 @@ extension SpaceEpisodeProgress {
         return place
     }
 }
+
+extension SpaceRelationship {
+    mutating func absorb(_ other: Self) {
+        firstFinished = [firstFinished, other.firstFinished].compactMap { $0 }.min()
+        keyFinished = keyFinished || other.keyFinished
+        mondayFinished = mondayFinished || other.mondayFinished
+        keyMemoryID = keyMemoryID ?? other.keyMemoryID
+        skipped.formUnion(other.skipped)
+        opened.formUnion(other.opened)
+        countedD7 = countedD7 || other.countedD7
+        promptedAt = [promptedAt, other.promptedAt].compactMap { $0 }.max()
+        lastEcho = [lastEcho, other.lastEcho].compactMap { $0 }.max()
+        usedCallback = usedCallback || other.usedCallback
+    }
+}
