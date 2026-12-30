@@ -160,6 +160,7 @@ public actor BackendSession {
         identity: @escaping @Sendable () async -> (appTransactionID: String, signedAppTransaction: String)?
     ) async throws -> BackendBootstrapResult {
         let generation = BackendCredentialStore.generation
+        let hadStoredSession = BackendCredentialStore.userID?.isEmpty == false
         rememberedInstallation = (installationID, generation)
         if let attempt, attempt.installationID == installationID,
            attempt.baseURL == baseURL, attempt.generation == generation {
@@ -177,7 +178,17 @@ public actor BackendSession {
                 throw BackendSessionError.accountChanged
             }
             switch payload {
-            case .guestLocal:
+            case .guestLocal(let downgradedStoredSession):
+                // A 200 guest_local answer to a resume request must not
+                // silently sign out a stored real account (2026-12-30:
+                // link succeeded, the next bootstrap downgraded to
+                // guest and cleared the session with no UI signal).
+                // Preserve the session and surface recovery instead.
+                // Legacy-guest refusals arrive as error codes, not this
+                // path, and still clear below.
+                if downgradedStoredSession && hadStoredSession {
+                    throw BackendSessionError.identityProofRequired
+                }
                 // No account session is stored for a guest — ever. Any
                 // stored identity was a legacy guest row (or an account
                 // this device can no longer prove); drop it and record
@@ -242,7 +253,10 @@ public actor BackendSession {
 
     private enum SessionOutcome: Sendable {
         case account(AccountSessionPayload)
-        case guestLocal
+        /// `downgradedStoredSession` is true only for a 200 guest_local
+        /// payload (the server answered a resume as a guest), false for
+        /// legacy-guest refusal error codes that must clear locally.
+        case guestLocal(downgradedStoredSession: Bool)
     }
 
     private static func requestSession(
@@ -255,7 +269,12 @@ public actor BackendSession {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
-            "installation_id": installationID.uuidString.lowercased()
+            "installation_id": installationID.uuidString.lowercased(),
+            // Current clients can store a guest credential; without this
+            // flag the gateway's legacy-guest判定 treats bootstrap as a
+            // pre-credential 1.0.0 client and answers guest_local even
+            // for Apple-bound accounts.
+            "guest_credential_supported": true
         ]
         if let identity, !identity.signedAppTransaction.isEmpty {
             body["signed_app_transaction"] = identity.signedAppTransaction
@@ -285,7 +304,7 @@ public actor BackendSession {
                 // Legacy guest identity refused: signed-out local mode,
                 // not a recovery dead end. Local data is preserved by
                 // the namespace merge the app layer runs next.
-                return .guestLocal
+                return .guestLocal(downgradedStoredSession: false)
             default:
                 throw BackendSessionError.server(
                     status: http.statusCode,
@@ -304,7 +323,7 @@ public actor BackendSession {
         guard mode != "guest_local", payload.guestLocal != true,
               let token = payload.sessionToken, !token.isEmpty,
               let userId = payload.userId, !userId.isEmpty else {
-            return .guestLocal
+            return .guestLocal(downgradedStoredSession: BackendAuth.isSignedIn)
         }
         return .account(AccountSessionPayload(
             sessionToken: token, userId: userId,

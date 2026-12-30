@@ -196,6 +196,38 @@ final class BackendLLMSessionTests: XCTestCase {
         BackendSession.shared.clearCredentials()
     }
 
+    func testBootstrapGuestLocalDowngradePreservesStoredSession() async throws {
+        // 2026-12-30: link succeeded, then a bootstrap answered
+        // guest_local and silently cleared the real session.
+        BackendSession.shared.clearCredentials()
+        BackendSession.clearPendingLegacyMigration()
+        let installation = UUID()
+        let user = UUID().uuidString.lowercased()
+        XCTAssertTrue(BackendCredentialStore.save(
+            token: "real-token", userID: user,
+            installationID: installation.uuidString.lowercased(),
+            sessionInstallationID: installation.uuidString.lowercased(),
+            generation: BackendSession.shared.credentialGeneration))
+        defer { BackendSession.shared.clearCredentials() }
+        let script = Script([.init(status: 200, body: \"\"\"
+            {"code":0,"data":{"mode":"guest_local","guest_local":true}}
+            \"\"\")])
+        let (url, session) = makeSession(script: script)
+        do {
+            _ = try await BackendSession.shared.bootstrap(
+                installationID: installation, signedAppTransaction: "jws",
+                appTransactionID: "app-txn", baseURL: url, session: session)
+            XCTFail("Expected identityProofRequired")
+        } catch BackendSessionError.identityProofRequired {
+            // Expected: session preserved, recovery surfaced.
+        }
+        XCTAssertEqual(BackendAuth.sessionUserID, user)
+        XCTAssertEqual(BackendAuth.authorizationHeader, "Bearer real-token")
+        let body = try XCTUnwrap(script.bodies.first)
+        XCTAssertTrue(body.contains("\"guest_credential_supported\":true"), body)
+        XCTAssertTrue(body.contains("\"resume_session\":true"), body)
+    }
+
     private static let chat = ChatStreamRequest(
         conversationId: UUID(),
         messages: [ChatMessageDTO(role: .user, content: "Hello")],
@@ -250,6 +282,25 @@ private final class Script: @unchecked Sendable {
     init(_ replies: [Reply]) { self.replies = replies }
 
     var authorizations: [String?] { lock.withLock { received.map { $0.value(forHTTPHeaderField: "Authorization") } } }
+    var bodies: [String] {
+        lock.withLock {
+            received.map { request in
+                if let data = request.httpBody { return String(data: data, encoding: .utf8) ?? "" }
+                guard let stream = request.httpBodyStream else { return "" }
+                stream.open()
+                defer { stream.close() }
+                var data = Data()
+                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+                defer { buffer.deallocate() }
+                while stream.hasBytesAvailable {
+                    let count = stream.read(buffer, maxLength: 4096)
+                    if count <= 0 { break }
+                    data.append(buffer, count: count)
+                }
+                return String(data: data, encoding: .utf8) ?? ""
+            }
+        }
+    }
     var paths: [String] { lock.withLock { received.compactMap { $0.url?.path } } }
 
     func reply(to request: URLRequest) -> Reply? {

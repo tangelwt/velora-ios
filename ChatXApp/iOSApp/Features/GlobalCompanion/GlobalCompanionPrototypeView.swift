@@ -17129,6 +17129,21 @@ private struct MeScreen: View {
                 .signInWithAppleButtonStyle(.whiteOutline)
                 .frame(height: 46)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
+                .disabled(auth.isSigningIn)
+                .opacity(auth.isSigningIn ? 0.6 : 1)
+                if auth.isSigningIn {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Signing in…")
+                            .font(VeloraRedesign.sans(13, .medium))
+                            .foregroundStyle(VeloraRedesign.textMuted)
+                    }
+                }
+                if let signInError = auth.signInErrorMessage {
+                    Text(signInError)
+                        .font(VeloraRedesign.sans(13, .medium))
+                        .foregroundStyle(.red)
+                }
             }
         }
         .padding(.horizontal, 20)

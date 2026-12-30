@@ -24,6 +24,10 @@ final class AppleAuthManager {
     private(set) var displayName: String?
     private(set) var email: String?
     private(set) var memberSince: Date?
+    /// Sign-in progress/failure for the login button: a tap must never
+    /// look like nothing happened (2026-12-30 silent-login report).
+    private(set) var isSigningIn = false
+    private(set) var signInErrorMessage: String?
 
     var isLoggedIn: Bool { userIdentifier != nil }
 
@@ -51,8 +55,11 @@ final class AppleAuthManager {
                   let identityToken = String(data: tokenData, encoding: .utf8),
                   !identityToken.isEmpty else {
                 print("[AppleAuth] Missing identity token")
+                signInErrorMessage = String(localized: "Apple sign-in failed. Please try again.")
                 return
             }
+            isSigningIn = true
+            signInErrorMessage = nil
 
             let attempt = UUID()
             loginAttempt = attempt
@@ -65,6 +72,10 @@ final class AppleAuthManager {
 
         case .failure(let error):
             print("[AppleAuth] sign in failed: \(error)")
+            isSigningIn = false
+            if (error as? ASAuthorizationError)?.code != .canceled {
+                signInErrorMessage = String(localized: "Apple sign-in failed. Please try again.")
+            }
         }
     }
 
@@ -101,6 +112,8 @@ final class AppleAuthManager {
 
     private func finishSignOut() {
         loginAttempt = UUID()
+        isSigningIn = false
+        signInErrorMessage = nil
         ProactivePreferencesStore.shared.updateAccount()
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: userIdKey)
@@ -131,11 +144,40 @@ final class AppleAuthManager {
             )
             // No suspension between checking the initiating attempt and
             // installing the session. A late response cannot undo sign-out.
-            guard loginAttempt == attempt, !result.userId.isEmpty,
+            guard loginAttempt == attempt else { return }
+            guard !result.userId.isEmpty,
                   let token = result.sessionToken, !token.isEmpty,
-                  let installation = result.installationId, !installation.isEmpty,
-                  BackendSession.shared.adoptLinkedSession(token: token, userId: result.userId,
-                      installationId: installation, expectedGeneration: generation) else { return }
+                  let installation = result.installationId, !installation.isEmpty else {
+                isSigningIn = false
+                signInErrorMessage = String(localized: "Sign-in didn't finish. Please try again.")
+                return
+            }
+            var adopted = BackendSession.shared.adoptLinkedSession(
+                token: token, userId: result.userId,
+                installationId: installation, expectedGeneration: generation)
+            if !adopted {
+                // A bootstrap racing this sign-in (foreground refresh
+                // after the Apple sheet) can rotate the credential
+                // generation and make the first adopt fail even though
+                // link succeeded server-side. The attempt is still
+                // current and no other account is signed in, so retry
+                // once against the fresh generation instead of
+                // silently staying signed out.
+                let currentUser = BackendAuth.sessionUserID
+                if currentUser == nil || currentUser == result.userId {
+                    adopted = BackendSession.shared.adoptLinkedSession(
+                        token: token, userId: result.userId,
+                        installationId: installation,
+                        expectedGeneration: BackendSession.shared.credentialGeneration)
+                }
+            }
+            guard adopted else {
+                isSigningIn = false
+                signInErrorMessage = String(localized: "Sign-in didn't finish. Please try again.")
+                return
+            }
+            isSigningIn = false
+            signInErrorMessage = nil
             let defaults = UserDefaults.standard
             userIdentifier = appleID
             self.displayName = name
@@ -181,6 +223,8 @@ final class AppleAuthManager {
         } catch {
             guard loginAttempt == attempt else { return }
             print("[AppleAuth] Server link failed: \(error)")
+            isSigningIn = false
+            signInErrorMessage = String(localized: "Sign-in didn't finish. Please try again.")
         }
     }
 

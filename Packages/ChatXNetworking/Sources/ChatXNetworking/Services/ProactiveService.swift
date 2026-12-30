@@ -177,8 +177,9 @@ public final class ProactiveService: Sendable {
     /// the wallet on the old identity (owner bug 2026-12-25).
     @discardableResult
     public func linkAppleAccount(identityToken: String, displayName: String?, email: String?, deviceID: String? = nil) async throws -> AppleLinkResult {
-        var body: [String: String] = [
-            "identity_token": identityToken
+        var body: [String: Any] = [
+            "identity_token": identityToken,
+            "guest_credential_supported": true
         ]
         if let displayName { body["display_name"] = displayName }
         if let email { body["email"] = email }
