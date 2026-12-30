@@ -23998,42 +23998,82 @@
         }
       }
     },
-    "Use Energy for images, gifts, outfits, story chapters, and extra voice time." : {
+    "Unlimited text works as a guest. Sign in with Apple to use Energy, voice replies and images." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa Energía en imágenes, regalos, atuendos, capítulos e voz extra."
+            "value" : "Como invitado tienes texto ilimitado con Pro. Inicia sesión con Apple para usar Energía, respuestas de voz e imágenes."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "エナジーは画像・ギフト・衣装・ストーリー・追加ボイスに使えます。"
+            "value" : "ゲストでもProでテキストは無制限です。エナジー、音声返信、画像の利用にはAppleでのサインインが必要です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "에너지는 이미지, 선물, 의상, 스토리, 추가 음성에 사용할 수 있어요."
+            "value" : "게스트도 Pro로 무제한 텍스트를 이용할 수 있어요. 에너지, 음성 답장 및 이미지를 이용하려면 Apple로 로그인하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use Energia em imagens, presentes, roupas, capítulos e voz extra."
+            "value" : "Com Pro, visitantes têm texto ilimitado. Inicie sessão com a Apple para usar Energia, respostas de voz e imagens."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "能量可用于图片、礼物、服装、剧情章节与额外语音时间。"
+            "value" : "开通 Pro 后，游客也可无限文字聊天。使用能量、语音回复和图片需先通过 Apple 登录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "能量可用於圖片、禮物、服裝、劇情章節與額外語音時間。"
+            "value" : "開通 Pro 後，訪客也可無限文字聊天。使用能量、語音回覆和圖片需先透過 Apple 登入。"
+          }
+        }
+      }
+    },
+    "Use Energy for images, gifts, outfits, and extra voice time." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa Energía en imágenes, regalos, atuendos y voz adicional."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エナジーは画像・ギフト・衣装・追加ボイスに使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에너지는 이미지, 선물, 의상, 추가 음성에 사용할 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Energia em imagens, presentes, roupas e voz extra."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量可用于图片、礼物、服装与额外语音时间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能量可用於圖片、禮物、服裝與額外語音時間。"
           }
         }
       }

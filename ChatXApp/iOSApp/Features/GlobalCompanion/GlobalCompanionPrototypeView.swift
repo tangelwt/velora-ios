@@ -1720,6 +1720,7 @@ private final class VeloraRuntimeState {
         appEntitlements.beginPurchase(account: account)
         defer { appEntitlements.endPurchase() }
         do {
+            VeloraAnalytics.purchaseStep(product: productId, step: "requested")
             let result = try await container.iapService.purchase(productId: productId)
             switch result {
             case .success(let transaction):
@@ -1727,27 +1728,34 @@ private final class VeloraRuntimeState {
                 await refresh()
                 guard AccountLocalCache.isStillCurrent(account) else { return verified }
                 if verified {
+                    VeloraAnalytics.verifiedCheckout(transaction)
                     statusMessage = transaction.environment == .sandbox
                         ? String(localized: "Sandbox purchase verified.")
                         : String(localized: "Purchase complete.")
                     return true
                 }
+                VeloraAnalytics.purchaseStep(product: productId, step: "sync_pending")
                 statusMessage = verificationMessage(for: transaction.environment)
                 return false
             case .userCancelled:
+                VeloraAnalytics.purchaseStep(product: productId, step: "cancelled")
                 statusMessage = String(localized: "Purchase cancelled.")
                 return false
             case .pending:
+                VeloraAnalytics.purchaseStep(product: productId, step: "pending")
                 statusMessage = String(localized: "Purchase pending approval.")
                 return false
             case .verificationFailed:
+                VeloraAnalytics.purchaseStep(product: productId, step: "verification_failed")
                 statusMessage = String(localized: "Purchase verification failed.")
                 return false
             case .productUnavailable:
+                VeloraAnalytics.purchaseStep(product: productId, step: "unavailable")
                 statusMessage = String(localized: "This item isn't available from the App Store right now. Please try again later.")
                 return false
             }
         } catch {
+            VeloraAnalytics.purchaseStep(product: productId, step: "failed")
             statusMessage = String(localized: "Purchase failed: \(error.localizedDescription)")
             return false
         }
@@ -1774,6 +1782,7 @@ private final class VeloraRuntimeState {
             let didVerify = await appEntitlements.reconcile()
             await refresh()
             guard AccountLocalCache.isStillCurrent(account) else { return }
+            VeloraAnalytics.restoreResult(verified: didVerify)
             statusMessage = didVerify
                 ? String(localized: "Purchases restored.")
                 : String(localized: "Restore completed, but purchase verification is pending. We'll retry automatically.")
@@ -2385,6 +2394,7 @@ private final class VeloraRuntimeState {
                 )
                 if AccountLocalCache.isStillCurrent(startAccount) {
                     coinBalance = account.energyBalance
+                    VeloraAnalytics.energySpent(action: "gift", cost: cost)
                 }
                 return true
             } catch {
@@ -12206,6 +12216,7 @@ private struct ChatConvoScreen: View {
         }
         speechRecognizer.transcript = ""
         if freeEcho != nil {
+            VeloraAnalytics.chatCompleted(kind: "story_echo", prompted: prompted, guest: account == nil)
             if companion.flagship == .vivienne {
                 storyPilot.updateLine(account: owner) { $0.chat(at: submittedAt, prompted: prompted) }
             }
@@ -12221,6 +12232,7 @@ private struct ChatConvoScreen: View {
             guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
+                VeloraAnalytics.chatCompleted(kind: imageData == nil ? "text" : "image", prompted: prompted, guest: account == nil)
                 if let index = messages.firstIndex(where: { $0.id == assistantId }) {
                     messages[index].syncIncomplete = false
                 }
@@ -12242,7 +12254,8 @@ private struct ChatConvoScreen: View {
                 runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
             let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text, account: account)
-            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled {
+            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled && AccountLocalCache.isStillCurrent(account) {
+                VeloraAnalytics.chatCompleted(kind: "photo", prompted: prompted, guest: account == nil)
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: nil, replyToMessageID: replyToMessageID, account: account)
             }
             replyTask = nil
@@ -13784,7 +13797,7 @@ private struct VoiceCallScreen: View {
 
     private func beginCall() async {
         let allowed = await speechRecognizer.requestPermissions()
-        guard allowed else { return }
+        guard allowed, !Task.isCancelled, !callActive else { return }
         runtime.statusMessage = nil
         speechRecognizer.onUtteranceComplete = { text in
             turnTask = Task { await handleUtterance(text) }
@@ -13798,10 +13811,16 @@ private struct VoiceCallScreen: View {
         speechRecognizer.startListening()
         callActive = true
         callStart = Date()
+        VeloraAnalytics.voiceCallStarted(companionId: companion.id)
         turnTask = Task { await speakOpening() }
     }
 
     private func endCall() {
+        if callActive, let start = callStart {
+            VeloraAnalytics.voiceCallEnded(companionId: companion.id,
+                durationSeconds: max(0, Int(Date().timeIntervalSince(start))))
+            callStart = nil
+        }
         turnTask?.cancel()
         runtime.stopSpeaking()
         speechRecognizer.continuousMode = false
@@ -14132,6 +14151,8 @@ private struct PaywallScreen: View {
     @State private var selected = 0
     @State private var showsAppleSubscriptions = false
 
+    @State private var recordedOffer = false
+
     private var showsPurchaseOptions: Bool {
         !showsCurrentPlan || runtime.tier != .pro || runtime.isTrialPro
     }
@@ -14160,7 +14181,18 @@ private struct PaywallScreen: View {
                 }
                 benefitsView
                 if showsPurchaseOptions {
-                    plansView
+                    if AccountLocalCache.isGuestLocal {
+                        Text("Unlimited text works as a guest. Sign in with Apple to use Energy, voice replies and images.")
+                            .font(VeloraRedesign.sans(14, .medium))
+                            .foregroundStyle(VeloraRedesign.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 12)
+                    }
+                    plansView.onAppear {
+                        guard !recordedOffer else { return }
+                        recordedOffer = true
+                        VeloraAnalytics.paywallViewed(source: showsCurrentPlan ? "subscription" : "upgrade")
+                    }
                     cta
                 }
                 if showsCurrentPlan {
@@ -14555,7 +14587,7 @@ private struct CreditsStoreScreen: View {
 
                 GlassPanel {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Use Energy for images, gifts, outfits, story chapters, and extra voice time.")
+                        Text("Use Energy for images, gifts, outfits, and extra voice time.")
                             .font(.system(size: 13))
                             .foregroundStyle(VeloraPalette.muted)
                             .lineSpacing(3)

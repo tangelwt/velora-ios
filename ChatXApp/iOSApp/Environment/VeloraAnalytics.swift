@@ -1,4 +1,6 @@
 import ChatXCore
+import ChatXIAP
+import CryptoKit
 import Foundation
 import FirebaseAnalytics
 import FirebaseCore
@@ -129,6 +131,43 @@ enum VeloraAnalytics {
 
     // MARK: - Monetization
 
+    static func chatCompleted(kind: String, prompted: Bool, guest: Bool) {
+        log("chat_turn_completed", ["kind": kind, "prompted": prompted ? 1 : 0,
+                                    "identity": guest ? "guest" : "account"])
+    }
+
+    static func purchaseStep(product: String, step: String) {
+        log("checkout_step", ["product": product, "step": step])
+    }
+
+    static func restoreResult(verified: Bool) {
+        log("restore_result", ["verified": verified ? 1 : 0])
+    }
+
+    // Direct checkouts only. Do not treat restoration, a renewal, a trial
+    // or a sandbox receipt as evidence of revenue. Never upload a receipt ID.
+    static func verifiedCheckout(_ transaction: VerifiedTransaction) {
+        guard isConfigured, transaction.revocationDate == nil else { return }
+        let product = transaction.productId
+        guard transaction.environment == .production, transaction.transactionId != 0 else {
+            purchaseStep(product: product, step: "nonproduction_or_unknown")
+            return
+        }
+        let defaults = UserDefaults.standard
+        let key = "velora.checkout.reported.v1"
+        let marker = Data(SHA256.hash(data: Data("checkout:\(transaction.transactionId)".utf8))).base64EncodedString()
+        var recent = defaults.stringArray(forKey: key) ?? []
+        guard !recent.contains(marker) else { return }
+        recent.append(marker)
+        defaults.set(Array(recent.suffix(128)), forKey: key)
+        purchaseStep(product: product, step: "verified")
+        if product == IAPProductCatalog.proMonthly || product == IAPProductCatalog.proYearly {
+            subscriptionStarted(plan: "pro", period: product == IAPProductCatalog.proMonthly ? "month" : "year")
+        } else if let grant = IAPProductCatalog.creditGrant(for: product) {
+            energyPurchased(packId: product, amount: grant.count)
+        }
+    }
+
     static func paywallViewed(source: String) {
         log("paywall_viewed", ["source": source])
     }
@@ -147,7 +186,7 @@ enum VeloraAnalytics {
         ])
     }
 
-    static func energySpent(action: String, cost: Int, companionId: String) {
+    static func energySpent(action: String, cost: Int) {
         log("energy_spent", [
             "action": action,
             "cost": cost
