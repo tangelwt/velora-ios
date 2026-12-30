@@ -788,13 +788,8 @@ struct GlobalCompanionPrototypeRootView: View {
             )
             .id([proactive.account ?? "", selectedCompanion.id, profile == nil ? "history" : "chat"])
         case .live:
-            // Live always hosts Ivy — the single dedicated live girl (owner
-            // decision 2026-07-16), regardless of which companion was selected.
-            Live2DRoomScreen(
-                companion: derived.serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
-                runtime: runtime, onBack: goBack, onNavigate: goTo,
-                tabBar: VeloraTabBar(active: .live, unreadCount: index.unreadCount, onChange: handleTabChange)
-            )
+            // A stale Live route must not start a model-less call.
+            Color.clear.onAppear { handleTabChange(.discover) }
         case .voiceCall:
             VoiceCallScreen(companion: selectedCompanion, runtime: runtime, onBack: goBack, onNavigate: goTo)
         case .paywall, .subscription:
@@ -4419,14 +4414,6 @@ private extension CompanionProfile {
 
     /// Single most relevant badge for this companion — showing more than one is visual clutter.
     var primaryBadge: CompanionBadge? { companionBadges.first }
-
-    var live2DModelName: String {
-        id == "celeste" ? "celeste" : "yichui_2"
-    }
-
-    var live2DModelSubdirectory: String? {
-        id == "celeste" ? nil : "Ibuki"
-    }
 
     var publicAvatarReference: String {
         // The server copy first — asset:// and local:// references are
@@ -13060,6 +13047,8 @@ private struct LiveBubbleShape: Shape {
 /// with mouth-sync + emotion-driven expression, a text-input fallback, and gifting.
 private struct Live2DRoomScreen: View {
     let companion: CompanionProfile
+    let modelName: String
+    let modelSubdirectory: String?
     let runtime: VeloraRuntimeState
     let onBack: () -> Void
     /// Lets the out-of-Energy notice open the store without the router
@@ -13096,16 +13085,10 @@ private struct Live2DRoomScreen: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Live2DCharacterView(
-                modelName: companion.live2DModelName,
-                modelSubdirectory: companion.live2DModelSubdirectory,
+                modelName: modelName,
+                modelSubdirectory: modelSubdirectory,
                 mouthOpenValue: currentMouthOpen,
-                expression: currentExpression,
-                // No entrance motion: the 14-second login animation left the
-                // first-ever visit sitting on a black screen and the cause was
-                // never pinned down, so the character is shown straight away
-                // instead (owner decision 2026-07-25).
-                initialMotion: "none",
-                onInitialMotionPlayed: {}
+                expression: currentExpression
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()

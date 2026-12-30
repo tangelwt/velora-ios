@@ -68,14 +68,6 @@ targets:
       - path: ChatXApp/iOSApp
         type: group
         createIntermediateGroups: true
-        excludes:
-          # Ibuki keeps its own textures/ and motions/ subdirectories and must
-          # be copied as a folder reference (below), not flattened: its
-          # textures/texture_00.png would otherwise collide at the bundle root
-          # with Celeste's texture_00.png ("Multiple commands produce ...").
-          - "Features/Companion/Live2D/Models/Ibuki"
-      - path: ChatXApp/iOSApp/Features/Companion/Live2D/Models/Ibuki
-        type: folder
       - path: Adapters
         type: group
         createIntermediateGroups: true
