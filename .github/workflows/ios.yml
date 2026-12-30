@@ -68,7 +68,7 @@ jobs:
         if: ${{ inputs.tests_only }}
         run: |
           swift test --package-path Packages/ChatXNetworking
-          swift test --package-path Packages/ChatXCore --filter CompanionProfileTests
+          swift test --package-path Packages/ChatXCore
 
       - name: Compile the iOS app for the simulator
         if: ${{ inputs.tests_only }}
