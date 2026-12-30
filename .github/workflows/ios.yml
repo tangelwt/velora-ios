@@ -64,6 +64,10 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Check StorySpace resources are in the bundle
+        if: ${{ inputs.tests_only }}
+        run: bash ci/check-story-space-resources.sh
+
       - name: Run Discover tests
         if: ${{ inputs.tests_only }}
         run: |

@@ -732,3 +732,140 @@ extension PreparedRemoteEpisode {
         return await PublicAvatarImageCache.shared.portrait(for: url)
     }
 }
+
+// MARK: - Bundled space voice disk cache + launch prefetch
+
+/// Fixed bundled-act lines, cached on disk (owner 2026-12-31: opening
+/// the app caches the spaces to the phone; entering a space must not
+/// wait on a download). Keyed by role + line hash only — the audio is
+/// the same for every account, so nothing user-specific is stored and
+/// account switches cannot cross-contaminate. A hit never touches the
+/// network; a miss fetches once, writes the file, and replays from
+/// disk from then on. Failures stay silent and retry next launch.
+@MainActor
+enum BundledSpaceVoiceCache {
+    private static var memory: [String: Data] = [:]
+    private static var pending: [String: Task<Data?, Never>] = [:]
+
+    private static var directory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("velora-space-voice", isDirectory: true)
+    }
+
+    static func fileURL(role: String, text: String) -> URL? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty, let directory else { return nil }
+        let digest = SHA256.hash(data: Data("\(role)\n\(line)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent("\(role)-\(digest).mp3")
+    }
+
+    static func isCached(role: String, text: String) -> Bool {
+        guard let url = fileURL(role: role, text: text) else { return false }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
+        return (size ?? 0) > 100
+    }
+
+    static func data(role: String, text: String) async -> Data? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty, let url = fileURL(role: role, text: line) else { return nil }
+        let key = url.lastPathComponent
+        if let cached = memory[key] { return cached }
+        if let pending = pending[key] { return await pending.value }
+        let task = Task<Data?, Never> {
+            if let disk = try? Data(contentsOf: url), disk.count > 100 {
+                return disk
+            }
+            guard let fetched = await fetch(role: role, text: line) else { return nil }
+            if let directory {
+                try? FileManager.default.createDirectory(
+                    at: directory, withIntermediateDirectories: true)
+            }
+            try? fetched.write(to: url, options: .atomic)
+            return fetched
+        }
+        pending[key] = task
+        let result = await task.value
+        pending[key] = nil
+        if let result, !result.isEmpty { memory[key] = result }
+        return result
+    }
+
+    /// One prepared line from the gateway; does not spend Energy.
+    private static func fetch(role: String, text: String) async -> Data? {
+        var request = URLRequest(
+            url: GatewayBaseURL.current.appendingPathComponent("v1/story-voice"))
+        request.timeoutInterval = 15
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let authorization = BackendAuth.authorizationHeader {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try? JSONSerialization.data(
+            withJSONObject: ["role": role, "text": text])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200, data.count > 100 else { return nil }
+            return data
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// Launch-time background download of everything the bundled spaces
+/// need: every fixed voice line of all three acts plus the remote
+/// node/option pictures (Sua/Odette). Bundle references are already
+/// on the phone and skipped. Runs at utility priority after the age/
+/// consent gates, never blocks launch, and anything that fails is
+/// simply retried on the next launch (cache hits are free).
+@MainActor
+enum BundledSpaceAssetPrefetch {
+    private static var started = false
+
+    static func start() {
+        guard !started else { return }
+        started = true
+        Task(priority: .utility) { await run() }
+    }
+
+    static func run() async {
+        let chinese = Locale.current.language.languageCode?.identifier == "zh"
+        for role in FlagshipRole.allCases {
+            guard let act = try? StorySpaceAct.load(for: role) else { continue }
+            // Pictures first: they are what the eye waits on.
+            var references: [String] = []
+            for node in act.nodes {
+                if let background = node.background { references.append(background) }
+                references += node.options.compactMap(\.background)
+            }
+            for reference in references {
+                guard !Task.isCancelled else { return }
+                // bundle: files ship with the app; only https downloads.
+                guard let url = StorySpaceAct.secureURL(reference) else { continue }
+                _ = await PublicAvatarImageCache.shared.portrait(for: url)
+            }
+            // Then every fixed line, in the language she will speak
+            // plus English (the prepared clips are English; a Chinese
+            // line that has no clip just retries next launch).
+            var seen = Set<String>()
+            var lines: [String] = []
+            for node in act.nodes {
+                for copy in node.lines + node.options.compactMap(\.reply) {
+                    lines.append(copy.text(chinese: chinese))
+                    lines.append(copy.en)
+                }
+            }
+            lines += StorySpaceAct.stayEnding(role: role, chinese: chinese) ?? []
+            lines += StorySpaceAct.stayEnding(role: role, chinese: false) ?? []
+            for line in lines where seen.insert(line).inserted {
+                guard !Task.isCancelled else { return }
+                if BundledSpaceVoiceCache.isCached(role: role.rawValue, text: line) {
+                    continue
+                }
+                _ = await BundledSpaceVoiceCache.data(role: role.rawValue, text: line)
+            }
+        }
+    }
+}

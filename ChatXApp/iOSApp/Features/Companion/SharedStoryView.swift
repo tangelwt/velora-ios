@@ -76,6 +76,15 @@ struct SharedStoryView: View {
     @State private var pending: StoryLine?
     @State private var notice: String?
     @State private var shot: String?
+    /// The chosen option's own picture, shown while her reply plays
+    /// (owner 2026-12-31). Cleared when the next node opens; a
+    /// reference that does not resolve yet (image not in the bundle /
+    /// not downloaded) simply keeps the node picture.
+    @State private var optionBackground: String?
+    /// Any deliberate ending-page interaction cancels the automatic
+    /// move to the next episode.
+    @State private var endingInteraction = false
+    @State private var autoAdvanced = false
     @State private var selectedStay: Bool?
     private var stayed: Bool { selectedStay ?? stayedInitially }
     @State private var speaking = false
@@ -98,7 +107,11 @@ struct SharedStoryView: View {
                                stage: node.stage, stayed: stayed)
     }
     private var portraitReference: String? {
-        StoryShot.portraitReference(
+        if let optionBackground, let url = StoryArtwork.url(optionBackground),
+           !url.isFileURL || FileManager.default.fileExists(atPath: url.path) {
+            return optionBackground
+        }
+        return StoryShot.portraitReference(
             remoteEpisode: remoteEpisode,
             sceneBackground: node.background,
             shotReference: shot.flatMap { StoryShot.reference(role: role, shot: $0) },
@@ -126,13 +139,22 @@ struct SharedStoryView: View {
         return !duplicate
     }
 
-    private func prefetchFixedVoices(for scene: Node) async {
+    /// Every fixed line of the whole act/episode, not just the current
+    /// node's replies: by the time a choice is tapped its voice is
+    /// already on the phone (owner 2026-12-31).
+    private func prefetchFixedVoices() async {
         var seen = Set<String>()
-        for option in scene.options {
+        var lines: [String] = []
+        for scene in act.nodes {
+            lines += scene.lines.map { $0.text(chinese: zh) }
+            lines += scene.options.compactMap { $0.reply?.text(chinese: zh) }
+        }
+        if usesBundledStayEnding {
+            lines += StorySpaceAct.stayEnding(role: role, chinese: zh) ?? []
+        }
+        for line in lines where seen.insert(line).inserted {
             guard !Task.isCancelled else { return }
-            if let line = option.reply?.text(chinese: zh), seen.insert(line).inserted {
-                await prefetch(line)
-            }
+            await prefetch(line)
         }
     }
 
@@ -150,9 +172,6 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if let link = seriesLink, endingSaved, !focused {
-                continuation(link)
-            }
             if showsOptions {
                 choices
                     .fixedSize(horizontal: false, vertical: true)
@@ -202,7 +221,7 @@ struct SharedStoryView: View {
                 await directory.load(role: role, account: link.account)
             }
         }
-        .task(id: node.id) { await prefetchFixedVoices(for: node) }
+        .task(id: act.storyID) { await prefetchFixedVoices() }
         .task(id: node.id) { await swayHint() }
         .task(id: pending?.id) {
             if let pending { await respond(to: pending) }
@@ -212,7 +231,17 @@ struct SharedStoryView: View {
             startMedia()
         }
         .onChange(of: callPresented) { _, presented in
+            if presented { endingInteraction = true }
             if !presented, phase == .active { startMedia() }
+        }
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { endingInteraction = true }
+        }
+        .onChange(of: draft) { _, text in
+            if !text.isEmpty { endingInteraction = true }
+        }
+        .onChange(of: directory.showing) { _, showing in
+            if showing { endingInteraction = true }
         }
         .onDisappear { media.stop(); resumeDwell() }
     }
@@ -325,43 +354,6 @@ struct SharedStoryView: View {
         })
         .overlay { PurpleLiquidGlassFrame(cornerRadius: 42) }
         .shadow(color: Color(red: 0.62, green: 0.36, blue: 1).opacity(0.35), radius: 24, y: 8)
-    }
-
-    private func continuation(_ link: SpaceSeriesLink) -> some View {
-        let next = directory.shelf?.next(excluding: link.current)
-        let action: String
-        if let next {
-            let title = next.summary.title.text(chinese: zh)
-            let resume = next.status != .unread
-            action = (resume ? (zh ? "继续看 · " : "Resume · ") : (zh ? "下一篇 · " : "Next · ")) + title
-        } else if directory.failed {
-            action = zh ? "目录加载失败，点此重试" : "Couldn’t load stories. Tap to retry."
-        } else if directory.loading || directory.shelf?.openingFinished != true {
-            action = zh ? "查看故事目录" : "Browse stories"
-        } else {
-            action = zh ? "已追平 · 查看故事目录" : "All caught up · Browse stories"
-        }
-        return Button {
-            if let next { link.select(next.summary) }
-            else { directory.showing = true }
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(action).font(.subheadline.bold()).lineLimit(1)
-                    Text(zh ? "故事持续更新，下次点伙伴页的角色大图接着看。"
-                            : "More stories to come. Return via her banner in Companions.")
-                        .font(.caption).foregroundStyle(.white.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 2)
-                Image(systemName: next == nil ? "list.bullet" : "arrow.right.circle.fill")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .modifier(VeloraControlGlass(cornerRadius: 18))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(role.screenID + ".nextStory")
-        .disabled(!canReply)
     }
 
     private var canReply: Bool {
@@ -525,6 +517,8 @@ struct SharedStoryView: View {
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
             shownLines = reply.isEmpty ? [] : [reply]
+            // Her picture changes with the answer, not after it.
+            optionBackground = option.background
         }
         if !reply.isEmpty {
             await voice(reply, sceneID: node.id, live: false)
@@ -533,6 +527,7 @@ struct SharedStoryView: View {
             bubbles = []
             shownLines = []
             ready = false
+            optionBackground = nil
             selected = target
             shot = remoteEpisode ? nil
                 : StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
@@ -573,10 +568,40 @@ struct SharedStoryView: View {
         if let spoken = special?.joined(separator: "\n") ?? lines.last {
             await voice(spoken, sceneID: scene.id, live: false)
         }
+        if scene.stage == .ending {
+            await autoAdvanceToNextEpisode(from: scene)
+        }
+    }
+
+    /// Owner design (2026-12-31): finishing an episode moves straight
+    /// into the next one — there is no "browse stories" bar; replaying
+    /// an earlier episode lives in the directory behind the top-right
+    /// list button. Typing, tapping a suggestion, opening the
+    /// directory or starting a call at the ending cancels the move, so
+    /// free chat is never interrupted. No next episode: stay here.
+    private func autoAdvanceToNextEpisode(from scene: Node) async {
+        guard let link = seriesLink, !autoAdvanced, !endingInteraction,
+              !Task.isCancelled, node.id == scene.id else { return }
+        await directory.load(role: role, account: link.account)
+        guard !Task.isCancelled, !endingInteraction, !focused,
+              draft.isEmpty, pending == nil, !directory.showing,
+              !callPresented, phase == .active, node.id == scene.id,
+              let next = directory.shelf?.next(excluding: link.current)
+        else { return }
+        // Let the ending land before the scene changes.
+        try? await Task.sleep(for: .seconds(1.2))
+        guard !Task.isCancelled, !endingInteraction, !focused,
+              draft.isEmpty, pending == nil, !directory.showing,
+              !callPresented, phase == .active, node.id == scene.id
+        else { return }
+        autoAdvanced = true
+        link.select(next.summary)
     }
 
     private func send(_ text: String, suggestion: Bool) {
         guard canReply, !text.isEmpty else { return }
+        endingInteraction = true
+        optionBackground = nil
         if suggestion {
             choiceSound()
             freeRound += 1

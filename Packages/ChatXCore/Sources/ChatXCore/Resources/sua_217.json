@@ -72,7 +72,8 @@
           "reply": {
             "en": "Shh… you really came.",
             "zh": "嘘……你真的来了。"
-          }
+          },
+          "background": "bundle:sua-opt-arrive1.jpg"
         },
         {
           "id": "arrive2",
@@ -85,7 +86,8 @@
           "reply": {
             "en": "Your umbrella's tiny. Move closer.",
             "zh": "你的伞好小，再靠近点。"
-          }
+          },
+          "background": "bundle:sua-opt-arrive2.jpg"
         },
         {
           "id": "arrive3",
@@ -98,7 +100,8 @@
           "reply": {
             "en": "Don't look at me like that…",
             "zh": "别这样看我……"
-          }
+          },
+          "background": "bundle:sua-opt-arrive3.jpg"
         }
       ]
     },
@@ -146,7 +149,8 @@
           "reply": {
             "en": "Because you came. In this rain.",
             "zh": "因为你来了。下这么大雨。"
-          }
+          },
+          "background": "bundle:sua-opt-close1.jpg"
         },
         {
           "id": "close2",
@@ -159,7 +163,8 @@
           "reply": {
             "en": "Slowly is good. Wait, sit with me a second.",
             "zh": "慢慢走好。等一下，先陪我站会儿。"
-          }
+          },
+          "background": "bundle:sua-opt-close2.jpg"
         },
         {
           "id": "close3",
@@ -172,7 +177,8 @@
           "reply": {
             "en": "Slowly is good. Wait, sit with me a second.",
             "zh": "慢慢走好。等一下，先陪我站会儿。"
-          }
+          },
+          "background": "bundle:sua-opt-close3.jpg"
         }
       ]
     },
@@ -220,7 +226,8 @@
           "reply": {
             "en": "Then I know where to look first.",
             "zh": "那我就知道第一眼往哪儿看了。"
-          }
+          },
+          "background": "bundle:sua-opt-trust1.jpg"
         },
         {
           "id": "trust2",
@@ -233,7 +240,8 @@
           "reply": {
             "en": "Three taps? Like this?",
             "zh": "三下？像这样吗？"
-          }
+          },
+          "background": "bundle:sua-opt-trust2.jpg"
         },
         {
           "id": "trust3",
@@ -246,7 +254,8 @@
           "reply": {
             "en": "Then I know where to look first.",
             "zh": "那我就知道第一眼往哪儿看了。"
-          }
+          },
+          "background": "bundle:sua-opt-trust3.jpg"
         }
       ]
     },
@@ -290,7 +299,8 @@
           "reply": {
             "en": "Tap, tap, tap… “I’m still here.”",
             "zh": "嗒、嗒、嗒……「我还在。」"
-          }
+          },
+          "background": "bundle:sua-opt-preset1.jpg"
         },
         {
           "id": "preset2",
@@ -303,7 +313,8 @@
           "reply": {
             "en": "Tap, tap, tap… “Don’t go.”",
             "zh": "嗒、嗒、嗒……「别走。」"
-          }
+          },
+          "background": "bundle:sua-opt-preset2.jpg"
         },
         {
           "id": "preset3",
@@ -316,7 +327,8 @@
           "reply": {
             "en": "Tap, tap, tap… “See you tomorrow.”",
             "zh": "嗒、嗒、嗒……「明天见。」"
-          }
+          },
+          "background": "bundle:sua-opt-preset3.jpg"
         }
       ]
     },

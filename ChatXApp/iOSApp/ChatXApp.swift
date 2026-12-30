@@ -68,6 +68,11 @@ struct ChatXAppMain: App {
                     // bumps a stored version, which re-runs this task.
                     guard ageGateConfirmedVersion >= AgeGate.currentVersion,
                           aiConsentVersion >= ThirdPartyAIConsent.currentVersion else { return }
+                    // Cache the bundled spaces to the phone in the
+                    // background (fixed voice lines + remote scene
+                    // pictures) so entering a space never waits on a
+                    // download. Utility priority, never blocks launch.
+                    BundledSpaceAssetPrefetch.start()
                     // Third-party SDKs and billing listeners start only
                     // now that both gates have passed (batch 3 self-check).
                     VeloraAnalytics.configureIfNeeded()

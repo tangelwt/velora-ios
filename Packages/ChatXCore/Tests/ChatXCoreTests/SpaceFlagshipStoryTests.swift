@@ -227,4 +227,21 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         XCTAssertEqual(node.id, position)
         return node
     }
+
+    /// Owner 2026-12-31: every option has its own picture, referenced
+    /// as bundle:<role>-opt-<optionId>.jpg so the art drop-in is a
+    /// pure file addition. The player falls back to the node picture
+    /// until each file ships in the bundle.
+    func testEveryBundledOptionHasItsOwnPictureReference() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            for node in act.nodes {
+                for option in node.options {
+                    XCTAssertEqual(option.background,
+                                   "bundle:\(role.rawValue)-opt-\(option.id).jpg",
+                                   "\(role.rawValue) \(node.id)/\(option.id)")
+                }
+            }
+        }
+    }
 }

@@ -2708,7 +2708,7 @@ private final class VeloraRuntimeState {
     /// A miss stays quiet here; playback reports that the line has no voice.
     func preparedSpaceVoice(_ text: String, companion: CompanionProfile) async -> Data? {
         guard container != nil, let role = companion.flagship?.rawValue else { return nil }
-        return await StorySpaceVoice.fetch(role: role, text: text)
+        return await BundledSpaceVoiceCache.data(role: role, text: text)
     }
 
     @discardableResult
@@ -6108,37 +6108,12 @@ private struct DiscoverScreen: View {
 
 }
 
-/// Fetches a fixed story line that was synthesized ahead of time.
-/// This request does not spend Energy.
-private enum StorySpaceVoice {
-    static func fetch(role: String, text: String) async -> Data? {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return nil }
-        var request = URLRequest(url: GatewayBaseURL.current.appendingPathComponent("v1/story-voice"))
-        request.timeoutInterval = 8
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let authorization = BackendAuth.authorizationHeader {
-            request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["role": role, "text": line])
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count > 100 else { return nil }
-            return data
-        } catch {
-            return nil
-        }
-    }
-}
-
-/// Fixed space lines are downloaded once and replayed from memory.
-/// Model replies miss the cache and synthesize when the text arrives.
+/// Fixed space lines replay from the on-disk cache (downloaded at
+/// app launch by `BundledSpaceAssetPrefetch`); a miss downloads once
+/// and lands on disk for every later entry. Model replies miss the
+/// cache and synthesize when the text arrives.
 @MainActor
 private final class SpaceVoiceCache {
-    private var audio: [String: Data] = [:]
-    private var pending: [String: Task<Data?, Never>] = [:]
-
     func prefetch(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async {
         _ = await loadPrepared(text, companion: companion, runtime: runtime)
     }
@@ -6146,14 +6121,9 @@ private final class SpaceVoiceCache {
     func speak(_ text: String, live: Bool, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Bool {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return false }
-        if let cached = audio[line] { return await runtime.playSpaceVoice(cached) }
-        if let pending = pending[line], let cached = await pending.value, !cached.isEmpty {
-            audio[line] = cached
-            return await runtime.playSpaceVoice(cached)
-        }
         if !live {
-            // Fixed story lines are already synthesized on the server.
-            // Playing them does not spend Energy.
+            // Fixed story lines are already synthesized on the server
+            // and cached on the phone. Playing them does not spend Energy.
             guard let prepared = await loadPrepared(line, companion: companion, runtime: runtime) else { return false }
             return await runtime.playSpaceVoice(prepared)
         }
@@ -6163,18 +6133,7 @@ private final class SpaceVoiceCache {
     }
 
     private func loadPrepared(_ text: String, companion: CompanionProfile, runtime: VeloraRuntimeState) async -> Data? {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return nil }
-        if let cached = audio[line] { return cached }
-        if let pending = pending[line] { return await pending.value }
-        let task = Task { @MainActor in
-            await runtime.preparedSpaceVoice(line, companion: companion)
-        }
-        pending[line] = task
-        let data = await task.value
-        pending[line] = nil
-        if let data, !data.isEmpty { audio[line] = data }
-        return data
+        await runtime.preparedSpaceVoice(text, companion: companion)
     }
 }
 
