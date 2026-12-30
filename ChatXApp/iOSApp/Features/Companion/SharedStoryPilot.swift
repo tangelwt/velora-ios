@@ -9,16 +9,7 @@ import ChatXStorage
 final class SharedStoryPilot {
     static let shared = SharedStoryPilot()
 
-    private struct State: Codable {
-        var story: SharedStory
-        var visit: SharedStoryVisit?
-        var relationship: SpaceRelationship?
-        var spaceNode: String?
-        var spaceVersion: Int?
-        var replyID: String?
-        var replyChinese: Bool?
-        var signalAction: StorySpaceAct.Action?
-    }
+    private typealias State = StorySave
 
     enum Entry: String {
         case profile
@@ -55,6 +46,23 @@ final class SharedStoryPilot {
     func hasFinished(_ role: FlagshipRole, account: String) -> Bool {
         let state = state(for: account, role: role)
         return state.spaceVersion == StorySpaceAct.currentVersion && state.story.completedAt != nil
+    }
+
+    func openingStarted(_ role: FlagshipRole, account: String) -> Bool {
+        let current = state(for: account, role: role)
+        return current.spaceVersion == StorySpaceAct.currentVersion && current.story.startedAt != nil
+    }
+
+    func series(role: FlagshipRole, account: String, published: [SpaceEpisodeSummary]) -> SpaceSeries {
+        let current = state(for: account, role: role)
+        let finished = current.spaceVersion == StorySpaceAct.currentVersion && current.story.completedAt != nil
+        return SpaceSeries(role: role, openingFinished: finished, line: current.relationship ?? .init(),
+                           published: published) { summary in
+            guard let progress = RemoteSpaceEpisodeProgressStore.load(
+                account: account, role: role, summary: summary) else { return .unread }
+            if progress.isCompleted { return .finished }
+            return summary.layout.resume ? .reading(progress.updatedAt) : .unread
+        }
     }
 
     func open(_ companion: CompanionProfile, account: String, entry: Entry) {
@@ -320,7 +328,8 @@ final class SharedStoryPilot {
                 let key = prefix + String(role.cacheKey.dropFirst("velora.".count)) + suffix
                 guard let data = defaults.data(forKey: key),
                       var save = try? JSONDecoder().decode(State.self, from: data),
-                      save.story.memoryIDs.contains(where: { ids[$0] != nil }) else { continue }
+                      (save.story.memoryIDs.contains(where: { ids[$0] != nil }) ||
+                       save.relationship?.keyMemoryID.flatMap { ids[$0] } != nil) else { continue }
                 save.story.rekeyMemories(ids)
                 save.relationship?.rekey(ids)
                 if let bytes = try? JSONEncoder().encode(save) {

@@ -175,3 +175,11 @@ public struct SharedStoryVisit: Codable, Equatable, Sendable {
         return true
     }
 }
+
+extension SharedStory {
+    mutating func absorbActivity(_ other: Self) {
+        lastEchoAt = [lastEchoAt, other.lastEchoAt].compactMap { $0 }.max()
+        callbackAt = [callbackAt, other.callbackAt].compactMap { $0 }.max()
+        hasFollowedUp = hasFollowedUp || other.hasFollowedUp
+    }
+}

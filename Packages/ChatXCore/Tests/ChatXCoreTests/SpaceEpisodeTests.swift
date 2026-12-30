@@ -898,3 +898,65 @@ final class SpaceEpisodeTests: XCTestCase {
             currentID: nil, closingID: current))
     }
 }
+
+extension SpaceEpisodeTests {
+    func testAccountMergeDoesNotRestartCompletedRemoteStory() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let start = Date(timeIntervalSince1970: 1000)
+        var progress = SpaceEpisodeProgress(episode: episode, now: start)
+        let role = try XCTUnwrap(FlagshipRole(rawValue: progress.role))
+        let suffix = String(SpaceEpisodeProgress.storageKey(account: "x", role: role,
+            episodeId: progress.episodeId, version: progress.version).dropFirst("velora.account.x.".count))
+        let fresh = try JSONEncoder().encode(progress)
+        progress.complete(endingNodeId: "done", handoff: "ok", choiceSubject: nil, now: start)
+        let done = try JSONEncoder().encode(progress)
+        progress.restart(startNodeId: nil, now: start.addingTimeInterval(3600))
+        let replay = try JSONEncoder().encode(progress)
+        XCTAssertEqual(StorySave.merge(suffix: suffix, existing: done, incoming: replay), done)
+        XCTAssertEqual(StorySave.merge(suffix: suffix, existing: replay, incoming: done), done)
+        XCTAssertEqual(StorySave.merge(suffix: suffix, existing: fresh, incoming: replay), replay)
+        XCTAssertEqual(StorySave.merge(suffix: suffix, existing: done, incoming: Data()), done)
+        XCTAssertEqual(StorySave.merge(suffix: suffix + "2", existing: fresh, incoming: done), fresh)
+    }
+
+    func testGuestCollisionKeepsOwnerBranchAndUnionsMilestones() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        let d7 = start.addingTimeInterval(168 * 3600)
+        var story = SharedStory()
+        story.start(at: start)
+        story.chooseSignal(at: start)
+        XCTAssertTrue(story.finishSpace(at: start))
+        var owner = StorySave(story: story, spaceVersion: 2)
+        var guest = StorySave(story: SharedStory(), spaceVersion: 2)
+        var first = SpaceRelationship()
+        XCTAssertNotNil(first.finishOpening(at: start))
+        XCTAssertEqual(first.chat(at: d7, prompted: false), .daySeven)
+        owner.relationship = first
+        var second = SpaceRelationship()
+        _ = second.finishOpening(at: start)
+        _ = second.didOpen(.key)
+        let id = UUID()
+        _ = second.complete(.key, memoryID: id)
+        second.decline(.monday)
+        guest.relationship = second
+        for (a,b) in [(owner,guest),(guest,owner)] {
+            let data = try XCTUnwrap(StorySave.merge(suffix: "vivienne.217.v1.space2",
+                 existing: JSONEncoder().encode(a), incoming: JSONEncoder().encode(b)))
+            let merged = try JSONDecoder().decode(StorySave.self, from: data)
+            XCTAssertEqual(merged.story, owner.story)
+            var rel = try XCTUnwrap(merged.relationship)
+            XCTAssertTrue(rel.keyFinished)
+            XCTAssertNil(rel.chat(at: d7, prompted: false))
+            XCTAssertNil(rel.didOpen(.key))
+            XCTAssertFalse(rel.available(.monday, openingComplete: true, chat: true))
+            let new = UUID()
+            rel.rekey([id: new])
+            XCTAssertEqual(rel.keyMemoryID, new)
+        }
+    }
+
+    func testUtcDayBoundary() {
+        XCTAssertEqual(ChatDay.utc(Date(timeIntervalSince1970: 86399)), 19700101)
+        XCTAssertEqual(ChatDay.utc(Date(timeIntervalSince1970: 86400)), 19700102)
+    }
+}

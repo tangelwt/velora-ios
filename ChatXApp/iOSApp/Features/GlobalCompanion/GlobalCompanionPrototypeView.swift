@@ -1311,6 +1311,27 @@ private final class VeloraRuntimeState {
                                                remoteSummary: summary)
     }
 
+    // Switch in place. A delayed callback from the old episode cannot replace
+    // another user's story, reopen a closed player or dismiss the new route.
+    func seriesLink(for route: StorySpaceDestination) -> SpaceSeriesLink {
+        SpaceSeriesLink(account: route.account, current: route.remoteSummary?.episodeId) { [weak self] next in
+            guard let self, presentedSpace?.id == route.id,
+                  let role = route.companion.flagship,
+                  AccountLocalCache.isStillCurrent(route.account) else { return }
+            let pilot = SharedStoryPilot.shared
+            if let next {
+                guard next.isListable, next.flagshipRole == role else { return }
+                if let chapter = SpaceRelationship.Chapter(role: role, episodeID: next.episodeId),
+                   !pilot.visible(chapter, account: route.account, chat: false) { return }
+            } else {
+                pilot.open(route.companion, account: route.account, entry: .profile)
+            }
+            stopSpeaking()
+            presentedSpace = StorySpaceDestination(account: route.account, companion: route.companion,
+                                                   remoteSummary: next)
+        }
+    }
+
     // A late close from an older view must never pop a newly opened space.
     func closeSpace(id: UUID) {
         guard SpacePresentationRoute.shouldClose(currentID: presentedSpace?.id,
@@ -1339,6 +1360,12 @@ private final class VeloraRuntimeState {
     /// root view observes it and presents the paywall. A counter (not a Bool)
     /// so repeated hits re-trigger even if the user dismissed the paywall.
     var upgradePromptCount = 0
+    var chatLimitNotice: (owner: String, until: Date)?
+    var chatReset: Date? {
+        guard let notice = chatLimitNotice, notice.owner == AccountLocalCache.localNamespaceID,
+              tier == .free, notice.until > .now else { return nil }
+        return notice.until
+    }
     /// Incremented when an action is blocked purely by an empty Energy wallet
     /// (as opposed to the wrong tier). The root view routes this to the Energy
     /// store — running out mid-call used to leave nothing but the English
@@ -1699,6 +1726,7 @@ private final class VeloraRuntimeState {
         appEntitlements.beginPurchase(account: account)
         defer { appEntitlements.endPurchase() }
         do {
+            VeloraAnalytics.purchaseStep(product: productId, step: "requested")
             let result = try await container.iapService.purchase(productId: productId)
             switch result {
             case .success(let transaction):
@@ -1706,27 +1734,34 @@ private final class VeloraRuntimeState {
                 await refresh()
                 guard AccountLocalCache.isStillCurrent(account) else { return verified }
                 if verified {
+                    VeloraAnalytics.verifiedCheckout(transaction)
                     statusMessage = transaction.environment == .sandbox
                         ? String(localized: "Sandbox purchase verified.")
                         : String(localized: "Purchase complete.")
                     return true
                 }
+                VeloraAnalytics.purchaseStep(product: productId, step: "sync_pending")
                 statusMessage = verificationMessage(for: transaction.environment)
                 return false
             case .userCancelled:
+                VeloraAnalytics.purchaseStep(product: productId, step: "cancelled")
                 statusMessage = String(localized: "Purchase cancelled.")
                 return false
             case .pending:
+                VeloraAnalytics.purchaseStep(product: productId, step: "pending")
                 statusMessage = String(localized: "Purchase pending approval.")
                 return false
             case .verificationFailed:
+                VeloraAnalytics.purchaseStep(product: productId, step: "verification_failed")
                 statusMessage = String(localized: "Purchase verification failed.")
                 return false
             case .productUnavailable:
+                VeloraAnalytics.purchaseStep(product: productId, step: "unavailable")
                 statusMessage = String(localized: "This item isn't available from the App Store right now. Please try again later.")
                 return false
             }
         } catch {
+            VeloraAnalytics.purchaseStep(product: productId, step: "failed")
             statusMessage = String(localized: "Purchase failed: \(error.localizedDescription)")
             return false
         }
@@ -1753,6 +1788,7 @@ private final class VeloraRuntimeState {
             let didVerify = await appEntitlements.reconcile()
             await refresh()
             guard AccountLocalCache.isStillCurrent(account) else { return }
+            VeloraAnalytics.restoreResult(verified: didVerify)
             statusMessage = didVerify
                 ? String(localized: "Purchases restored.")
                 : String(localized: "Restore completed, but purchase verification is pending. We'll retry automatically.")
@@ -2364,6 +2400,7 @@ private final class VeloraRuntimeState {
                 )
                 if AccountLocalCache.isStillCurrent(startAccount) {
                     coinBalance = account.energyBalance
+                    VeloraAnalytics.energySpent(action: "gift", cost: cost)
                 }
                 return true
             } catch {
@@ -2404,7 +2441,7 @@ private final class VeloraRuntimeState {
         guard !text.isEmpty || imageData != nil else { return false }
 
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+        if container.billingService == nil, case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
             statusMessage = String(localized: "Free daily chat limit reached.")
             upgradePromptCount += 1
             return false
@@ -2462,11 +2499,18 @@ private final class VeloraRuntimeState {
         } catch is CancellationError {
             if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
             return false
+        } catch BackendSessionError.freeChatResets(let reset) {
+            if AccountLocalCache.isStillCurrent(account) {
+                chatLimitNotice = (AccountLocalCache.localNamespaceID, reset)
+                statusMessage = String(localized: "Free daily chat limit reached.")
+                upgradePromptCount += 1
+            }
+            return false
         } catch BackendSessionError.freeChatLimitReached {
             // Backend allowance (app_transaction_id counter) exhausted:
             // prompt sign-in/subscribe, never fail silently.
             if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Free daily chat limit reached. Sign in or subscribe to keep chatting.")
+                statusMessage = String(localized: "Free daily chat limit reached.")
                 upgradePromptCount += 1
             }
             return false
@@ -2494,7 +2538,7 @@ private final class VeloraRuntimeState {
         if !hasLoadedEntitlements { await refresh() }
 
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
+        if container.billingService == nil, case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
             // Status text only, no paywall: this greeting fires by itself when
             // the Live/Call screen opens. Presenting the paywall here made it
             // unclosable — dismissing returned to the screen, which greeted
@@ -3522,14 +3566,9 @@ private final class VeloraRuntimeState {
     /// seen instead of minting a fresh allowance. (The backend also
     /// counts by app_transaction_id; this is the on-device gate.)
     private func dailyChatDay() -> Int {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-        let today = (components.year ?? 0) * 10_000 + (components.month ?? 0) * 100 + (components.day ?? 0)
-        let lastSeen = AccountLocalCache.integer(forLegacyKey: "velora.dailyChat.lastDay")
-        return max(today, lastSeen)
+        ChatDay.utc(.now)
     }
 
-    /// Same key shape as the pre-existing dated counter, so an upgrade
-    /// mid-day keeps today's count instead of resetting it.
     private func dailyChatKey(day: Int) -> String {
         "velora.dailyChat.\(day / 10_000).\((day / 100) % 100).\(day % 100)"
     }
@@ -3540,7 +3579,6 @@ private final class VeloraRuntimeState {
 
     private func incrementDailyChatCount() {
         let day = dailyChatDay()
-        AccountLocalCache.set(day, forLegacyKey: "velora.dailyChat.lastDay")
         let key = dailyChatKey(day: day)
         AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
     }
@@ -6154,9 +6192,11 @@ private struct StorySpacePresenter: ViewModifier {
                     if let summary = route.remoteSummary {
                         RemoteStorySpaceHost(account: route.account, companion: route.companion,
                                              runtime: runtime, summary: summary,
+                                             seriesLink: runtime.seriesLink(for: route),
                                              close: { runtime.closeSpace(id: route.id) })
                     } else {
                         StorySpaceHost(account: route.account, companion: route.companion, runtime: runtime,
+                                       seriesLink: runtime.seriesLink(for: route),
                                        close: { runtime.closeSpace(id: route.id) })
                     }
                 }
@@ -6182,6 +6222,7 @@ private struct StorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     @Environment(\.catalogAvatarFiles) private var files
+    let seriesLink: SpaceSeriesLink
     let close: () -> Void
     @State private var pilot = SharedStoryPilot.shared
     @State private var showEnergyStore = false
@@ -6252,7 +6293,7 @@ private struct StorySpaceHost: View {
                 await voiceCache.speak(text, live: live, companion: companion, runtime: runtime)
             }, prefetch: { text in
                 await voiceCache.prefetch(text, companion: companion, runtime: runtime)
-            }, callPresented: $showVoiceCall, close: close)
+            }, seriesLink: seriesLink, callPresented: $showVoiceCall, close: close)
             .id([account, role.storyID])
             .onAppear { runtime.outOfEnergyAlertInSpace = true }
             .onDisappear { runtime.outOfEnergyAlertInSpace = false }
@@ -6316,6 +6357,7 @@ private struct RemoteStorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     let summary: SpaceEpisodeSummary
+    let seriesLink: SpaceSeriesLink
     /// Same close path as the bundled space: the root presenter
     /// clears the route (id-guarded) and stops speech.
     let close: () -> Void
@@ -6510,6 +6552,7 @@ private struct RemoteStorySpaceHost: View {
             respectActMusic: true,
             voiceTimeoutSeconds: 60,
             remoteEpisode: true,
+            seriesLink: seriesLink,
             callPresented: $showVoiceCall,
             close: close)
             .id([account, episode.episodeId, String(episode.version)])
@@ -6610,8 +6653,7 @@ private extension VeloraRuntimeState {
                     history: [StoryLine], scene: String, shots: [String]) async -> String? {
         guard !isStreaming, AccountLocalCache.isStillCurrent(account), !Task.isCancelled else { return nil }
         // Space replies use the same chat turn and relationship context as ordinary talk.
-        let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
-        if case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) { return nil }
+        // streamReply checks the allowance once for this turn.
         let context = history.enumerated().map { i, line in
             FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
         }
@@ -6656,6 +6698,8 @@ private struct FlagshipStoryCarousel: View {
     @GestureState private var dragging = false
     @State private var selectedID: String?
 
+    @State private var browsing = false
+
     private struct Rotation: Equatable {
         let ids: [String]
         let current: String
@@ -6666,7 +6710,7 @@ private struct FlagshipStoryCarousel: View {
         let ids = cards.map(\.id)
         let current = selectedID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first ?? ""
         return Rotation(ids: ids, current: current,
-                        running: active && ids.count > 1 && !dragging && runtime.presentedSpace == nil && !voiceOver && !reduceMotion)
+                        running: active && !browsing && ids.count > 1 && !dragging && runtime.presentedSpace == nil && !voiceOver && !reduceMotion)
     }
 
     var body: some View {
@@ -6711,13 +6755,86 @@ private struct FlagshipStoryCarousel: View {
     }
 
     private func page(_ card: DiscoverCardEntry, role: FlagshipRole) -> some View {
-        let companion = card.profile
-        return GeometryReader { geo in
+        let account = AccountLocalCache.localNamespaceID
+        return FlagshipSeriesPage(
+            runtime: runtime, companion: card.profile, role: role, account: account,
+            active: active, browsing: $browsing, enterOpening: { enter(card) },
+            isSaved: isSaved, onToggleSaved: onToggleSaved
+        )
+        .id([account, card.id])
+        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
+            guard card.id == rotation.current, let attribution = card.attribution else { return [:] }
+            return [attribution: anchor]
+        }
+    }
+}
+
+private struct FlagshipSeriesPage: View {
+    let runtime: VeloraRuntimeState
+    let companion: CompanionProfile
+    let role: FlagshipRole
+    let account: String
+    let active: Bool
+    @Binding var browsing: Bool
+    let enterOpening: () -> Void
+    let isSaved: (CompanionProfile) -> Bool
+    let onToggleSaved: (CompanionProfile) -> Void
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
+    @State private var directory = SpaceDirectory()
+    private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
+    private var finished: Bool { SharedStoryPilot.shared.hasFinished(role, account: account) }
+    private var next: SpaceSeries.Episode? { finished ? directory.shelf?.next() : nil }
+    private var refresh: Bool { active && phase == .active && runtime.presentedSpace == nil && finished }
+
+    private var link: SpaceSeriesLink {
+        SpaceSeriesLink(account: account, current: nil) { summary in
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            if let summary {
+                runtime.openRemoteSpace(companion, account: account, summary: summary)
+            } else {
+                enterOpening()
+            }
+        }
+    }
+
+    private var title: String {
+        if !finished { return role.script.title }
+        if let next { return next.summary.title.text(chinese: zh) }
+        if directory.failed { return zh ? "点开目录重试" : "Open stories to retry" }
+        if directory.shelf == nil { return zh ? "故事目录" : "Stories" }
+        return zh ? "已追平，故事还会继续" : "All caught up. More to come."
+    }
+
+    private var action: String {
+        if !finished, !SharedStoryPilot.shared.openingStarted(role, account: account) {
+            return zh ? "进入" : "Enter"
+        }
+        if finished && next == nil { return zh ? "目录" : "Stories" }
+        if next?.status == .unread { return zh ? "新篇" : "New" }
+        return zh ? "继续" : "Resume"
+    }
+
+    private func enter() {
+        if !finished { link.select(nil) }
+        else if let next { link.select(next.summary) }
+        else { directory.showing = true }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-                Button { enter(card) } label: {
+                Button { enter() } label: {
                     CompanionImage(companion: companion, publicAvatarResolution: .portrait)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
+                        .overlay {
+                            if let next, refresh {
+                                SeriesBannerImage(summary: next.summary, directory: directory,
+                                                  account: account, role: role)
+                                    .id(next.id)
+                            }
+                        }
                         .overlay {
                             LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.84)],
                                            startPoint: .center, endPoint: .bottom)
@@ -6725,16 +6842,22 @@ private struct FlagshipStoryCarousel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(companion.callName))
+                .accessibilityLabel(Text([companion.callName, title, action].joined(separator: ", ")))
                 .accessibilityIdentifier(role.screenID + ".home.space")
                 VStack {
                     HStack {
-                        Text(Locale.current.language.languageCode?.identifier == "zh" ? "旗舰" : "Flagship")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Color(red: 0.96, green: 0.55, blue: 0.72), in: Capsule())
+                        Button { directory.showing = true } label: {
+                            Label(zh ? "故事目录 · 持续更新" : "Stories · Ongoing",
+                                  systemImage: "list.bullet.rectangle")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(.black.opacity(0.52), in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(role.screenID + ".home.directory")
                         Spacer()
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
@@ -6744,16 +6867,16 @@ private struct FlagshipStoryCarousel: View {
                             Text(companion.callName)
                                 .font(VeloraRedesign.display(39, .semibold))
                                 .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(role.script.title)
+                            Text(title)
                                 .font(VeloraRedesign.sans(17, .semibold))
                                 .lineLimit(2).minimumScaleFactor(0.84)
                         }
                         .foregroundStyle(.white)
                         .allowsHitTesting(false)
                         Spacer(minLength: 0)
-                        Button { enter(card) } label: {
+                        Button { enter() } label: {
                             HStack(spacing: 7) {
-                                Text(Locale.current.language.languageCode?.identifier == "zh" ? "进入" : "Enter").lineLimit(1)
+                                Text(action).lineLimit(1)
                                 Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
                             }
                             .font(VeloraRedesign.sans(15, .bold))
@@ -6767,7 +6890,7 @@ private struct FlagshipStoryCarousel: View {
                         }
                         .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
                         .fixedSize()
-                        .accessibilityLabel(Text(role.script.title))
+                        .accessibilityLabel(Text(action + ", " + title))
                         .accessibilityIdentifier(role.screenID + ".home.story")
                     }
                 }
@@ -6776,9 +6899,48 @@ private struct FlagshipStoryCarousel: View {
                 .padding(.bottom, 42)
             }
         }
-        .anchorPreference(key: DiscoverVisibilityKey.self, value: .bounds) { anchor in
-            guard card.id == rotation.current, let attribution = card.attribution else { return [:] }
-            return [attribution: anchor]
+        .task(id: refresh) {
+            if refresh { await directory.load(role: role, account: account) }
+        }
+        .onChange(of: runtime.presentedSpace?.id) { _, id in
+            // Do not offer the previous episode while its replacement is loading.
+            if id != nil { directory.invalidate() }
+        }
+        .onChange(of: directory.showing) { _, shown in browsing = shown }
+        .sheet(isPresented: $directory.showing, onDismiss: {
+            browsing = false
+            directory.dismissed(link)
+        }) {
+            SpaceDirectorySheet(directory: directory, role: role, link: link, inPlayer: false)
+        }
+    }
+}
+
+private struct SeriesBannerImage: View {
+    let summary: SpaceEpisodeSummary
+    let directory: SpaceDirectory
+    let account: String
+    let role: FlagshipRole
+    @State private var cover: UIImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let cover {
+                Image(uiImage: cover).resizable().scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        }
+        .task {
+            do {
+                let image = try await PreparedRemoteEpisode.banner(summary)
+                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                cover = image
+            } catch SpaceEpisodeServiceError.unpublished(_) {
+                if !Task.isCancelled { await directory.load(role: role, account: account) }
+            } catch {
+                // Leave the official portrait in place. The title and action still work.
+            }
         }
     }
 }
@@ -12045,7 +12207,7 @@ private struct ChatConvoScreen: View {
         // Resolve the scripted turn before the normal chat allowance check.
         let owner = AccountLocalCache.localNamespaceID
         let submittedAt = Date.now
-        let prompted = displayedMessageID != nil || replyToMessageID != nil
+        let prompted = replyToMessageID != nil
         let freeEcho = imageData == nil
             ? storyPilot.takeEcho(for: text, companion: companion, account: owner)
             : nil
@@ -12067,6 +12229,7 @@ private struct ChatConvoScreen: View {
         }
         speechRecognizer.transcript = ""
         if freeEcho != nil {
+            VeloraAnalytics.chatCompleted(kind: "story_echo", prompted: prompted, guest: account == nil)
             if companion.flagship == .vivienne {
                 storyPilot.updateLine(account: owner) { $0.chat(at: submittedAt, prompted: prompted) }
             }
@@ -12082,6 +12245,7 @@ private struct ChatConvoScreen: View {
             guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
             let replyText = EmotionTags.strip(PhotoTag.strip(rawReply)).trimmingCharacters(in: .whitespacesAndNewlines)
             if sent && !replyText.isEmpty {
+                VeloraAnalytics.chatCompleted(kind: imageData == nil ? "text" : "image", prompted: prompted, guest: account == nil)
                 if let index = messages.firstIndex(where: { $0.id == assistantId }) {
                     messages[index].syncIncomplete = false
                 }
@@ -12103,7 +12267,8 @@ private struct ChatConvoScreen: View {
                 runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
             }
             let deliveredPhoto = await deliverRequestedPhoto(from: rawReply, requestedBy: text, account: account)
-            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled {
+            if sent && replyText.isEmpty && deliveredPhoto && !Task.isCancelled && AccountLocalCache.isStillCurrent(account) {
+                VeloraAnalytics.chatCompleted(kind: "photo", prompted: prompted, guest: account == nil)
                 completeProactiveTurn(id: turnID, userMessageID: userId, userText: text, assistantText: nil, replyToMessageID: replyToMessageID, account: account)
             }
             replyTask = nil
@@ -13645,7 +13810,7 @@ private struct VoiceCallScreen: View {
 
     private func beginCall() async {
         let allowed = await speechRecognizer.requestPermissions()
-        guard allowed else { return }
+        guard allowed, !Task.isCancelled, !callActive else { return }
         runtime.statusMessage = nil
         speechRecognizer.onUtteranceComplete = { text in
             turnTask = Task { await handleUtterance(text) }
@@ -13659,10 +13824,16 @@ private struct VoiceCallScreen: View {
         speechRecognizer.startListening()
         callActive = true
         callStart = Date()
+        VeloraAnalytics.voiceCallStarted(companionId: companion.id)
         turnTask = Task { await speakOpening() }
     }
 
     private func endCall() {
+        if callActive, let start = callStart {
+            VeloraAnalytics.voiceCallEnded(companionId: companion.id,
+                durationSeconds: max(0, Int(Date().timeIntervalSince(start))))
+            callStart = nil
+        }
         turnTask?.cancel()
         runtime.stopSpeaking()
         speechRecognizer.continuousMode = false
@@ -13993,6 +14164,8 @@ private struct PaywallScreen: View {
     @State private var selected = 0
     @State private var showsAppleSubscriptions = false
 
+    @State private var recordedOffer = false
+
     private var showsPurchaseOptions: Bool {
         !showsCurrentPlan || runtime.tier != .pro || runtime.isTrialPro
     }
@@ -14021,7 +14194,27 @@ private struct PaywallScreen: View {
                 }
                 benefitsView
                 if showsPurchaseOptions {
-                    plansView
+                    if let reset = runtime.chatReset {
+                        VStack(spacing: 4) {
+                            Text("Free messages reset at")
+                            Text(reset.formatted(date: .abbreviated, time: .shortened))
+                        }
+                        .font(VeloraRedesign.sans(14, .bold))
+                        .foregroundStyle(VeloraRedesign.text)
+                        .padding(.top, 12)
+                    }
+                    if AccountLocalCache.isGuestLocal {
+                        Text("Unlimited text works as a guest. Sign in with Apple to use Energy, voice replies and images.")
+                            .font(VeloraRedesign.sans(14, .medium))
+                            .foregroundStyle(VeloraRedesign.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 12)
+                    }
+                    plansView.onAppear {
+                        guard !recordedOffer else { return }
+                        recordedOffer = true
+                        VeloraAnalytics.paywallViewed(source: showsCurrentPlan ? "subscription" : (runtime.chatReset == nil ? "upgrade" : "chat_limit"))
+                    }
                     cta
                 }
                 if showsCurrentPlan {
@@ -14416,7 +14609,7 @@ private struct CreditsStoreScreen: View {
 
                 GlassPanel {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Use Energy for images, gifts, outfits, story chapters, and extra voice time.")
+                        Text("Use Energy for images, gifts, outfits, and extra voice time.")
                             .font(.system(size: 13))
                             .foregroundStyle(VeloraPalette.muted)
                             .lineSpacing(3)
@@ -17514,6 +17707,11 @@ enum AccountLocalCache {
     }
 
     private static func mergedLocalValue(suffix: String, existing: Any, incoming: Any) -> Any {
+        if let a = existing as? Data, let b = incoming as? Data,
+           let merged = StorySave.merge(suffix: suffix, existing: a, incoming: b) { return merged }
+        if suffix.hasPrefix("dailyChat."), let a = existing as? Int, let b = incoming as? Int {
+            return max(a, b)
+        }
         // Chat history: union both threads, guest (most recent device
         // activity) appended after the real account's older thread.
         if suffix.hasPrefix("chatHistory."),

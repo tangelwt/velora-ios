@@ -1,0 +1,75 @@
+import Foundation
+import XCTest
+import ChatXCore
+
+final class SpaceSeriesTests: XCTestCase {
+    private func item(_ id: String, _ day: Int = 1, role: String = "vivienne", status: String = "published") throws -> SpaceEpisodeSummary {
+        let json = """
+        {"schema":"velora.space.episode/v1","episodeId":"\(id)","role":"\(role)",
+        "version":1,"status":"\(status)","publishedAt":"2026-12-0\(day)T00:00:00Z",
+        "title":{"en":"\(id)"},"invitation":{"en":"Come"},"entryNodeId":"arrival"}
+        """
+        return try JSONDecoder().decode(SpaceEpisodeSummary.self, from: Data(json.utf8))
+    }
+
+    func testOpeningThenKeyThenMondayThenCatchUp() throws {
+        let items = try [item("vivienne-monday", 3), item("vivienne-key")]
+        var line = SpaceRelationship()
+        func shelf() -> SpaceSeries {
+            SpaceSeries(role: .vivienne, openingFinished: line.firstFinished != nil,
+                        line: line, published: items) { _ in .unread }
+        }
+        XCTAssertTrue(shelf().episodes.isEmpty)
+        XCTAssertNil(shelf().next())
+        _ = line.finishOpening(at: .now)
+        _ = line.decline(.key)
+        XCTAssertEqual(shelf().next()?.summary.episodeId, "vivienne-key")
+        XCTAssertNil(shelf().next(excluding: "vivienne-key"))
+        _ = line.didOpen(.key)
+        _ = line.complete(.key, memoryID: nil)
+        XCTAssertEqual(shelf().next()?.summary.episodeId, "vivienne-monday")
+        _ = line.didOpen(.monday)
+        _ = line.complete(.monday, memoryID: nil)
+        XCTAssertNil(shelf().next())
+        XCTAssertEqual(shelf().episodes.count, 2)
+    }
+
+    func testPublishedOnlyAndLatestAliasWithoutBypassingTheKey() throws {
+        let items = try [item("vivienne-key"), item("vivienne-the-useless-key", 2),
+                         item("other", 3, role: "sua"), item("draft", 4, status: "draft"),
+                         item("vivienne-monday", 5), item("standalone", 6)]
+        let shelf = SpaceSeries(role: .vivienne, openingFinished: true, line: .init(),
+                                published: items) { _ in .unread }
+        XCTAssertEqual(shelf.episodes.map { $0.summary.episodeId }, ["vivienne-the-useless-key","standalone"])
+        XCTAssertEqual(shelf.next()?.summary.episodeId, "vivienne-the-useless-key")
+    }
+
+    func testAfterCatchUpNewPublicationsSurfaceOnBothOtherRoles() throws {
+        for role in [FlagshipRole.sua, .odette] {
+            let old = try item("older", role: role.rawValue)
+            let new = try item("latest", 2, role: role.rawValue)
+            func next(_ list: [SpaceEpisodeSummary], _ finished: Bool) -> String? {
+                SpaceSeries(role: role, openingFinished: finished, line: .init(), published: list) {
+                    $0.episodeId == "older" ? .finished : .unread
+                }.next()?.summary.episodeId
+            }
+            XCTAssertNil(next([old], true))
+            XCTAssertNil(next([old,new], false))
+            XCTAssertEqual(next([old,new], true), "latest")
+            XCTAssertNil(next([], true))
+        }
+    }
+
+    func testResumeLatestInProgressAndIgnoreCurrentEpisode() throws {
+        let items = try [item("a"), item("b", 2), item("c", 3)]
+        let shelf = SpaceSeries(role: .vivienne, openingFinished: true, line: .init(), published: items) {
+            switch $0.episodeId {
+            case "a": .reading(Date(timeIntervalSince1970: 300))
+            case "b": .reading(Date(timeIntervalSince1970: 200))
+            default: .unread
+            }
+        }
+        XCTAssertEqual(shelf.next()?.summary.episodeId, "a")
+        XCTAssertEqual(shelf.next(excluding: "a")?.summary.episodeId, "b")
+    }
+}

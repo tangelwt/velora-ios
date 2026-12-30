@@ -56,6 +56,9 @@ struct SharedStoryView: View {
     /// subtitle (readable dwell, no missing-voice notice) instead of
     /// an error. Layout and controls are identical either way.
     var remoteEpisode = false
+    var seriesLink: SpaceSeriesLink? = nil
+    @State private var directory = SpaceDirectory()
+    @State private var endingSaved = false
     @Binding var callPresented: Bool
 
     let close: () -> Void
@@ -147,6 +150,9 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
+            if let link = seriesLink, endingSaved, !focused {
+                continuation(link)
+            }
             if showsOptions {
                 choices
                     .fixedSize(horizontal: false, vertical: true)
@@ -183,7 +189,19 @@ struct SharedStoryView: View {
             }
         }
         .accessibilityIdentifier(role.screenID + ".story")
+        .sheet(isPresented: $directory.showing, onDismiss: {
+            if let link = seriesLink { directory.dismissed(link) }
+        }) {
+            if let link = seriesLink {
+                SpaceDirectorySheet(directory: directory, role: role, link: link, inPlayer: true)
+            }
+        }
         .task(id: node.id) { await present(node) }
+        .task(id: endingSaved) {
+            if endingSaved, let link = seriesLink {
+                await directory.load(role: role, account: link.account)
+            }
+        }
         .task(id: node.id) { await prefetchFixedVoices(for: node) }
         .task(id: node.id) { await swayHint() }
         .task(id: pending?.id) {
@@ -228,6 +246,14 @@ struct SharedStoryView: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
             Spacer(minLength: 0)
+            if seriesLink != nil {
+                Button { focused = false; directory.showing = true } label: {
+                    Image(systemName: "list.bullet.rectangle").glassCircleButton()
+                }
+                .accessibilityLabel(zh ? "故事目录，持续更新" : "Stories, ongoing series")
+                .accessibilityIdentifier(role.screenID + ".directory")
+                .disabled(stepping || pending != nil)
+            }
             if showsCall {
                 Button { tapSound(); media.stop(); callPresented = true } label: {
                     Image(systemName: "phone.fill").glassCircleButton()
@@ -299,6 +325,43 @@ struct SharedStoryView: View {
         })
         .overlay { PurpleLiquidGlassFrame(cornerRadius: 42) }
         .shadow(color: Color(red: 0.62, green: 0.36, blue: 1).opacity(0.35), radius: 24, y: 8)
+    }
+
+    private func continuation(_ link: SpaceSeriesLink) -> some View {
+        let next = directory.shelf?.next(excluding: link.current)
+        let action: String
+        if let next {
+            let title = next.summary.title.text(chinese: zh)
+            let resume = next.status != .unread
+            action = (resume ? (zh ? "继续看 · " : "Resume · ") : (zh ? "下一篇 · " : "Next · ")) + title
+        } else if directory.failed {
+            action = zh ? "目录加载失败，点此重试" : "Couldn’t load stories. Tap to retry."
+        } else if directory.loading || directory.shelf?.openingFinished != true {
+            action = zh ? "查看故事目录" : "Browse stories"
+        } else {
+            action = zh ? "已追平 · 查看故事目录" : "All caught up · Browse stories"
+        }
+        return Button {
+            if let next { link.select(next.summary) }
+            else { directory.showing = true }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(action).font(.subheadline.bold()).lineLimit(1)
+                    Text(zh ? "故事持续更新，下次点伙伴页的角色大图接着看。"
+                            : "More stories to come. Return via her banner in Companions.")
+                        .font(.caption).foregroundStyle(.white.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 2)
+                Image(systemName: next == nil ? "list.bullet" : "arrow.right.circle.fill")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .modifier(VeloraControlGlass(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(role.screenID + ".nextStory")
+        .disabled(!canReply)
     }
 
     private var canReply: Bool {
@@ -494,7 +557,10 @@ struct SharedStoryView: View {
         }
         if let special { lines = special }
         if scene.stage == .ending {
-            do { try advanceScene(scene, zh) }
+            do {
+                try advanceScene(scene, zh)
+                endingSaved = true
+            }
             catch {
                 notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
             }
