@@ -228,17 +228,18 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         return node
     }
 
-    /// Owner 2026-12-31: every option has its own picture, referenced
-    /// as bundle:<role>-opt-<optionId>.jpg so the art drop-in is a
-    /// pure file addition. The player falls back to the node picture
-    /// until each file ships in the bundle.
+    /// Owner 2026-12-31: every option has its own picture. The 36
+    /// images live on the server (too heavy for the app bundle) at
+    /// /portraits/story/<role>-opt-<optionId>.jpg, pre-download to
+    /// the phone at launch, and the player falls back to the node
+    /// picture until each file has landed.
     func testEveryBundledOptionHasItsOwnPictureReference() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             for node in act.nodes {
                 for option in node.options {
                     XCTAssertEqual(option.background,
-                                   "bundle:\(role.rawValue)-opt-\(option.id).jpg",
+                                   "https://www.velora.black/portraits/story/\(role.rawValue)-opt-\(option.id).jpg",
                                    "\(role.rawValue) \(node.id)/\(option.id)")
                 }
             }

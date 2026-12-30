@@ -9,9 +9,10 @@
 #     pbxproj Resources build phase, or
 #   - a `bundle:` reference in a bundled act JSON names a file that
 #     exists in that directory but is not in Resources.
-# Warns (does not fail) when a bundle: reference has no file yet —
-# per-option images land separately; the player falls back to the
-# node picture until the file ships.
+# Warns (does not fail) when a bundle: reference has no file yet.
+# Per-option images are NOT bundle files: they live on the server
+# (https://www.velora.black/portraits/story/<role>-opt-<id>.jpg)
+# and pre-download at launch, so they never appear here.
 set -u
 cd "$(dirname "$0")/.."
 PBX=Velora.xcodeproj/project.pbxproj

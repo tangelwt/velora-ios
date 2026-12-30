@@ -78,8 +78,8 @@ struct SharedStoryView: View {
     @State private var shot: String?
     /// The chosen option's own picture, shown while her reply plays
     /// (owner 2026-12-31). Cleared when the next node opens; a
-    /// reference that does not resolve yet (image not in the bundle /
-    /// not downloaded) simply keeps the node picture.
+    /// reference whose file has not downloaded to the phone yet
+    /// simply keeps the node picture.
     @State private var optionBackground: String?
     /// Any deliberate ending-page interaction cancels the automatic
     /// move to the next episode.
@@ -108,7 +108,7 @@ struct SharedStoryView: View {
     }
     private var portraitReference: String? {
         if let optionBackground, let url = StoryArtwork.url(optionBackground),
-           !url.isFileURL || FileManager.default.fileExists(atPath: url.path) {
+           PublicAvatarImageCache.shared.hasLocalCopy(url) {
             return optionBackground
         }
         return StoryShot.portraitReference(
