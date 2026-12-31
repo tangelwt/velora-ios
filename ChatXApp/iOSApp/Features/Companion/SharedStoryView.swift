@@ -58,7 +58,6 @@ struct SharedStoryView: View {
     var preparePicture: (@MainActor (String) async -> Void)? = nil
     var seriesLink: SpaceSeriesLink? = nil
     @State private var directory = SpaceDirectory()
-    @State private var endingSaved = false
     @Binding var callPresented: Bool
 
     let close: () -> Void
@@ -171,9 +170,6 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if endingSaved && ready && !speaking, let link = seriesLink {
-                endingNavigation(link)
-            }
             if showsOptions && !node.playerOptions.isEmpty {
                 choices
                     .opacity(ready && !stepping ? 1 : 0)
@@ -229,11 +225,6 @@ struct SharedStoryView: View {
             defer { picked = nil }
             await advance(option)
         }
-        .task(id: endingSaved) {
-            if endingSaved, let link = seriesLink {
-                await directory.load(role: role, account: link.account)
-            }
-        }
         .task(id: act.storyID) {
             // Remote packages already prefetch verified files by asset ID.
             if !remoteEpisode { await prefetchFixedVoices() }
@@ -252,35 +243,6 @@ struct SharedStoryView: View {
             if !presented, phase == .active { startMedia() }
         }
         .onDisappear { media.stop(); resumeDwell() }
-    }
-
-    // Navigation across episodes always requires a tap. Saving a completion
-    // only changes the recommendation on the companion carousel.
-    private func endingNavigation(_ link: SpaceSeriesLink) -> some View {
-        let next = directory.shelf?.next(excluding: link.current)
-        return Button {
-            focused = false
-            if let next, AccountLocalCache.isStillCurrent(link.account) {
-                link.select(next.summary)
-            } else {
-                directory.showing = true
-            }
-        } label: {
-            HStack {
-                Image(systemName: "list.bullet.rectangle")
-                Text(next.map { (zh ? "下一篇 · " : "Next · ") + $0.summary.title.text(chinese: zh) }
-                     ?? (zh ? "故事目录 · 持续更新" : "Stories · Ongoing"))
-                    .lineLimit(1).minimumScaleFactor(0.82)
-                Spacer()
-                Image(systemName: "chevron.forward")
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(minHeight: 44)
-            .modifier(VeloraControlGlass(cornerRadius: 18))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canReply)
-        .accessibilityIdentifier(role.screenID + ".ending.stories")
     }
 
     private func startMedia() {
@@ -596,7 +558,6 @@ struct SharedStoryView: View {
         if scene.stage == .ending {
             do {
                 try advanceScene(scene, zh)
-                endingSaved = true
             }
             catch {
                 notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
