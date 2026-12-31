@@ -6390,7 +6390,6 @@ private struct RemoteStorySpaceHost: View {
             sfxEnabled: layout.sfx,
             sfxReferences: prepared.sfxReferences,
             usesBundledStayEnding: false,
-            endingSuggestions: layout.endingSuggestions?.map { $0.text(chinese: zh) },
             optionTags: Dictionary(
                 episode.nodes.flatMap { node in
                     node.options.compactMap { option in

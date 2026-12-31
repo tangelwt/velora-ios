@@ -69,8 +69,7 @@ public struct SpaceEpisode: Codable, Sendable {
         public let autoVoice: Bool
         public let sfx: Bool
         public let resume: Bool
-        /// `nil` keeps the player's built-in ending suggestions, an empty
-        /// array hides them, otherwise these exact lines are offered.
+        /// Retained for package compatibility. The player ends scripted choices at the last scene.
         public let endingSuggestions: [LocalizedText]?
 
         public init(theme: String? = nil, optionsStyle: String = "swipe",

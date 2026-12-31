@@ -114,18 +114,14 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         }
     }
 
-    func testSpaceAlwaysOffersThreeRepliesIncludingCompletedSaves() throws {
+    func testScriptedChoicesStopAtEndingIncludingCompletedSaves() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             var story = SharedStory()
             story.start(at: .now)
             for node in act.nodes where node.stage != .ending {
-                let choices = node.choices(chinese: true, round: 1)
-                XCTAssertEqual(choices.count, 3)
-                XCTAssertEqual(choices.compactMap { choice -> String? in
-                    guard case .scripted(let option) = choice else { return nil }
-                    return option.id
-                }, node.options.map(\.id))
+                XCTAssertEqual(node.playerOptions.count, 3)
+                XCTAssertEqual(node.playerOptions.map(\.id), node.options.map(\.id))
             }
 
             story.chooseSignal(at: .now)
@@ -134,20 +130,7 @@ final class SpaceFlagshipStoryTests: XCTestCase {
             for position in [nil, "answer", "tomorrow", "unknown"] {
                 let end = try XCTUnwrap(act.resume(saved, position: position))
                 XCTAssertEqual(end.stage, .ending)
-                for chinese in [true, false] {
-                    var rounds: [[String]] = []
-                    for round in 0...3 {
-                        let replies = end.choices(chinese: chinese, round: round).compactMap { choice -> String? in
-                            guard case .suggestion(let line) = choice else { return nil }
-                            return line
-                        }
-                        XCTAssertEqual(Set(replies).count, 3)
-                        XCTAssertFalse(replies.contains(""))
-                        rounds.append(replies)
-                    }
-                    XCTAssertEqual(Set(rounds).count, 3)
-                    XCTAssertEqual(rounds.first, rounds.last)
-                }
+                XCTAssertTrue(end.playerOptions.isEmpty)
             }
         }
     }

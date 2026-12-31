@@ -108,25 +108,9 @@ public struct StorySpaceAct: Codable, Sendable {
             self.echo = echo
         }
 
-        /// Only scripted answers advance the saved story. At the ending
-        /// each suggestion starts a normal conversation in the current scene.
-        public enum Choice: Sendable {
-            case scripted(Option)
-            case suggestion(String)
-        }
-
-        public func choices(chinese: Bool, round: Int) -> [Choice] {
-            guard stage == .ending else { return options.map(Choice.scripted) }
-            let sets: [[String]] = chinese ? [
-                ["再陪我一会儿。", "你今天有点不一样。", "刚才那句，再说一遍。"],
-                ["靠近一点，我听不清。", "你笑起来真好看。", "今晚别太早走。"],
-                ["说说你今天的事。", "你是不是想我了？", "下次还在这里见。"]
-            ] : [
-                ["Stay a little longer.", "You seem different tonight.", "Say that again."],
-                ["Come closer, I can't hear you.", "Your smile is unfair.", "Don't leave too early tonight."],
-                ["Tell me about your day.", "Did you miss me?", "Same place next time."]
-            ]
-            return sets[max(0, round) % sets.count].map(Choice.suggestion)
+        /// The ending stays open for typed chat, with no more answer cards.
+        public var playerOptions: [Option] {
+            stage == .ending ? [] : options
         }
 
         public func spokenLines(chinese: Bool, immediateSignal: String? = nil) -> [String] {

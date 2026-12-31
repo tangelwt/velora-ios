@@ -41,8 +41,6 @@ struct SharedStoryView: View {
     /// selectedStay still follows the stay option, but the package's
     /// ending lines, place and background stay as published.
     var usesBundledStayEnding = true
-    /// `nil` keeps the built-in ending suggestions, `[]` hides them.
-    var endingSuggestions: [String]? = nil
     /// Per-option tone tags from the package, keyed by "nodeId/optionId".
     var optionTags: [String: String] = [:]
     /// Music reference for remote episodes; `respectActMusic` stops the
@@ -90,7 +88,6 @@ struct SharedStoryView: View {
     /// Resumed by a tap on the card (or the dwell timeout) so a
     /// silent subtitle can be read, then dismissed early.
     @State private var dwellContinuation: CheckedContinuation<Void, Never>?
-    @State private var freeRound = 0
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
     @FocusState private var focused: Bool
@@ -177,7 +174,7 @@ struct SharedStoryView: View {
             if endingSaved && ready && !speaking, let link = seriesLink {
                 endingNavigation(link)
             }
-            if showsOptions {
+            if showsOptions && !node.playerOptions.isEmpty {
                 choices
                     .opacity(ready && !stepping ? 1 : 0)
                     .accessibilityHidden(!ready || stepping)
@@ -406,15 +403,9 @@ struct SharedStoryView: View {
         ready && presentation != nil && pending == nil && !stepping && !speaking && picked == nil
     }
 
-    @ViewBuilder
     private var choices: some View {
-        let items: [Node.Choice] = if node.stage == .ending, let endingSuggestions {
-            endingSuggestions.map(Node.Choice.suggestion)
-        } else {
-            node.choices(chinese: zh, round: freeRound)
-        }
-        if !items.isEmpty {
-        VStack(spacing: 4) {
+        let items = node.playerOptions
+        return VStack(spacing: 4) {
             Text(zh ? "← 左右滑换答案 →" : "← Swipe to change answer →")
                 .font(.caption2).foregroundStyle(.white.opacity(0.65))
             ScrollView(.horizontal) {
@@ -443,14 +434,13 @@ struct SharedStoryView: View {
             }
         }
         .buttonStyle(.plain)
-        }
     }
 
     /// Every question sways its options twice so it is obvious they can
     /// be swiped sideways. Reduce Motion keeps the static hint text only.
     private func swayHint() async {
         swayOffset = 0
-        guard showsOptions, !reduced else { return }
+        guard showsOptions, !node.playerOptions.isEmpty, !reduced else { return }
         do {
             try await Task.sleep(for: .milliseconds(450))
             for _ in 0..<2 {
@@ -468,23 +458,13 @@ struct SharedStoryView: View {
     private func tapSound() { if sfxEnabled { media.playTap() } }
     private func choiceSound() { if sfxEnabled { media.playChoice() } }
 
-    @ViewBuilder
-    private func choiceButton(_ choice: Node.Choice, index: Int) -> some View {
-        switch choice {
-        case .scripted(let option):
-            optionRow(tag: optionTags[node.id + "/" + option.id] ?? optionTags[option.id] ?? toneTag(index),
-                      text: option.text.text(chinese: zh)) {
-                confirmHaptic.impactOccurred()
-                if canReply { picked = option }
-            }
-            .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
-        case .suggestion(let text):
-            optionRow(tag: toneTag(index), text: text) {
-                confirmHaptic.impactOccurred()
-                send(text, suggestion: true)
-            }
-            .accessibilityIdentifier(role.screenID + ".suggestion.\(index)")
+    private func choiceButton(_ option: Option, index: Int) -> some View {
+        optionRow(tag: optionTags[node.id + "/" + option.id] ?? optionTags[option.id] ?? toneTag(index),
+                  text: option.text.text(chinese: zh)) {
+            confirmHaptic.impactOccurred()
+            if canReply { picked = option }
         }
+        .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
     }
 
     private func optionRow(tag: String, text: String, action: @escaping () -> Void) -> some View {
@@ -523,7 +503,7 @@ struct SharedStoryView: View {
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
                     .accessibilityIdentifier(role.screenID + ".composer")
                     .disabled(pending != nil || stepping)
-                Button { send(trimmed, suggestion: false) } label: {
+                Button { send(trimmed) } label: {
                     if pending != nil {
                         ProgressView().tint(.white).frame(width: 44, height: 44)
                     } else {
@@ -632,16 +612,10 @@ struct SharedStoryView: View {
         }
     }
 
-    private func send(_ text: String, suggestion: Bool) {
+    private func send(_ text: String) {
         guard canReply, !text.isEmpty else { return }
-        if suggestion {
-            choiceSound()
-            freeRound += 1
-            choiceIndex = 0
-        } else {
-            tapSound()
-            draft = ""
-        }
+        tapSound()
+        draft = ""
         notice = nil
         focused = false
         let line = StoryLine(user: true, text: text)

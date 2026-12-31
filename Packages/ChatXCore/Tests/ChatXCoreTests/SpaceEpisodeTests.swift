@@ -638,6 +638,25 @@ final class SpaceEpisodeTests: XCTestCase {
             baseURL: production))
     }
 
+    func testRemoteEndingsStopChoicesEvenWithLegacySuggestions() throws {
+        for value in [true, false, ["Keep talking"]] as [Any] {
+            let data = try mutatedPackage { object in
+                object["layout"] = ["endingSuggestions": value, "composer": true]
+            }
+            let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(data))
+            XCTAssertTrue(episode.layout.composer)
+            let act = episode.makeAct(assetReference: { $0 })
+            XCTAssertTrue(act.nodes.contains { $0.stage == .ending })
+            for node in act.nodes {
+                if node.stage == .ending {
+                    XCTAssertTrue(node.playerOptions.isEmpty)
+                } else {
+                    XCTAssertEqual(node.playerOptions.count, 3)
+                }
+            }
+        }
+    }
+
     func testLayoutDefaultsWhenAbsent() throws {
         let data = try mutatedPackage { object in
             object["layout"] = nil
