@@ -320,7 +320,9 @@ enum RemoteSpaceEpisodeMemory {
             // Use the same single summary for the memory manager and callbacks.
             // Replays and guest sign-in must not create a second key fact.
             if let keyID, purpose == "choiceSubject" { return keyID }
-            return memoryID(account: account, role: role, episode: episode, purpose: purpose)
+            return memoryID(seed: SpaceEpisodeProgress.memorySeed(
+                account: account, role: role, episodeId: episode.episodeId,
+                version: episode.version, purpose: purpose))
         }
         let context = PersistenceController.shared.mainContext
         do {
@@ -407,10 +409,8 @@ enum RemoteSpaceEpisodeMemory {
         return format.string(from: date)
     }
 
-    private static func memoryID(account: String, role: FlagshipRole,
-                                 episode: SpaceEpisode, purpose: String) -> UUID {
-        let digest = SHA256.hash(data: Data(
-            "velora:space-episode:\(role.rawValue):\(episode.episodeId):v\(episode.version):\(purpose):\(account.lowercased())".utf8))
+    static func memoryID(seed: String) -> UUID {
+        let digest = SHA256.hash(data: Data(seed.utf8))
         let b = Array(digest.prefix(16))
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], (b[6] & 0x0f) | 0x80, b[7],
                            (b[8] & 0x3f) | 0x80, b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
