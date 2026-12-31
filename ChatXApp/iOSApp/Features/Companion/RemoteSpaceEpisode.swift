@@ -102,15 +102,8 @@ final class RemoteVoicePlayer {
 /// An episode mapped onto the existing player model, with its assets
 /// referenced by their verified local file paths.
 ///
-/// Entry waits only for the first scene's assets (picture, lines,
-/// music, enter sound, reply clips), and only up to a timeout: on a
-/// weak network the space opens anyway and the rest downloads in a
-/// cancellable background prefetch. Scene pictures are referenced by
-/// the deterministic local path the verified file will land at, so a
-/// picture that arrives mid-scene appears without rebuilding the
-/// player. Nothing ever falls back to streaming the package's raw
-/// URL — an asset that fails integrity verification is absent
-/// (avatar / bundled sound / silent subtitle), never unverified.
+/// Build the player from verified local paths without waiting on network
+/// assets. The portrait acknowledges the actual scene after it fades in.
 @MainActor
 final class PreparedRemoteEpisode {
     let episode: SpaceEpisode
@@ -127,8 +120,9 @@ final class PreparedRemoteEpisode {
     /// Assets larger than this are not downloaded at all; their slot
     /// stays empty rather than streaming unverified bytes.
     private static let maxAssetBytes: Int64 = 32 * 1024 * 1024
-    /// Entry never waits longer than this for first-scene assets.
-    private static let entryTimeoutSeconds: Double = 15
+
+    // A foreground request for a clip or scene can join its prefetch.
+    private var downloads: [String: Task<URL?, Never>] = [:]
 
     private init(episode: SpaceEpisode, act: StorySpaceAct, musicReference: String?,
                  sfxReferences: [String: String]) {
@@ -152,12 +146,18 @@ final class PreparedRemoteEpisode {
         let service = SpaceEpisodeService.shared
         // Deterministic verified-file paths for every downloadable
         // declared asset, whether or not it has landed yet.
+        let firstPicture = (initialNodeId.flatMap { episode.node($0) } ?? episode.startNode)?.backgroundAssetId
         var paths: [String: String] = [:]
         for asset in episode.assets where downloadable(asset) {
             // Expired downloads are deleted before their path is
             // referenced, so the player cannot show stale bytes
             // while the re-download is still in flight.
-            await service.pruneExpiredAsset(episode: episode, asset: asset)
+            if asset.id == firstPicture {
+                // The first frame can be read before prefetch runs. Reject corrupt cached bytes too.
+                _ = await service.cachedAssetURL(episode: episode, asset: asset)
+            } else {
+                await service.pruneExpiredAsset(episode: episode, asset: asset)
+            }
             paths[asset.id] = await service.assetFileURL(episode: episode, asset: asset).path
         }
         func reference(_ assetId: String?) -> String? {
@@ -165,13 +165,7 @@ final class PreparedRemoteEpisode {
             return paths[assetId]
         }
 
-        // First scene first. Failures and the timeout both let entry
-        // proceed; the background prefetch keeps trying the rest.
         let entryIDs = episode.entryAssetIDs(nodeId: initialNodeId)
-        let entryAssets = entryIDs.compactMap { episode.asset($0) }.filter(downloadable)
-        await download(entryAssets, episode: episode,
-                       timeoutSeconds: entryTimeoutSeconds)
-
         var sfx: [String: String] = [:]
         for (moment, assetId) in episode.mix?.sfx?.byMoment ?? [:] {
             if let path = paths[assetId] { sfx[moment] = path }
@@ -190,42 +184,19 @@ final class PreparedRemoteEpisode {
         return prepared
     }
 
-    /// Download a batch four at a time, giving up the wait (not the
-    /// downloads' cache value) after `timeoutSeconds`.
-    private static func download(_ assets: [SpaceEpisode.Asset],
-                                 episode: SpaceEpisode,
-                                 timeoutSeconds: Double) async {
-        guard !assets.isEmpty else { return }
-        let service = SpaceEpisodeService.shared
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                for chunk in stride(from: 0, to: assets.count, by: 4) {
-                    if Task.isCancelled { return }
-                    let slice = Array(assets[chunk..<min(chunk + 4, assets.count)])
-                    await withTaskGroup(of: Void.self) { inner in
-                        for asset in slice {
-                            inner.addTask {
-                                _ = try? await service.downloadAsset(
-                                    episode: episode, asset: asset)
-                            }
-                        }
-                    }
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(timeoutSeconds))
-            }
-            _ = await group.next()
-            group.cancelAll()
+    private func fetch(_ asset: SpaceEpisode.Asset) async -> URL? {
+        guard !Task.isCancelled else { return nil }
+        if let task = downloads[asset.id] { return await task.value }
+        let task = Task { [episode] in
+            try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
         }
+        downloads[asset.id] = task
+        defer { downloads[asset.id] = nil }
+        return await task.value
     }
 
-    /// Entry assets first (retrying any whose entry wait timed out;
-    /// landed ones are cache hits), then the remaining package
-    /// assets in scene order, four at a time. Cancelled when the
-    /// space closes or the account changes; a cancelled prefetch
-    /// simply leaves later scenes to download on demand (voice) or
-    /// show the avatar until re-entry (pictures).
+    /// Start with the current scene. Refill each free slot without waiting
+    /// for the slowest download in a batch.
     func startBackgroundPrefetch(entryIDs: [String]) {
         guard prefetchGate.mayStart(taskIsCancelled: Task.isCancelled) else { return }
         prefetchTask?.cancel()
@@ -233,18 +204,13 @@ final class PreparedRemoteEpisode {
             .compactMap { episode.asset($0) }
             .filter(Self.downloadable)
         guard !rest.isEmpty else { return }
-        let package = self.episode
-        prefetchTask = Task(priority: .utility) {
-            let service = SpaceEpisodeService.shared
-            for chunk in stride(from: 0, to: rest.count, by: 4) {
-                if Task.isCancelled { return }
-                let slice = Array(rest[chunk..<min(chunk + 4, rest.count)])
-                await withTaskGroup(of: Void.self) { group in
-                    for asset in slice {
-                        group.addTask {
-                            _ = try? await service.downloadAsset(
-                                episode: package, asset: asset)
-                        }
+        prefetchTask = Task(priority: .utility) { [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                for (index, asset) in rest.enumerated() {
+                    if index >= 4 { await group.next() }
+                    guard !Task.isCancelled else { return }
+                    group.addTask { [weak self] in
+                        _ = await self?.fetch(asset)
                     }
                 }
             }
@@ -255,6 +221,7 @@ final class PreparedRemoteEpisode {
         prefetchGate.cancel()
         prefetchTask?.cancel()
         prefetchTask = nil
+        for task in downloads.values { task.cancel() }
     }
 
     /// Fixed lines only. Ready clips download (or reuse the verified
@@ -269,8 +236,7 @@ final class PreparedRemoteEpisode {
         var urls: [URL] = []
         for asset in assets {
             if Task.isCancelled { return false }
-            guard let file = try? await SpaceEpisodeService.shared.downloadAsset(
-                episode: episode, asset: asset) else { return false }
+            guard let file = await fetch(asset), !Task.isCancelled else { return false }
             urls.append(file)
         }
         return await player.play(urls)
@@ -282,7 +248,7 @@ final class PreparedRemoteEpisode {
         guard let node = episode.node(nodeID),
               let asset = episode.asset(node.backgroundAssetId), Self.downloadable(asset),
               !Task.isCancelled else { return }
-        _ = try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
+        _ = await fetch(asset)
     }
 
     func stopVoice() { player.stop() }
@@ -680,6 +646,19 @@ struct SpaceDirectorySheet: View {
 }
 
 extension PreparedRemoteEpisode {
+    // A preview is decorative only. It never bypasses the detail request,
+    // advances the scene, or opens the voice gate.
+    private static let bannerURLs = NSCache<NSString, NSURL>()
+
+    private static func bannerKey(_ summary: SpaceEpisodeSummary) -> NSString {
+        "\(summary.id):\(summary.contentHash ?? "")" as NSString
+    }
+
+    static func cachedBanner(_ summary: SpaceEpisodeSummary) -> UIImage? {
+        guard let url = bannerURLs.object(forKey: bannerKey(summary)) else { return nil }
+        return PublicAvatarImageCache.shared.cachedPortrait(url as URL)
+    }
+
     /// No voice, progress mutation or analytics during banner display.
     static func banner(_ summary: SpaceEpisodeSummary) async throws -> UIImage? {
         let service = SpaceEpisodeService.shared
@@ -690,7 +669,9 @@ extension PreparedRemoteEpisode {
         else { return nil }
         let url = try await service.downloadAsset(episode: episode, asset: asset)
         try Task.checkCancellation()
-        return await PublicAvatarImageCache.shared.portrait(for: url)
+        let image = await PublicAvatarImageCache.shared.portrait(for: url)
+        if image != nil { bannerURLs.setObject(url as NSURL, forKey: bannerKey(summary)) }
+        return image
     }
 }
 

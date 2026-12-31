@@ -6060,7 +6060,25 @@ private struct StorySpacePresenter: ViewModifier {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.ignoresSafeArea())
+                .background {
+                    // Keep artwork behind the player from the first frame,
+                    // including the hand-off from episode lookup to the card.
+                    GeometryReader { geo in
+                        Group {
+                            if let summary = route.remoteSummary,
+                               let image = PreparedRemoteEpisode.cachedBanner(summary) {
+                                Image(uiImage: image).resizable().scaledToFill()
+                            } else {
+                                CompanionImage(companion: route.companion, publicAvatarResolution: .portrait)
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.24))
+                    }
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                }
                 .accessibilityAction(.escape) { runtime.closeSpace(id: route.id) }
                 .id(route.id)
                 .zIndex(1)
@@ -6104,7 +6122,7 @@ private struct StorySpaceHost: View {
                 // Each entry point already opened the save. Read it once,
                 // outside body, so saving a choice cannot replace the scene
                 // under its still-playing reply.
-                ProgressView().task {
+                Color.clear.task {
                     guard let initial = pilot.currentNode(in: act, account: account, role: role) else {
                         loadFailed = true
                         return
@@ -6208,9 +6226,7 @@ private struct StorySpaceHost: View {
 /// fetched from the detail endpoint first (a summary has no nodes to
 /// play), then assets are prepared. Progress, memory markers and the
 /// closing handoff follow the bundled paths, isolated per account,
-/// role, episode and version. Entry waits only for the first scene's
-/// assets (bounded), the rest prefetches in the background, and a
-/// weak network can always exit or retry instead of spinning.
+/// role, episode and version. Assets load behind the player.
 private struct RemoteStorySpaceHost: View {
     let account: String
     let companion: CompanionProfile
@@ -6267,13 +6283,15 @@ private struct RemoteStorySpaceHost: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black.ignoresSafeArea())
             } else {
-                VStack(spacing: 16) {
-                    ProgressView()
-                    Button(zh ? "取消" : "Cancel") { close() }
-                        .buttonStyle(.bordered)
+                Button(action: close) {
+                    Image(systemName: "chevron.backward").glassCircleButton()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.ignoresSafeArea())
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .accessibilityLabel("Back")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .task(id: attempt) { await prepare() }
             }
         }

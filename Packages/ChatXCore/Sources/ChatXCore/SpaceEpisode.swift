@@ -1414,11 +1414,9 @@ extension SpaceEpisodeList {
 }
 
 extension SpaceEpisode {
-    /// Assets needed to enter at `nodeId`, most important first: the
-    /// scene picture and her lines, then music/enter sound, then the
-    /// reply clips of the choices on screen. Entry waits for these
-    /// (with a timeout) and nothing else — the rest of the package
-    /// prefetches in the background.
+    /// Priority for background downloads. The player does not wait for a batch.
+    /// In the standard episode, start the picture, line and both possible next
+    /// pictures in the four available slots, before speculative reply clips.
     public func entryAssetIDs(nodeId: String?) -> [String] {
         var ordered: [String] = []
         func add(_ id: String?) {
@@ -1430,30 +1428,21 @@ extension SpaceEpisode {
         if let entry {
             add(entry.backgroundAssetId)
             for line in entry.lines { add(line.audioAssetId) }
-        }
-        add(mix?.musicAssetId)
-        add(mix?.sfx?.enter)
-        if let entry {
-            for option in entry.options {
-                add(option.reply?.audioAssetId)
-                add(option.imageAssetId)
-            }
-            // Where each choice leads next: its picture is the first
-            // thing a tap would need.
             for option in entry.options {
                 if let next = option.next, let target = node(next) {
                     add(target.backgroundAssetId)
                 }
             }
         }
+        add(mix?.musicAssetId)
+        add(mix?.sfx?.enter)
+        if let entry {
+            for option in entry.options { add(option.reply?.audioAssetId) }
+        }
         return ordered
     }
 
-    /// Background prefetch order after entry: the entry assets first
-    /// (any whose entry wait timed out and was cancelled are retried
-    /// here instead of being excluded for the whole session; ones
-    /// that already landed are cache hits), then every remaining
-    /// asset in scene order.
+    /// Keep the current scene first, followed by remaining assets in scene order.
     public func backgroundPrefetchAssetIDs(entryIDs: [String]) -> [String] {
         var ordered = entryIDs.filter { asset($0) != nil }
         for id in prefetchAssetIDs(after: entryIDs) where !ordered.contains(id) {

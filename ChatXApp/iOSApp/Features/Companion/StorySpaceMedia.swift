@@ -92,6 +92,14 @@ final class StorySpaceMedia: ObservableObject {
             ? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") : nil
         guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? fallback else { return }
         musicLoad = Task { [weak self] in
+            // Remote music may land after the player appears. Never block the card.
+            if url.isFileURL && !allowBundledFallback {
+                let deadline = ContinuousClock.now + .seconds(60)
+                while !FileManager.default.fileExists(atPath: url.path) {
+                    guard ContinuousClock.now < deadline else { return }
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                }
+            }
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
                   self.startGeneration == generation else { return }
             // Never swap the looper under a playing player: a stale load
@@ -254,7 +262,8 @@ struct StoryCardPortrait: View {
         let key = request
         GeometryReader { proxy in
             ZStack {
-                Color.black
+                // Let the entry portrait show until the first real frame arrives.
+                Color.clear
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -273,8 +282,6 @@ struct StoryCardPortrait: View {
                                 .font(.footnote).padding(12).background(.black.opacity(0.7), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                    } else {
-                        ProgressView().tint(.white)
                     }
                 }
             }

@@ -194,7 +194,11 @@ public actor SpaceEpisodeService {
             removeAssetFiles(at: url)
             return nil
         }
-        guard verify(fileAt: url, asset: asset) else { return nil }
+        guard verify(fileAt: url, asset: asset) else {
+            // The player may read this path before the replacement download starts.
+            removeAssetFiles(at: url)
+            return nil
+        }
         return url
     }
 
