@@ -317,6 +317,11 @@ final class SharedStoryPilot {
                 map[old.dateID] = new.dateID
             }
         }
+        let seeds = SpaceEpisodeProgress.guestMemorySeeds(
+            guest: AccountLocalCache.guestLocalID, target: target, defaults: .standard)
+        for (old, new) in seeds {
+            map[RemoteSpaceEpisodeMemory.memoryID(seed: old)] = RemoteSpaceEpisodeMemory.memoryID(seed: new)
+        }
         return map
     }
 

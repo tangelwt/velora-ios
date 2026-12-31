@@ -227,16 +227,31 @@ final class StorySpaceMedia: ObservableObject {
     }
 }
 
-/// Portrait inside the story card. Falls back to the role avatar, then a dark fill.
+/// The main card acknowledges a scene only after its image has faded in.
+/// A blurred backdrop never releases the dialogue gate.
 struct StoryCardPortrait: View {
     let reference: String?
     let fallbackAsset: String?
     let art: StoryArtwork
-    /// Card = full portrait decode. Blurred backdrop = thumbnail only.
+    let ticket: UUID
     var detail = true
+    var onDisplay: (UUID) -> Void = { _ in }
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.locale) private var locale
     @State private var image: UIImage?
+    @State private var displayed: Request?
+    @State private var fallback: Request?
+    @State private var slow: Request?
+
+    private struct Request: Equatable {
+        let ticket: UUID
+        let reference: String?
+    }
+
+    private var request: Request { Request(ticket: ticket, reference: reference) }
 
     var body: some View {
+        let key = request
         GeometryReader { proxy in
             ZStack {
                 Color.black
@@ -244,65 +259,78 @@ struct StoryCardPortrait: View {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
+                        .id(displayed?.reference)
+                        .transition(.opacity)
+                }
+                if detail && displayed != key {
+                    if slow == key {
+                        Button {
+                            fallback = key
+                            showPlaceholder(key)
+                        } label: {
+                            Text(verbatim: locale.language.languageCode?.identifier == "zh"
+                                 ? "图片加载较慢，点此跳过图片" : "Picture still loading · Skip image")
+                                .font(.footnote).padding(12).background(.black.opacity(0.7), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
                 }
             }
         }
-        .onChange(of: reference) { _, _ in
-            // One picture per question: if the new scene's picture is
-            // already decoded (launch prefetch), swap in the same
-            // frame instead of letting the previous scene's picture
-            // stand in while the task below re-checks the cache.
-            guard let url = art.imageURL(reference) else { return }
-            let cache = PublicAvatarImageCache.shared
-            if let hit = detail ? cache.cachedPortrait(url) : cache.cached(url) {
-                image = hit
-            }
+        .task(id: key) {
+            guard detail, displayed != key else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            if displayed != key { slow = key }
         }
-        .task(id: (reference ?? fallbackAsset ?? art.avatar?.absoluteString ?? "") + (detail ? "#detail" : "#backdrop")) {
-            if detail, let fallbackAsset, let named = UIImage(named: fallbackAsset) { image = named }
-            let url = art.imageURL(reference)
-            // A remote scene picture is referenced by its verified
-            // local file path before the background prefetch lands
-            // it. Wait for that file however long it takes — a
-            // bounded wait stranded a picture arriving after ~20s
-            // on the avatar for the rest of the scene. The avatar
-            // stands in while waiting; scene change or closing the
-            // space cancels this task and ends the wait.
-            if let url, let loaded = await load(url), !Task.isCancelled,
-               loaded.size.width > 0, loaded.size.height > 0 {
-                image = loaded
+        .task(id: key) {
+            guard displayed != key else { return }
+            guard let url = art.imageURL(reference) else {
+                showPlaceholder(key)
                 return
             }
-            guard let url, url.isFileURL else {
-                if image == nil, let avatar = art.avatar,
-                   let loaded = await load(avatar), !Task.isCancelled {
-                    image = loaded
+            if url.isFileURL {
+                let deadline = ContinuousClock.now + .seconds(5)
+                while !FileManager.default.fileExists(atPath: url.path) {
+                    guard !Task.isCancelled, fallback != key else { return }
+                    let delayed = ContinuousClock.now >= deadline
+                    if delayed && !detail { showPlaceholder(key); return }
+                    do { try await Task.sleep(for: .milliseconds(delayed ? 500 : 80)) }
+                    catch { return }
                 }
-                return
             }
-            if image == nil, let avatar = art.avatar,
-               let loaded = await load(avatar), !Task.isCancelled {
-                image = loaded
+            let picture = await Self.load(url, detail: detail)
+            guard !Task.isCancelled, fallback != key else { return }
+            if let picture, picture.size.width > 0, picture.size.height > 0 {
+                show(picture, key)
+            } else {
+                showPlaceholder(key)
             }
-            let arrived = await LateAssetWait.waitUntilPresent(
-                exists: { FileManager.default.fileExists(atPath: url.path) },
-                sleep: { try? await Task.sleep(for: .milliseconds(500)) })
-            guard arrived, !Task.isCancelled,
-                  let loaded = await load(url), !Task.isCancelled,
-                  loaded.size.width > 0, loaded.size.height > 0 else { return }
-            image = loaded
         }
     }
 
-    private func load(_ url: URL) async -> UIImage? {
+    private func showPlaceholder(_ key: Request) {
+        let named = fallbackAsset.flatMap { UIImage(named: $0) }
+        let avatar = art.avatar.flatMap { PublicAvatarImageCache.shared.cached($0) }
+        show(named ?? avatar, key)
+    }
+
+    private func show(_ picture: UIImage?, _ key: Request) {
+        guard !Task.isCancelled else { return }
+        let animation: Animation? = reduced ? nil : .easeInOut(duration: StoryFrameGate.fadeSeconds)
+        withAnimation(animation, completionCriteria: .removed) {
+            image = picture
+            displayed = key
+        } completion: {
+            if detail, displayed == key { onDisplay(key.ticket) }
+        }
+    }
+
+    static func load(_ url: URL, detail: Bool) async -> UIImage? {
         let cache = PublicAvatarImageCache.shared
         if !detail { return await cache.image(for: url) }
         if let cached = cache.cachedPortrait(url) { return cached }
-        if url.isFileURL { return await cache.portrait(for: url) ?? UIImage(contentsOfFile: url.path) }
-        // Sharp first: portrait() now downloads and decodes at 1600px.
-        // The old order fell back to the 512px thumbnail whenever the
-        // legacy disk cache was off, which blurred every remote scene
-        // picture (Sua/Odette middle nodes; owner 2026-12-25).
         if let portrait = await cache.portrait(for: url) { return portrait }
         return await cache.image(for: url)
     }

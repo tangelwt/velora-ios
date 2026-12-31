@@ -188,6 +188,38 @@ final class SpaceEpisodeTests: XCTestCase {
 
     // MARK: - Envelope and summaries
 
+    func testPlaybackNeverSubstitutesPromptForOptionOrBorrowedClip() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertEqual(episode.playbackAssets(nodeID: "arrival", optionID: nil).map(\.id), ["voice-arrival-line"])
+        // The fixture declares a ready clip but omits its asset. Do not substitute the prompt.
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").isEmpty)
+        let payload = String(decoding: detailData(), as: UTF8.self)
+            .replacingOccurrences(of: "Reply arrival-opt-1", with: "You came.")
+            .replacingOccurrences(of: "回复 arrival-opt-1", with: "你来了。")
+            .replacingOccurrences(of: #""assets":["#, with:
+                #""assets":[{"id":"voice-arrival-opt-1","kind":"voice","fileName":"reply.mp3","contentType":"audio/mpeg"},"#)
+        let withReply = try XCTUnwrap(SpaceEpisode.decodePlayable(Data(payload.utf8)))
+        XCTAssertEqual(withReply.playbackAssets(nodeID: "arrival", optionID: nil).map(\.id), ["voice-arrival-line"])
+        XCTAssertEqual(withReply.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").map(\.id), ["voice-arrival-opt-1"])
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-2").isEmpty)
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "left-opt-1").isEmpty)
+        XCTAssertTrue(episode.playbackAssets(nodeID: "left", optionID: nil).isEmpty)
+    }
+
+    func testOnlyCurrentVisiblePictureCanStartSpeech() {
+        var frame = StoryFrameGate()
+        let old = frame.ticket
+        frame = StoryFrameGate()
+        frame.didDisplay(old)
+        XCTAssertNil(frame.presentation(active: true, covered: false))
+        frame.didDisplay(frame.ticket)
+        XCTAssertNil(frame.presentation(active: false, covered: false))
+        XCTAssertNil(frame.presentation(active: true, covered: true))
+        XCTAssertEqual(frame.presentation(active: true, covered: false), frame.ticket)
+        XCTAssertEqual(StoryFrameGate.replyPause, .milliseconds(1200))
+        XCTAssertEqual(StoryFrameGate.fadeSeconds, 0.35)
+    }
+
     func testDecodesGatewayDetailEnvelopeRealShape() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         XCTAssertEqual(episode.episodeId, "sua-rain-01")
@@ -382,6 +414,40 @@ final class SpaceEpisodeTests: XCTestCase {
     }
 
     // MARK: - Progress and memory
+
+    func testRemoteGuestMemoriesFollowSignInAndRepairWithoutCrossingAccounts() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        var progress = SpaceEpisodeProgress(episode: episode)
+        let node = try XCTUnwrap(episode.startNode)
+        let option = try XCTUnwrap(node.options.first)
+        progress.recordChoice(nodeId: node.id, option: option, chinese: false)
+        let guest = "guest-local"
+        func key(_ account: String) -> String {
+            SpaceEpisodeProgress.storageKey(account: account, role: .sua,
+                                            episodeId: episode.episodeId, version: episode.version)
+        }
+        func mapping(_ account: String) -> [String: String] {
+            SpaceEpisodeProgress.guestMemorySeeds(guest: guest, target: account, defaults: defaults)
+        }
+        let bytes = try JSONEncoder().encode(progress)
+        defaults.set(bytes, forKey: key(guest))
+        let first = mapping("Alice")
+        let second = mapping("Bob")
+        XCTAssertEqual(first.count, 3)
+        for purpose in ["choiceSubject", "date", "choice.\(node.id).\(option.id)"] {
+            let base = "velora:space-episode:sua:\(episode.episodeId):v\(episode.version):\(purpose):"
+            XCTAssertEqual(first[base + guest], base + "alice")
+            XCTAssertEqual(second[base + guest], base + "bob")
+        }
+        defaults.set(bytes, forKey: key("Alice"))
+        defaults.removeObject(forKey: key(guest))
+        XCTAssertEqual(mapping("Alice"), first)
+        XCTAssertTrue(mapping("Bob").isEmpty)
+        XCTAssertTrue(mapping(guest).isEmpty)
+    }
 
     func testProgressKeyIsolation() {
         let base = SpaceEpisodeProgress.storageKey(

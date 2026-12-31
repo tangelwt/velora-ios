@@ -39,7 +39,6 @@ struct GlobalCompanionPrototypeRootView: View {
     @State private var conversationIndex = ConversationIndex()
     @State private var selectedCompanion: CompanionProfile = CompanionProfile.officialDiscover[0]
     @State private var discoverAttribution: DiscoverAttribution?
-    @State private var liveReturnTo: VeloraScreen = .discover
     /// Where a character card was opened from. The card used to always drop
     /// you on Discover when closed, which is wrong once chat can open it
     /// (owner request 2026-07-28: avatar in chat opens the card).
@@ -152,7 +151,7 @@ struct GlobalCompanionPrototypeRootView: View {
     // Streaming saves each partial reply. Only observe those writes when the
     // inbox or its badge is on screen, then catch up once on return.
     private func conversationRequest(ids: [String]) -> ConversationIndex.Request? {
-        guard showTabBar || screen == .live else { return nil }
+        guard showTabBar else { return nil }
         return ConversationIndex.Request(
             account: AccountLocalCache.localNamespaceID,
             ids: ids,
@@ -215,10 +214,10 @@ struct GlobalCompanionPrototypeRootView: View {
         } ?? []
         let availableIDs = chatKnownIDs.union(archived.map(\.id))
         let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
-        let host = CompanionProfile.liveHost.id
-        let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
+        let host = CompanionProfile.retiredHostID
+        let retiredIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
         let chat = Self.uniqueChatCompanions(
-            (chatProfiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+            (chatProfiles + archived + historyOnly).filter { !retiredIDs.contains($0.id) }
         )
         let avatarFiles = (roles ?? []).reduce(into: [String: CatalogAvatarFile]()) { files, role in
             let avatar = CatalogAvatarFile(url: role.avatarHash.flatMap { runtime.catalogSnapshot?.avatarFiles[$0] })
@@ -475,7 +474,7 @@ struct GlobalCompanionPrototypeRootView: View {
         }
         .onChange(of: screen) { _, screen in
             if screen != .chatconvo { proactiveExplanationCompanionID = nil }
-            if let tab = VeloraTab(screen: screen), tab != .live {
+            if let tab = VeloraTab(screen: screen) {
                 visitedTabs.insert(tab)
             }
         }
@@ -545,9 +544,6 @@ struct GlobalCompanionPrototypeRootView: View {
         screen == .detail && detailReturnTo == .discover && activeTab == .discover
     }
 
-    /// Screens hosted by the retained tab layer. Live is excluded on
-    /// purpose: leaving it must end the call (onDisappear), so it is
-    /// built on demand like the other non-tab screens.
     private var isTabScreen: Bool {
         screen == .discover || screen == .chatlist || screen == .createCompanion || screen == .me
     }
@@ -787,14 +783,6 @@ struct GlobalCompanionPrototypeRootView: View {
                 }
             )
             .id([proactive.account ?? "", selectedCompanion.id, profile == nil ? "history" : "chat"])
-        case .live:
-            // Live always hosts Ivy — the single dedicated live girl (owner
-            // decision 2026-07-16), regardless of which companion was selected.
-            Live2DRoomScreen(
-                companion: derived.serverCatalogProfiles?.first { $0.id == CompanionProfile.liveHost.id } ?? .liveHost,
-                runtime: runtime, onBack: goBack, onNavigate: goTo,
-                tabBar: VeloraTabBar(active: .live, unreadCount: index.unreadCount, onChange: handleTabChange)
-            )
         case .voiceCall:
             VoiceCallScreen(companion: selectedCompanion, runtime: runtime, onBack: goBack, onNavigate: goTo)
         case .paywall, .subscription:
@@ -850,11 +838,11 @@ struct GlobalCompanionPrototypeRootView: View {
         } ?? []
         let availableIDs = knownIDs.union(archived.map(\.id))
         let historyOnly = runtime.catalogArchivedChats.filter { !availableIDs.contains($0.id) }
-        // The dedicated Live room keeps its own history, including legacy aliases.
-        let host = CompanionProfile.liveHost.id
-        let liveIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
+        // Keep retired room history and aliases out of the regular inbox.
+        let host = CompanionProfile.retiredHostID
+        let retiredIDs: Set<String> = [host, "pub-\(host)", "official-\(host)"]
         return Self.uniqueChatCompanions(
-            (profiles + archived + historyOnly).filter { !liveIDs.contains($0.id) }
+            (profiles + archived + historyOnly).filter { !retiredIDs.contains($0.id) }
         )
     }
 
@@ -912,9 +900,6 @@ struct GlobalCompanionPrototypeRootView: View {
         // the keyboard explicitly so it cannot stay up over the new tab.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         discoverAttribution = nil
-        if tab == .live {
-            liveReturnTo = .discover
-        }
         activeTab = tab
         visitedTabs.insert(tab)
         screen = tab.screen
@@ -933,9 +918,6 @@ struct GlobalCompanionPrototypeRootView: View {
         }
         if next != .chatconvo && next != .detail {
             discoverAttribution = nil
-        }
-        if next == .live {
-            liveReturnTo = screen
         }
         if next == .detail {
             detailReturnTo = screen
@@ -974,11 +956,6 @@ struct GlobalCompanionPrototypeRootView: View {
                 screen = .discover
                 activeTab = .discover
                 showingCompanionCatalog = false
-            }
-        case .live:
-            screen = liveReturnTo
-            if let tab = VeloraTab(screen: liveReturnTo) {
-                activeTab = tab
             }
         case .memory:
             screen = .detail
@@ -1069,7 +1046,6 @@ private enum VeloraScreen {
     case createCompanion
     case chatlist
     case chatconvo
-    case live
     case voiceCall
     case paywall
     case subscription
@@ -1145,7 +1121,7 @@ private extension GlobalCompanionPrototypeRootView {
         tabSessionID = UUID()
         createSessionID = UUID()
         visitedTabs = [.discover]
-        if let tab = VeloraTab(screen: screen), tab != .live { visitedTabs.insert(tab) }
+        if let tab = VeloraTab(screen: screen) { visitedTabs.insert(tab) }
         conversationIndex = ConversationIndex()
         migrateLegacyPrivateDataIfNeeded()
         loadUserCreatedCompanions()
@@ -2523,7 +2499,7 @@ private final class VeloraRuntimeState {
         }
     }
 
-    /// Auto-greeting for Call/Live: the companion speaks first, no user text needed.
+    /// Auto-greeting for Call: the companion speaks first, no user text needed.
     /// Injects a hidden system instruction rather than a real user message.
     func streamOpening(
         companion: CompanionProfile,
@@ -2541,7 +2517,7 @@ private final class VeloraRuntimeState {
         let policy = EntitlementPolicy(entitlements: Entitlements(tier: tier))
         if container.billingService == nil, case .requiresUpgrade = policy.chatDecision(dailyMessagesUsed: dailyChatCount()) {
             // Status text only, no paywall: this greeting fires by itself when
-            // the Live/Call screen opens. Presenting the paywall here made it
+            // the Call screen opens. Presenting the paywall here made it
             // unclosable — dismissing returned to the screen, which greeted
             // again and re-presented it (owner report 2026-07-25). The paywall
             // belongs to actions the user actually took.
@@ -2579,7 +2555,7 @@ private final class VeloraRuntimeState {
         // the one system message the Gateway allows — NOT appended to
         // `messages` as a second role:"system" entry, which the Gateway's
         // anti-prompt-injection guard rejects outright (owner report
-        // 2026-07-24: every Call/Live auto-greeting 422'd because of this).
+        // 2026-07-24: every Call auto-greeting 422'd because of this).
         let request = ChatStreamRequest(
             conversationId: stableConversationId(for: companion),
             messages: history,
@@ -2604,72 +2580,6 @@ private final class VeloraRuntimeState {
                     continue
                 case .done:
                     await refresh()
-                    return true
-                }
-            }
-            return false // No .done, so the caption may still be partial.
-        } catch is CancellationError {
-            if AccountLocalCache.isStillCurrent(account) { statusMessage = nil }
-            return false
-        } catch {
-            if AccountLocalCache.isStillCurrent(account) {
-                statusMessage = String(localized: "Reply failed: \(userFacingErrorMessage(error))")
-            }
-            return false
-        }
-    }
-
-    /// In-character reaction to a live gift. Deliberately NOT gated on the
-    /// daily chat allowance: the user just spent Energy on the gift, so the
-    /// emotional payoff must never be swallowed by a paywall.
-    func streamGiftReaction(
-        companion: CompanionProfile,
-        messages: [FigmaChatMessage],
-        giftName: String,
-        giftCost: Int,
-        onDelta: @MainActor @escaping (String) -> Void
-    ) async -> Bool {
-        guard let container else { return false }
-        let account = AccountLocalCache.accountID
-
-        isStreaming = true
-        defer { isStreaming = false }
-
-        let instruction = """
-        The user just sent you a gift in the live room: a \(giftName). \
-        React out loud, in character, right now — delighted, personal, maybe teasing, \
-        like they just handed it to you on camera. One or two short sentences. \
-        The gift's relative value is \(giftCost) on a 5-120 scale: the more precious it is, \
-        the bigger and warmer your reaction should be. \
-        Never mention Energy, coins, prices, or money — react to the gift itself.
-        """
-
-        var assistantReply = ""
-        let history = promptHistory(messages, for: companion)
-        // Same fix as streamOpening: sceneInstruction merges into the single
-        // system message server-side instead of riding as a second
-        // role:"system" entry, which the Gateway rejects outright.
-        let request = ChatStreamRequest(
-            conversationId: stableConversationId(for: companion),
-            messages: history,
-            modelTierLabel: tier == .pro ? .smart : .fast,
-            companionContext: CompanionContext(companion: companion),
-            memories: recentMemories(for: companion),
-            sceneInstruction: instruction
-        )
-
-        do {
-            for try await event in container.llmService.chatStream(request) {
-                switch event {
-                case .delta(let text):
-                    assistantReply += text
-                    onDelta(text)
-                case .moderationBlock(let message):
-                    if AccountLocalCache.isStillCurrent(account) { statusMessage = message }
-                    return false
-                case .memoryUpdate, .moodUpdate, .toolUse:
-                    continue
-                case .done:
                     return true
                 }
             }
@@ -2863,7 +2773,7 @@ private final class VeloraRuntimeState {
         if let account = AccountLocalCache.accountID, trimmed.last?.syncIncomplete != true {
             ChatUploadQueue.shared.stage(trimmed, companion: companion.id, account: account)
         }
-        if companion.id != CompanionProfile.liveHost.id { historyRevision &+= 1 }
+        if companion.id != CompanionProfile.retiredHostID { historyRevision &+= 1 }
         if trimmed.contains(where: \.fromUser) {
             var names = AccountLocalCache.dictionary(forLegacyKey: Self.catalogChatNamesKey) as? [String: String] ?? [:]
             if names[companion.id] != companion.displayName {
@@ -3273,7 +3183,7 @@ private final class VeloraRuntimeState {
         }
     }
 
-    /// Same, from Call/Live: the photo lands in the persisted chat thread
+    /// Same, from Call: the photo lands in the persisted chat thread
     /// so it's waiting when the call ends.
     func generateChatPhotoDetached(for companion: CompanionProfile, description: String) async {
         let account = AccountLocalCache.accountID
@@ -3664,12 +3574,10 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
     case companions
     case chatlist
     case create
-    case live
     case me
 
     var id: String { rawValue }
 
-    /// Live stays in the router. The bar shows Companions, Chat, Create, and Me.
     static var visible: [VeloraTab] { [.discover, .chatlist, .create, .me] }
 
     private static var zh: Bool {
@@ -3681,7 +3589,6 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
         case .discover: self = .discover
         case .chatlist: self = .chatlist
         case .createCompanion: self = .create
-        case .live: self = .live
         case .me: self = .me
         default: return nil
         }
@@ -3690,7 +3597,6 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
     var screen: VeloraScreen {
         switch self {
         case .chatlist: return .chatlist
-        case .live: return .live
         case .create: return .createCompanion
         case .discover, .companions: return .discover
         case .me: return .me
@@ -3700,7 +3606,6 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .chatlist: return Self.zh ? "聊天" : "Chat"
-        case .live: return Self.zh ? "直播" : "Live"
         case .create: return Self.zh ? "创建" : "Create"
         case .discover: return Self.zh ? "伙伴" : "Companions"
         case .companions: return Self.zh ? "伙伴" : "Companions"
@@ -3714,7 +3619,6 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
         case .companions: return "heart"
         case .chatlist: return "message"
         case .create: return "sparkles"
-        case .live: return "video"
         case .me: return "person"
         }
     }
@@ -3785,7 +3689,7 @@ private enum EmotionTags {
         return pattern.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
     }
 
-    /// Strip all tags and report the last one found (used to drive Live2D expression).
+    /// Strip all tags and report the last one found.
     static func extractLast(from rawText: String) -> (text: String, emotion: String?) {
         let text = PhotoTag.strip(rawText)
         var last: String?
@@ -4423,22 +4327,11 @@ private extension CompanionProfile {
         if nightKeywords.contains(where: { content.contains($0) }) {
             result.append(.nightOwl)
         }
-        if CompanionBadge.hotIDs.contains(id) {
-            result.append(.hot)
-        }
         return result
     }
 
     /// Single most relevant badge for this companion — showing more than one is visual clutter.
     var primaryBadge: CompanionBadge? { companionBadges.first }
-
-    var live2DModelName: String {
-        id == "celeste" ? "celeste" : "yichui_2"
-    }
-
-    var live2DModelSubdirectory: String? {
-        id == "celeste" ? nil : "Ibuki"
-    }
 
     var publicAvatarReference: String {
         // The server copy first — asset:// and local:// references are
@@ -4458,7 +4351,6 @@ private extension CompanionProfile {
 }
 
 private enum CompanionBadge: String, CaseIterable {
-    case hot
     case crown
     case nightOwl
     case exclusive
@@ -4466,7 +4358,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var icon: String {
         switch self {
-        case .hot: return "flame.fill"
         case .crown: return "crown.fill"
         case .nightOwl: return "moon.stars.fill"
         case .exclusive: return "diamond.fill"
@@ -4476,7 +4367,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .hot: return String(localized: "Hot")
         case .crown: return String(localized: "Premium")
         case .nightOwl: return String(localized: "Night Owl")
         case .exclusive: return String(localized: "Exclusive")
@@ -4486,7 +4376,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var color: Color {
         switch self {
-        case .hot: return Color(hex: 0xff4500)
         case .crown: return VeloraPalette.orange
         case .nightOwl: return Color(hex: 0x7c3aed)
         case .exclusive: return VeloraPalette.cyan
@@ -4496,8 +4385,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var gradient: LinearGradient {
         switch self {
-        case .hot:
-            return LinearGradient(colors: [Color(hex: 0xff4500), Color(hex: 0xff6b35)], startPoint: .topLeading, endPoint: .bottomTrailing)
         case .crown:
             return LinearGradient(colors: [VeloraPalette.orange, Color(hex: 0xea580c)], startPoint: .topLeading, endPoint: .bottomTrailing)
         case .nightOwl:
@@ -4511,7 +4398,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     static let staffPickIDs: Set<String> = ["aria"]
     static let exclusiveIDs: Set<String> = ["seraphine"]
-    static let hotIDs: Set<String> = ["aria", "seraphine"]
 }
 
 private struct BadgeChip: View {
@@ -5564,7 +5450,6 @@ private struct DiscoverScreen: View {
         if card.reason == .curated { return .curated }
         if card.reason == .newlyPublished { return .new }
         if card.reason == .recentActivity { return .hot }
-        if card.profile.companionBadges.contains(.hot) { return .hot }
         if card.profile.companionBadges.contains(.staffPick) { return .curated }
         return nil
     }
@@ -6493,16 +6378,7 @@ private struct RemoteStorySpaceHost: View {
                     return await voiceCache.speak(text, live: true,
                                                   companion: companion, runtime: runtime)
                 }
-                // Ready pre-recorded audio always speaks, even when
-                // the package carries a leftover autoVoice: false from
-                // preview authoring (see effectiveAutoVoice). A
-                // subtitle-only package returns false so the player
-                // holds the line for a readable dwell (tap to
-                // continue) instead of flashing past it.
-                guard episode.effectiveAutoVoice else { return false }
-                return await prepared.speak(text)
-            }, prefetch: { text in
-                await prepared.prefetch(text)
+                return false // Fixed lines use node + option identity below.
             },
             // Visibility only. layout.optionsStyle ("swipe"/"list")
             // is recorded from the package but intentionally does not
@@ -6526,6 +6402,10 @@ private struct RemoteStorySpaceHost: View {
             respectActMusic: true,
             voiceTimeoutSeconds: 60,
             remoteEpisode: true,
+            playFixed: { nodeID, optionID in
+                await prepared.speak(nodeID: nodeID, optionID: optionID)
+            },
+            preparePicture: { nodeID in await prepared.preparePicture(nodeID: nodeID) },
             seriesLink: seriesLink,
             callPresented: $showVoiceCall,
             close: close)
@@ -6874,7 +6754,9 @@ private struct FlagshipSeriesPage: View {
             }
         }
         .task(id: refresh) {
-            if refresh { await directory.load(role: role, account: account) }
+            guard refresh else { return }
+            directory.refreshProgress(role: role, account: account)
+            await directory.load(role: role, account: account)
         }
         .onChange(of: runtime.presentedSpace?.id) { _, id in
             // Do not offer the previous episode while its replacement is loading.
@@ -7273,7 +7155,7 @@ private struct CompanionGridCard: View {
                         .padding(.vertical, 5)
                         .veloraGlass(in: Capsule())
                 } else if let badge = companion.companionBadges.first(where: {
-                    showsLegacyRankingBadges || ($0 != .hot && $0 != .staffPick)
+                    showsLegacyRankingBadges || $0 != .staffPick
                 }) {
                     BadgeChip(badge: badge, style: .compact)
                 }
@@ -7822,8 +7704,6 @@ private struct CharacterDetailScreen: View {
     }
 
     private var actionButtons: some View {
-        // Live hidden until companions can carry their own Live2D models —
-        // today's Live is one standalone host, unrelated to this profile.
         HStack(spacing: 10) {
             Button { onNavigate(.chatconvo) } label: {
                 Label("Start chatting", systemImage: "bubble.left")
@@ -10813,21 +10693,6 @@ private struct ChatListScreen: View {
             HStack(spacing: 13) {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 52, height: 52))
                     .veloraAvatar(size: 56)
-                    .overlay(alignment: .bottomTrailing) {
-                        // AI companions are always reachable — no presence
-                        // backend exists, so the draft's online dot is shown
-                        // for every row.
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(hex: 0x8FE6B8), Color(hex: 0x35B873)],
-                                    startPoint: .top, endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 14, height: 14)
-                            .overlay(Circle().strokeBorder(VeloraRedesign.background, lineWidth: 2.5))
-                            .offset(x: 3, y: 3)
-                    }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(companion.callName)
@@ -11300,10 +11165,6 @@ private struct ChatConvoScreen: View {
                 if allowsChat { energyBalancePill }
             }
             Spacer()
-            // Live entry hidden here on purpose (owner call 2026-07-16): Live
-            // is one standalone anime host unrelated to this companion — it
-            // comes back per-companion once each profile can carry its own
-            // Live2D model. Until then the voice call sits in its slot.
             if allowsChat {
                 Button { showingMemories = true } label: {
                     VeloraHeaderIcon(symbol: "book")
@@ -12384,30 +12245,6 @@ private struct ComposerSendIcon: View {
     }
 }
 
-private struct LiveTextComposer: View {
-    let name: String
-    @Binding var text: String
-    let send: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            ComposerTextField(name: name, text: $text)
-                .onSubmit { if canSend { send() } }
-            if canSend {
-                Button(action: send) { ComposerSendIcon() }
-                    .buttonStyle(VeloraPressButtonStyle())
-                    .accessibilityLabel("Send")
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .modifier(ComposerSurface())
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: canSend)
-    }
-}
-
 // Non-generic on purpose: the generic shape version made the type
 // checker fail to produce a diagnostic at the composer call site
 // (simulator build 2026-12-21). Corner radius covers both the capsule
@@ -12575,988 +12412,9 @@ private struct FigmaChatBubbleShape: Shape {
     }
 }
 
-private struct LiveRoomScreen: View {
-    let companion: CompanionProfile
-    let runtime: VeloraRuntimeState
-    let onNavigate: (VeloraScreen) -> Void
-    let onBack: () -> Void
-    @State private var selectedMood: LiveMood?
-    @State private var activePanel: LivePanel = .mood
-    @State private var liveInput = ""
-    @State private var elapsed = 0
-    @State private var sentGift: LiveGift?
-    @State private var floatingMood: LiveMood?
-    @State private var messages: [LiveMessage] = [
-        LiveMessage(fromUser: false, text: "Hey, you made it! I was hoping you'd show up tonight", emoji: "🌙"),
-        LiveMessage(fromUser: true, text: "Wouldn't miss it."),
-        LiveMessage(fromUser: false, text: "Tell me something — what's been on your mind today?")
-    ]
-
-    private let moods: [LiveMood] = [
-        LiveMood(id: "love", label: "Love", emoji: "💞"),
-        LiveMood(id: "smile", label: "Smile", emoji: "😊"),
-        LiveMood(id: "fire", label: "Fire", emoji: "🔥"),
-        LiveMood(id: "soft", label: "Soft", emoji: "😢"),
-        LiveMood(id: "spark", label: "Spark", emoji: "✨"),
-        LiveMood(id: "night", label: "Night", emoji: "🌙")
-    ]
-    private let gifts: [LiveGift] = [
-        LiveGift(icon: "🍫", name: "Choco", cost: 5),
-        LiveGift(icon: "🌹", name: "Rose", cost: 10),
-        LiveGift(icon: "⭐", name: "Star", cost: 25),
-        LiveGift(icon: "🎵", name: "Song", cost: 30),
-        LiveGift(icon: "💎", name: "Diamond", cost: 100),
-        LiveGift(icon: "🏆", name: "Trophy", cost: 200)
-    ]
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                CompanionImage(companion: companion)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-
-                VStack(spacing: 0) {
-                    liveTopBar
-                    Spacer()
-                    liveFeed
-                    bottomPanel
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height)
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ZStack {
-                VeloraRedesign.ambientBackground
-                VeloraRedesign.ambientTopGlow
-                VeloraRedesign.ambientMidGlow
-            }
-            .ignoresSafeArea()
-        }
-        .onAppear {
-            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-                Task { @MainActor in
-                    elapsed += 1
-                }
-            }
-        }
-        .dismissKeyboardOnTap()
-    }
-
-    private var liveTopBar: some View {
-        HStack {
-            HStack(spacing: 10) {
-                CompanionImage(companion: companion)
-                    .frame(width: 36, height: 36)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(VeloraPalette.primary.opacity(0.70), lineWidth: 2))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(companion.callName)
-                        .font(.system(size: 14, weight: .bold, design: .serif))
-                        .foregroundStyle(.white)
-                    HStack(spacing: 4) {
-                        Image(systemName: "eye")
-                            .font(.system(size: 10))
-                        Text("247 watching")
-                            .font(.system(size: 10))
-                    }
-                    .foregroundStyle(VeloraPalette.muted)
-                }
-            }
-            Spacer()
-            HStack(spacing: 6) {
-                Circle().fill(VeloraPalette.primary).frame(width: 6, height: 6).shadow(color: VeloraPalette.primary, radius: 5)
-                Text("LIVE")
-                    .font(.system(size: 12, weight: .bold))
-                    .tracking(0.8)
-                Text(formatElapsed)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.60))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(VeloraPalette.primary.opacity(0.22), in: Capsule())
-            .overlay(Capsule().stroke(VeloraPalette.primary.opacity(0.55)))
-            Spacer()
-            Button("Leave", action: onBack)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.75))
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(Color.black.opacity(0.45), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.18)))
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var liveFeed: some View {
-        ZStack {
-            VStack(alignment: .leading, spacing: 8) {
-                if let sentGift {
-                    HStack(spacing: 8) {
-                        EmojiText(sentGift.icon, size: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("You sent a \(sentGift.name)!")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                            HStack(spacing: 3) {
-                                Text("\(companion.callName) loves it")
-                                EmojiText("✨", size: 10)
-                            }
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.white.opacity(0.50))
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(VeloraPalette.primary.opacity(0.20), in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(VeloraPalette.primary.opacity(0.45)))
-                }
-
-                VStack(spacing: 6) {
-                    ForEach(messages) { message in
-                        HStack {
-                            if message.fromUser { Spacer() }
-                            HStack(alignment: .lastTextBaseline, spacing: 4) {
-                                Text(message.text)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(message.fromUser ? VeloraRedesign.ctaText : .white)
-                                    .lineSpacing(2)
-                                if let emoji = message.emoji {
-                                    EmojiText(emoji, size: 13)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: 240, alignment: .leading)
-                            .background(
-                                message.fromUser ? AnyShapeStyle(VeloraPalette.primaryGradient) : AnyShapeStyle(Color.white.opacity(0.10)),
-                                in: LiveBubbleShape(fromUser: message.fromUser)
-                            )
-                            .contextMenu {
-                                Button {
-                                    UIPasteboard.general.string = message.text
-                                } label: {
-                                    Label("Copy", systemImage: "doc.on.doc")
-                                }
-                                if message.fromUser {
-                                    Button {
-                                        editLiveMessage(message)
-                                    } label: {
-                                        Label("Edit", systemImage: "pencil")
-                                    }
-                                }
-                                Button(role: .destructive) {
-                                    deleteLiveMessage(message)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                            if !message.fromUser { Spacer() }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-            .frame(maxWidth: .infinity)
-
-            if let floatingMood {
-                EmojiText(floatingMood.emoji, size: 54)
-                    .offset(y: -120)
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
-    }
-
-    private var bottomPanel: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 4) {
-                ForEach(LivePanel.allCases) { panel in
-                    Button {
-                        activePanel = panel
-                    } label: {
-                        HStack(spacing: 6) {
-                            EmojiText(panel.emoji, size: 14)
-                                .opacity(activePanel == panel ? 1 : 0.50)
-                            Text(panel.label)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(activePanel == panel ? .white : Color.white.opacity(0.40))
-                        }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 32)
-                            .background(activePanel == panel ? VeloraPalette.primary : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let selectedMood {
-                    EmojiText(selectedMood.emoji, size: 16)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(VeloraPalette.primary.opacity(0.20), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(VeloraPalette.primary.opacity(0.35)))
-                }
-            }
-            .padding(4)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-
-            if activePanel == .mood {
-                HStack(spacing: 0) {
-                    ForEach(moods) { mood in
-                        Button { handleMood(mood) } label: {
-                            EmojiText(mood.emoji, size: 22)
-                                .frame(width: 44, height: 44)
-                                .background(selectedMood == mood ? VeloraPalette.primary.opacity(0.35) : Color.white.opacity(0.08), in: Circle())
-                                .overlay(Circle().stroke(selectedMood == mood ? VeloraPalette.primary : Color.white.opacity(0.10), lineWidth: 2))
-                        }
-                        .buttonStyle(.plain)
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.horizontal, 2)
-                .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                HStack(spacing: 8) {
-                    ForEach(gifts) { gift in
-                        Button { handleGift(gift) } label: {
-                            VStack(spacing: 2) {
-                                EmojiText(gift.icon, size: 22)
-                                HStack(spacing: 2) {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 8))
-                                        .foregroundStyle(VeloraPalette.cyan)
-                                    Text("\(gift.cost)")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(VeloraPalette.muted)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                IconCircle(systemImage: "sparkles", size: 36)
-                LiveTextComposer(name: companion.callName, text: $liveInput, send: sendMessage)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
-        .frame(maxWidth: .infinity)
-        .background(VeloraPalette.background.opacity(0.95), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.09)).frame(height: 1)
-        }
-    }
-
-    private var formatElapsed: String {
-        let mins = elapsed / 60
-        let secs = elapsed % 60
-        return String(format: "%02d:%02d", mins, secs)
-    }
-
-    private func handleMood(_ mood: LiveMood) {
-        selectedMood = selectedMood == mood ? nil : mood
-        if selectedMood != nil {
-            withAnimation(.easeOut(duration: 0.25)) { floatingMood = mood }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                withAnimation(.easeOut(duration: 0.25)) { floatingMood = nil }
-            }
-        }
-    }
-
-    private func handleGift(_ gift: LiveGift) {
-        Task {
-            // Insufficient Energy raises the out-of-Energy alert; do not
-            // also yank the user to the paywall behind it.
-            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else { return }
-            sentGift = gift
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
-                sentGift = nil
-            }
-        }
-    }
-
-    private func editLiveMessage(_ message: LiveMessage) {
-        guard message.fromUser else { return }
-        liveInput = message.text
-        deleteLiveMessage(message)
-    }
-
-    private func deleteLiveMessage(_ message: LiveMessage) {
-        messages.removeAll { $0.id == message.id }
-    }
-
-    private func sendMessage() {
-        let text = liveInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !runtime.isStreaming else { return }
-        let history = messages.map {
-            FigmaChatMessage(
-                id: FigmaChatMessage.nextId(),
-                fromUser: $0.fromUser,
-                kind: .text($0.text),
-                time: FigmaChatMessage.currentTimeString()
-            )
-        }
-        messages.append(LiveMessage(fromUser: true, text: text))
-        liveInput = ""
-        Task {
-            var reply = ""
-            _ = await runtime.streamReply(companion: companion, messages: history, userText: text) { delta in
-                reply += delta
-                if let last = messages.indices.last, !messages[last].fromUser {
-                    messages[last] = LiveMessage(fromUser: false, text: reply, emoji: selectedMood?.emoji ?? "🌙")
-                } else {
-                    messages.append(LiveMessage(fromUser: false, text: reply, emoji: selectedMood?.emoji ?? "🌙"))
-                }
-            }
-            if reply.isEmpty {
-                messages.append(LiveMessage(fromUser: false, text: runtime.statusMessage ?? "I couldn't reply just now.", emoji: "🌙"))
-            }
-        }
-    }
-}
-
-private enum LivePanel: CaseIterable, Identifiable {
-    case mood
-    case gift
-
-    var id: String { label }
-    var label: String {
-        switch self {
-        case .mood: return "Mood"
-        case .gift: return "Gift"
-        }
-    }
-
-    var emoji: String {
-        switch self {
-        case .mood: return "😊"
-        case .gift: return "🎁"
-        }
-    }
-}
-
-private struct LiveMood: Identifiable, Equatable {
-    let id: String
-    let label: String
-    let emoji: String
-}
-
-private struct LiveGift: Identifiable, Equatable {
-    let icon: String
-    let name: String
-    let cost: Int
-    var id: String { name }
-}
-
-private struct EmojiText: View {
-    let value: String
-    let size: CGFloat
-
-    init(_ value: String, size: CGFloat) {
-        self.value = value
-        self.size = size
-    }
-
-    var body: some View {
-        if let imageName {
-            Image(imageName)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size + 4, height: size + 4)
-        } else {
-            Text(value)
-                .font(.system(size: size))
-                .frame(width: size + 4, height: size + 4)
-        }
-    }
-
-    private var imageName: String? {
-        switch value {
-        case "💞": return "velora_emoji_love"
-        case "😊": return "velora_emoji_smile"
-        case "🔥": return "velora_emoji_fire"
-        case "😢": return "velora_emoji_soft"
-        case "✨": return "velora_emoji_spark"
-        case "🌙": return "velora_emoji_night"
-        case "🌹": return "velora_emoji_rose"
-        case "💎": return "velora_emoji_diamond"
-        case "⭐": return "velora_emoji_star"
-        case "🍫": return "velora_emoji_chocolate"
-        case "🎵": return "velora_emoji_song"
-        case "🏆": return "velora_emoji_trophy"
-        case "🎁": return "velora_emoji_gift"
-        case "💫": return "velora_emoji_dizzy"
-        case "😍": return "velora_emoji_heart_eyes"
-        default: return nil
-        }
-    }
-}
-
-private struct LiveMessage: Identifiable {
-    let id = UUID()
-    let fromUser: Bool
-    let text: String
-    var emoji: String?
-}
-
-private struct LiveBubbleShape: Shape {
-    let fromUser: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let radii = RectangleCornerRadii(
-            topLeading: 16,
-            bottomLeading: fromUser ? 16 : 5,
-            bottomTrailing: fromUser ? 5 : 16,
-            topTrailing: 16
-        )
-        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: rect)
-    }
-}
-
-/// "Live" — a real-time video-call-style conversation: same voice pipeline as
-/// `VoiceCallScreen`, but the companion is a live Live2D character instead of a
-/// static photo, with mouth-sync driven by TTS playback amplitude and expression
-/// driven by the emotion tags the LLM already emits (see `EmotionTags`).
-/// "Live" — everything `VoiceCallScreen` does (auto-connect, auto-greeting, always-on
-/// mic that pauses only for her own voice, barge-in), plus a live Live2D character
-/// with mouth-sync + emotion-driven expression, a text-input fallback, and gifting.
-private struct Live2DRoomScreen: View {
-    let companion: CompanionProfile
-    let runtime: VeloraRuntimeState
-    let onBack: () -> Void
-    /// Lets the out-of-Energy notice open the store without the router
-    /// yanking the user out of a live call on its own.
-    let onNavigate: (VeloraScreen) -> Void
-    let tabBar: VeloraTabBar
-
-    @State private var showOutOfEnergy = false
-    @State private var speechRecognizer = SpeechRecognizer()
-    @State private var messages: [FigmaChatMessage] = []
-    @State private var callActive = false
-    @State private var currentMouthOpen: Float = 0
-    @State private var currentExpression = "calm"
-    @State private var amplitudeTask: Task<Void, Never>?
-    @State private var turnTask: Task<Void, Never>?
-    @State private var isTextInputMode = false
-    @State private var inputText = ""
-    // Gift tray is visible by default (owner decision 2026-07-16); the
-    // gift button in the header collapses/expands it.
-    @State private var showGifts = true
-    @State private var showMicExplanation = false
-    @State private var sentGift: LiveGift?
-    @FocusState private var inputFocused: Bool
-
-    private let gifts: [LiveGift] = [
-        LiveGift(icon: "🍫", name: "Choco", cost: 5),
-        LiveGift(icon: "🌹", name: "Rose", cost: 10),
-        LiveGift(icon: "⭐", name: "Star", cost: 25),
-        LiveGift(icon: "🎵", name: "Song", cost: 30),
-        LiveGift(icon: "💎", name: "Diamond", cost: 100),
-        LiveGift(icon: "🏆", name: "Trophy", cost: 200)
-    ]
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            Live2DCharacterView(
-                modelName: companion.live2DModelName,
-                modelSubdirectory: companion.live2DModelSubdirectory,
-                mouthOpenValue: currentMouthOpen,
-                expression: currentExpression,
-                // No entrance motion: the 14-second login animation left the
-                // first-ever visit sitting on a black screen and the cause was
-                // never pinned down, so the character is shown straight away
-                // instead (owner decision 2026-07-25).
-                initialMotion: "none",
-                onInitialMotionPlayed: {}
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
-
-            // Draft `.live-existing .shade` (fix 2026-12-10 #7): top
-            // scrim for the top bar, clear middle, deep bottom scrim
-            // for the composer/tray — verbatim draft gradient.
-            LinearGradient(
-                stops: [
-                    .init(color: Color(hex: 0x0A0410).opacity(0.50), location: 0.0),
-                    .init(color: .clear, location: 0.26),
-                    .init(color: .clear, location: 0.52),
-                    .init(color: Color(hex: 0x0A0410).opacity(0.92), location: 0.96)
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
-                liveTopBar
-                if speechRecognizer.isListening {
-                    // Unmistakable recording state, same as chat voice input.
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(Color.red)
-                            .frame(width: 9, height: 9)
-                        Text(String(localized: "Listening…"))
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(VeloraRedesign.text)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .veloraGlass(in: Capsule())
-                    .padding(.top, 8)
-                    .accessibilityLabel(Text(String(localized: "Listening…")))
-                }
-                Spacer()
-                if let sentGift {
-                    giftToast(sentGift)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 6)
-                }
-                if let last = messages.last {
-                    voiceMessageRow(last)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
-                if showOutOfEnergy {
-                    OutOfEnergyNotice { onNavigate(.creditsStore) }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
-                }
-                if showGifts {
-                    giftTray
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
-                }
-                composer
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !inputFocused {
-                tabBar
-                    .padding(.top, 8)
-            }
-        }
-        .background {
-            ZStack {
-                VeloraRedesign.ambientBackground
-                VeloraRedesign.ambientTopGlow
-                VeloraRedesign.ambientMidGlow
-            }
-            .ignoresSafeArea()
-        }
-        // Tapping away closes the keyboard here like it does everywhere else
-        // in the app — the Live composer was the one text field that never got
-        // this (owner report 2026-07-28).
-        .dismissKeyboardOnTap()
-        .task(id: companion.id) {
-            messages = runtime.loadChatMessages(for: companion).filter {
-                if case .generatingPhoto = $0.kind { return false }
-                return true
-            }
-            // First call: explain the microphone before any system
-            // permission prompt, same one-time flag as chat voice input
-            // (batch 3 self-check). Cancel leaves the call unstarted.
-            if UserDefaults.standard.bool(forKey: "velora.micUseExplained") {
-                await beginCall()
-            } else {
-                showMicExplanation = true
-            }
-        }
-        .onChange(of: runtime.topUpPromptCount) { _, _ in
-            withAnimation(.easeOut(duration: 0.25)) { showOutOfEnergy = true }
-        }
-        .onDisappear {
-            endCall()
-        }
-        .alert(String(localized: "Use your microphone?"), isPresented: $showMicExplanation) {
-            Button(String(localized: "Continue")) {
-                UserDefaults.standard.set(true, forKey: "velora.micUseExplained")
-                Task { await beginCall() }
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {}
-        } message: {
-            Text(String(localized: "Velora listens through your microphone during the call so she can hear you. Listening stops when you end the call or mute."))
-        }
-    }
-
-    private var liveTopBar: some View {
-        HStack(spacing: 12) {
-            VeloraBackButton(action: onBack)
-            // No photo avatar here on purpose: the Live room is a pure
-            // Live2D/anime experience — mixing a photoreal portrait into it
-            // reads as two different products (owner call, 2026-07-16).
-            VStack(alignment: .leading, spacing: 2) {
-                Text(companion.callName)
-                    .font(.system(size: 15, weight: .bold, design: .serif))
-                    .foregroundStyle(VeloraRedesign.text)
-                Text(callActive ? "Live" : "Connecting...")
-                    .font(.system(size: 11))
-                    .foregroundStyle(callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
-            }
-            Spacer()
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { showGifts.toggle() }
-            } label: {
-                VeloraHeaderIcon(symbol: "gift.fill", tint: showGifts ? VeloraRedesign.rose : VeloraRedesign.text)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Gifts")
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    private func voiceMessageRow(_ message: FigmaChatMessage) -> some View {
-        HStack {
-            if message.fromUser { Spacer() }
-            Text(message.textContent)
-                .font(VeloraRedesign.sans(14.5, message.fromUser ? .semibold : .regular))
-                .lineSpacing(4)
-                .foregroundStyle(message.fromUser ? VeloraChatBubbleSurface.userText : VeloraRedesign.text)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(VeloraChatBubbleSurface(fromUser: message.fromUser))
-                .frame(maxWidth: 260, alignment: message.fromUser ? .trailing : .leading)
-            if !message.fromUser { Spacer() }
-        }
-    }
-
-    private func giftToast(_ gift: LiveGift) -> some View {
-        HStack(spacing: 8) {
-            EmojiText(gift.icon, size: 20)
-            Text("You sent a \(gift.name)! \(companion.callName) loves it ✨")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(VeloraRedesign.text)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        // Deep translucent panel (fix 2026-12-10 #7): draft live glass
-        // rgba(24,10,34,.52) instead of milky ultraThinMaterial.
-        .veloraPanel(in: RoundedRectangle(cornerRadius: 16, style: .continuous), top: Color(hex: 0x180A22).opacity(0.52), bottom: Color(hex: 0x180A22).opacity(0.52))
-        .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
-    }
-
-    private var giftTray: some View {
-        HStack(spacing: 8) {
-            ForEach(gifts) { gift in
-                Button { sendGift(gift) } label: {
-                    VStack(spacing: 2) {
-                        EmojiText(gift.icon, size: 20)
-                        HStack(spacing: 2) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 8))
-                                .foregroundStyle(VeloraPalette.cyan)
-                            Text("\(gift.cost)")
-                                .font(.system(size: 9))
-                                .foregroundStyle(VeloraRedesign.textMuted)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    // Deep translucent panel (fix 2026-12-10 #7): draft
-                    // live glass rgba(24,10,34,.52), not milky glass.
-                    .veloraPanel(in: RoundedRectangle(cornerRadius: 12, style: .continuous), top: Color(hex: 0x180A22).opacity(0.52), bottom: Color(hex: 0x180A22).opacity(0.52))
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.30), radius: 12, x: 0, y: 4)
-                }
-                .buttonStyle(VeloraPressButtonStyle())
-            }
-        }
-    }
-
-    /// Tap the transcript to switch to typing (mic pauses); send or tap the mic
-    /// icon to switch back (mic resumes) — voice and text are never both live.
-    /// Match the chat field height and keep the separate call control.
-    private var composer: some View {
-        HStack(spacing: 8) {
-            if isTextInputMode {
-                LiveTextComposer(name: companion.callName, text: $inputText, send: sendTyped)
-                    .focused($inputFocused)
-            } else {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(speechRecognizer.isListening ? Color.red
-                              : callActive ? VeloraRedesign.rose : VeloraRedesign.textMuted)
-                        .frame(width: 7, height: 7)
-                    // Nothing recognised while she speaks is shown: the echo
-                    // filter only rules on a finished utterance, so leaked
-                    // fragments of her own line surfaced here first and were
-                    // wiped a second later — it read as "my words got sent and
-                    // then vanished" (owner report 2026-07-27). The Call screen
-                    // already suppressed this; the Live composer did not.
-                    Text(speechRecognizer.isTTSPlaying || speechRecognizer.transcript.isEmpty
-                         ? String(localized: "Listening…")
-                         : speechRecognizer.transcript)
-                        .font(.system(size: 13))
-                        .foregroundStyle(VeloraRedesign.text)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 44)
-                .modifier(VeloraControlGlass(cornerRadius: 22))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    isTextInputMode = true
-                    speechRecognizer.pauseListening()
-                    inputFocused = true
-                }
-            }
-
-            Button(action: endAndBack) {
-                Image(systemName: "phone.down.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(VeloraPalette.destructive, in: Circle())
-                    .overlay(Circle().stroke(VeloraRedesign.glassRim, lineWidth: 1))
-                    .shadow(color: VeloraRedesign.shadowViolet.opacity(0.45), radius: 10, x: 0, y: 4)
-            }
-            .buttonStyle(VeloraPressButtonStyle())
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, inputFocused ? 8 : 18)
-        // No band background (owner 2026-12-12, same fix as chat): only
-        // the input panel itself is dark translucent.
-    }
-
-    private func sendGift(_ gift: LiveGift) {
-        Task {
-            guard await runtime.consumeCoinsIfNeeded(cost: gift.cost) else { return }
-            withAnimation { sentGift = gift }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
-                sentGift = nil
-            }
-            // The paid moment: she must acknowledge the gift immediately, in
-            // character — cut off whatever she was saying and react.
-            turnTask?.cancel()
-            amplitudeTask?.cancel()
-            currentMouthOpen = 0
-            runtime.stopSpeaking()
-            speechRecognizer.stopBargeInMonitor()
-            speechRecognizer.isTTSPlaying = false
-            turnTask = Task { await speakGiftReaction(gift) }
-        }
-    }
-
-    @MainActor
-    private func speakGiftReaction(_ gift: LiveGift) async {
-        let account = AccountLocalCache.accountID
-        speechRecognizer.pauseListening()
-        let assistantId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
-        let priorMessages = messages.filter { $0.syncIncomplete != true }
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
-                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
-
-        var reply = ""
-        let ok = await runtime.streamGiftReaction(
-            companion: companion,
-            messages: priorMessages,
-            giftName: gift.name,
-            giftCost: gift.cost
-        ) { delta in
-            reply += delta
-            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                    companion: companion, account: account)
-        }
-        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-        if ok, !reply.isEmpty {
-            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                    companion: companion, account: account, completed: true)
-            await speakAloud(reply)
-        } else {
-            messages.removeAll { $0.id == assistantId }
-        }
-        if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
-    }
-
-    private func sendTyped() {
-        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        inputText = ""
-        isTextInputMode = false
-        turnTask = Task { await handleUtterance(text) }
-    }
-
-    private func beginCall() async {
-        let allowed = await speechRecognizer.requestPermissions()
-        guard allowed else { return }
-        // Stale global status (e.g. "Restore failed" from Settings) must
-        // not leak into the call UI (owner bug 2026-07-17).
-        runtime.statusMessage = nil
-        CallAudioSession.begin()
-        speechRecognizer.continuousMode = true
-        speechRecognizer.onUtteranceComplete = { text in
-            turnTask = Task { await handleUtterance(text) }
-        }
-        speechRecognizer.onBargeIn = { handleBargeIn() }
-        speechRecognizer.setListeningEnabled(true)
-        // Start the engine NOW so the one-time voice-processing volume dip
-        // happens at connect, not during her first line.
-        speechRecognizer.startListening()
-        callActive = true
-        turnTask = Task { await speakOpening() }
-    }
-
-    private func endCall() {
-        turnTask?.cancel()
-        amplitudeTask?.cancel()
-        runtime.stopSpeaking()
-        speechRecognizer.continuousMode = false
-        speechRecognizer.setListeningEnabled(false)
-        speechRecognizer.stopListening()
-        speechRecognizer.stopBargeInMonitor()
-        currentMouthOpen = 0
-        callActive = false
-        CallAudioSession.end()
-    }
-
-    private func endAndBack() {
-        endCall()
-        onBack()
-    }
-
-    private func handleBargeIn() {
-        turnTask?.cancel()
-        amplitudeTask?.cancel()
-        currentMouthOpen = 0
-        runtime.stopSpeaking()
-        speechRecognizer.stopBargeInMonitor()
-        speechRecognizer.isTTSPlaying = false
-        withAnimation(.easeInOut(duration: 0.2)) { currentExpression = "surprised" }
-        Task {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-            if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
-        }
-    }
-
-    @MainActor
-    private func speakOpening() async {
-        let account = AccountLocalCache.accountID
-        let assistantId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
-        let priorMessages = messages.filter { $0.syncIncomplete != true }
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
-                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
-
-        var reply = ""
-        let ok = await runtime.streamOpening(companion: companion, messages: priorMessages) { delta in
-            reply += delta
-            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                    companion: companion, account: account)
-        }
-        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-        if ok, !reply.isEmpty {
-            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                    companion: companion, account: account, completed: true)
-            await speakAloud(reply, userInitiated: false)
-        } else {
-            messages.removeAll { $0.id == assistantId }
-        }
-        if callActive, !isTextInputMode { speechRecognizer.resumeListening() }
-    }
-
-    @MainActor
-    private func handleUtterance(_ text: String) async {
-        guard !runtime.isStreaming else { return }
-        let account = AccountLocalCache.accountID
-        // No pauseListening here — the mic stays open through the whole turn
-        // (thinking + speaking); AEC handles the echo.
-
-        let previousMessages = messages.filter { $0.syncIncomplete != true }
-        let userId = max(FigmaChatMessage.nextId(), (messages.last?.id ?? 0) + 1)
-        let assistantId = userId + 1
-        messages.append(FigmaChatMessage(id: userId, fromUser: true, kind: .text(text), time: FigmaChatMessage.currentTimeString()))
-        runtime.saveChatMessages(messages.filter { $0.syncIncomplete != true }, for: companion, expectedAccount: .some(account))
-        messages.append(FigmaChatMessage(id: assistantId, fromUser: false, kind: .text(""),
-                                         time: FigmaChatMessage.currentTimeString(), syncIncomplete: true))
-
-        var reply = ""
-        let delivered = await runtime.streamReply(
-            companion: companion, messages: previousMessages, userText: text, requireDone: true
-        ) { delta in
-            reply += delta
-            runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                    companion: companion, account: account)
-        }
-        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-        let completed = delivered && !reply.isEmpty
-        if reply.isEmpty { reply = runtime.statusMessage ?? "I couldn't reply just now." }
-        runtime.updateCallReply(&messages, id: assistantId, text: EmotionTags.strip(reply),
-                                companion: companion, account: account, completed: completed)
-        await speakAloud(reply)
-        if callActive, !isTextInputMode {
-            speechRecognizer.resumeListening()
-        }
-    }
-
-    /// Plays `rawReply` (still carrying emotion tags) aloud: switches the Live2D
-    /// expression, mouth-syncs to the live TTS amplitude, and keeps barge-in armed.
-    @MainActor
-    private func speakAloud(_ rawReply: String, userInitiated: Bool = true) async {
-        // Photo request in a call: generate in the background — it lands
-        // in the chat thread, and she can mention it naturally.
-        if let photoDescription = PhotoTag.extract(from: rawReply).description {
-            Task { await runtime.generateChatPhotoDetached(for: companion, description: photoDescription) }
-        }
-        let (spokenText, emotion) = EmotionTags.extractLast(from: rawReply)
-        withAnimation(.easeInOut(duration: 0.3)) {
-            currentExpression = emotion ?? "calm"
-        }
-
-        // Nothing left to say once tags are stripped (e.g. the reply was just a
-        // bare "[happy]") — skip TTS entirely rather than sending empty text.
-        guard !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-
-        // Mic stays OPEN during playback (owner decision 2026-07-17): the
-        // voiceChat session's AEC subtracts her voice from the mic feed, and
-        // the recognizer's echo-text filter drops any leakage. No more
-        // pause → 700ms tail → engine restart, so the user can speak the
-        // moment she finishes (or interrupt mid-sentence).
-        speechRecognizer.currentSpokenText = spokenText
-        speechRecognizer.isTTSPlaying = true
-        amplitudeTask?.cancel()
-        amplitudeTask = Task { @MainActor in
-            var audioStarted = false
-            while !Task.isCancelled {
-                let amplitude = runtime.ttsAmplitude
-                // First non-zero sample = her voice is actually out of the
-                // speaker. Starts the barge-in protection window; isTTSPlaying
-                // is set before synthesis and would open the window seconds
-                // too early to protect anything.
-                if !audioStarted, amplitude > 0 {
-                    audioStarted = true
-                    speechRecognizer.noteTTSAudioStarted()
-                }
-                currentMouthOpen = amplitude
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-        }
-        await runtime.speak(spokenText, companion: companion, userInitiated: userInitiated)
-        amplitudeTask?.cancel()
-        currentMouthOpen = 0
-        speechRecognizer.isTTSPlaying = false
-        // currentSpokenText is intentionally KEPT: echo often gets
-        // transcribed during playback but silence-fires seconds later —
-        // the recognizer clears it once real user speech is accepted.
-    }
-}
-
 /// "Call" — pure voice, no visual, no text input: opens already connected (no
 /// "Start" button), the companion speaks first, then the mic just stays open the
 /// whole time, only pausing itself while she's talking so it doesn't hear itself.
-/// Same live pipeline as `Live2DRoomScreen` below, minus the Live2D/text/gifts.
 private struct VoiceCallScreen: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
@@ -13933,7 +12791,7 @@ private struct VoiceCallScreen: View {
         await runtime.speak(spokenText, companion: companion, userInitiated: userInitiated)
         audioStartWatcher.cancel()
         speechRecognizer.isTTSPlaying = false
-        // currentSpokenText intentionally kept — see Live2D speakAloud note.
+        // currentSpokenText intentionally kept — suppress delayed microphone echoes.
     }
 }
 
@@ -15812,6 +14670,9 @@ private struct NotificationsScreen: View {
                     notificationToggleRow
                 }
                 sheMessagesFirstRow
+                if sheMessagesFirst == true, auth.isLoggedIn {
+                    ProactivePhoneAlertSetting()
+                }
                 if let sheMessagesFirstError {
                     Text(sheMessagesFirstError)
                         .font(.system(size: 12))
@@ -16051,6 +14912,36 @@ private struct ProactiveIntroduction: View {
     }
 }
 
+/// Account consent is separate from both the inbox and iOS notification permission.
+private struct ProactivePhoneAlertSetting: View {
+    @State private var store = ProactivePreferencesStore.shared
+
+    var body: some View {
+        if let preferences = store.preferences, preferences.supportsMultipleCompanions,
+           let account = store.account, account == BackendAuth.sessionUserID {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Phone notifications for proactive messages", isOn: Binding(
+                    get: { preferences.mobileAlertsEnabled },
+                    set: { enabled in
+                        Task {
+                            guard await store.save(.setMobileAlerts(enabled), expectedAccount: account),
+                                  enabled, account == BackendAuth.sessionUserID,
+                                  store.preferences?.mobileAlertsEnabled == true,
+                                  PushMasterSwitch.isOn else { return }
+                            await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                        }
+                    }))
+                    .disabled(store.isSaving)
+                ProactiveDeliveryStatus(showSuccess: false)
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
 private struct ProactiveAlertOptIn: View {
     let companionID: String
     @State private var store = ProactivePreferencesStore.shared
@@ -16155,6 +15046,9 @@ private struct AccountSettingsScreen: View {
                     notificationToggleRow
                 }
                 sheMessagesFirstRow
+                if sheMessagesFirst == true, auth.isLoggedIn {
+                    ProactivePhoneAlertSetting()
+                }
                 if let sheMessagesFirstError {
                     Text(sheMessagesFirstError)
                         .font(.system(size: 12))

@@ -1339,6 +1339,40 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
         updatedAt = now
     }
 
+    /// Keep the original input to the app's deterministic UUID derivation.
+    public static func memorySeed(account: String, role: FlagshipRole, episodeId: String,
+                                  version: Int, purpose: String) -> String {
+        "velora:space-episode:\(role.rawValue):\(episodeId):v\(version):\(purpose):\(account.lowercased())"
+    }
+
+    /// Before sign-in the progress is under guest. On a later repair it is
+    /// already under target. Rebuild both IDs without fetching the catalogue.
+    public static func guestMemorySeeds(guest: String, target: String,
+                                        defaults: UserDefaults) -> [String: String] {
+        guard guest != target, !target.isEmpty else { return [:] }
+        var seeds: [String: String] = [:]
+        for account in [guest, target] {
+            let prefix = "velora.account.\(escaped(account)).spaceEpisode.progress."
+            for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(prefix) {
+                guard let data = value as? Data,
+                      let progress = try? JSONDecoder().decode(Self.self, from: data),
+                      let role = FlagshipRole(rawValue: progress.role.lowercased())
+                        ?? FlagshipRole(catalogID: progress.role),
+                      key == storageKey(account: account, role: role, episodeId: progress.episodeId,
+                                        version: progress.version) else { continue }
+                let legacy = progress.choices.map { "choice.\($0.nodeId).\($0.optionId)" }
+                for purpose in ["choiceSubject", "date"] + legacy {
+                    func seed(_ owner: String) -> String {
+                        memorySeed(account: owner, role: role, episodeId: progress.episodeId,
+                                   version: progress.version, purpose: purpose)
+                    }
+                    seeds[seed(guest)] = seed(target)
+                }
+            }
+        }
+        return seeds
+    }
+
     public static func storageKey(account: String, role: FlagshipRole,
                                   episodeId: String, version: Int) -> String {
         "velora.account.\(escaped(account)).spaceEpisode.progress.\(role.rawValue).\(escaped(episodeId)).v\(version)"
@@ -1581,5 +1615,22 @@ public enum SpacePresentationRoute: Equatable, Sendable {
 
     public static func shouldClose(currentID: UUID?, closingID: UUID) -> Bool {
         currentID == closingID
+    }
+}
+
+extension SpaceEpisode {
+    /// Two nodes can share the same subtitle. Never resolve a reply by
+    /// looking up its text, or play the prompt for an unvoiced reply.
+    public func playbackAssets(nodeID: String, optionID: String?) -> [Asset] {
+        guard let node = node(nodeID) else { return [] }
+        let ids: [String?]
+        if let optionID {
+            guard let option = node.options.first(where: { $0.id == optionID }) else { return [] }
+            ids = [option.reply?.audioAssetId]
+        } else {
+            ids = node.lines.map(\.audioAssetId)
+        }
+        let clips = ids.compactMap { asset($0) }.filter { $0.kind == "voice" }
+        return clips.count == ids.count ? clips : []
     }
 }

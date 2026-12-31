@@ -482,7 +482,7 @@ final class AppleAuthManager {
     // Includes retired seeds (nyx, celeste) and the Live host (ivy) so stale
     // server data can never restore any official id as a user-created profile.
     private static let officialIds = Set(CompanionProfile.officialDiscover.map(\.id))
-        .union(["nyx", "celeste", CompanionProfile.liveHost.id])
+        .union(["nyx", "celeste", CompanionProfile.retiredHostID])
 
     private func restoreCompanions(_ companions: [RestoredCompanion]) -> Int {
         // pub- ids are catalog characters, including Odette and Emmeline.

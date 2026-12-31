@@ -60,6 +60,38 @@ final class SpaceSeriesTests: XCTestCase {
         }
     }
 
+    func testCarouselFollowsEachRoleThroughSixPublishedStoriesWithoutLooping() throws {
+        let paths: [(FlagshipRole, [String])] = [
+            (.vivienne, ["key", "monday", "vinyl", "blackout", "scent", "train"]),
+            (.sua, ["bunny", "row-seven", "jellies", "fourth", "laundry", "radio"]),
+            (.odette, ["clay", "skates", "mitts", "dance", "fog", "pancakes"])
+        ]
+        for (role, names) in paths {
+            let ids = names.map { role.rawValue + "-" + $0 }
+            let list = try ids.enumerated().map { try item($1, 6 - $0, role: role.rawValue) }
+            var line = SpaceRelationship()
+            var done = Set<String>()
+            func recommended() -> String? {
+                SpaceSeries(role: role, openingFinished: line.firstFinished != nil,
+                            line: line, published: list.reversed()) {
+                    done.contains($0.episodeId) ? .finished : .unread
+                }.next()?.summary.episodeId
+            }
+            XCTAssertNil(recommended())
+            _ = line.finishOpening(at: .now)
+            for id in ids {
+                XCTAssertEqual(recommended(), id)
+                XCTAssertEqual(recommended(), id, "Viewing a banner cannot consume it")
+                if let chapter = SpaceRelationship.Chapter(role: role, episodeID: id) {
+                    _ = line.didOpen(chapter)
+                    _ = line.complete(chapter, memoryID: nil)
+                }
+                done.insert(id)
+            }
+            XCTAssertNil(recommended())
+        }
+    }
+
     func testResumeLatestInProgressAndIgnoreCurrentEpisode() throws {
         let items = try [item("a"), item("b", 2), item("c", 3)]
         let shelf = SpaceSeries(role: .vivienne, openingFinished: true, line: .init(), published: items) {
