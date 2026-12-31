@@ -184,14 +184,24 @@ final class PreparedRemoteEpisode {
         return prepared
     }
 
-    private func fetch(_ asset: SpaceEpisode.Asset) async -> URL? {
+    private func fetch(_ asset: SpaceEpisode.Asset, forPlayback: Bool = false) async -> URL? {
         guard !Task.isCancelled else { return nil }
-        if let task = downloads[asset.id] { return await task.value }
-        let task = Task { [episode] in
+        let existing = downloads[asset.id]
+        let task = existing ?? Task { [episode] in
             try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
         }
         downloads[asset.id] = task
-        defer { downloads[asset.id] = nil }
+        defer { if existing == nil { downloads[asset.id] = nil } }
+        // A voice timeout must also stop a joined transfer or the player
+        // could stay locked waiting for the next download attempt.
+        // Cancelling picture warmup, however, must leave the scene loading.
+        if forPlayback {
+            return await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        }
         return await task.value
     }
 
@@ -236,7 +246,7 @@ final class PreparedRemoteEpisode {
         var urls: [URL] = []
         for asset in assets {
             if Task.isCancelled { return false }
-            guard let file = await fetch(asset), !Task.isCancelled else { return false }
+            guard let file = await fetch(asset, forPlayback: true), !Task.isCancelled else { return false }
             urls.append(file)
         }
         return await player.play(urls)
