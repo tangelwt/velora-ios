@@ -63,7 +63,7 @@ final class SpaceSeriesTests: XCTestCase {
     func testCarouselFollowsEachRoleThroughSixPublishedStoriesWithoutLooping() throws {
         let paths: [(FlagshipRole, [String])] = [
             (.vivienne, ["key", "monday", "vinyl", "blackout", "scent", "train"]),
-            (.sua, ["fourth", "row-seven", "jellies", "bunny", "laundry", "radio"]),
+            (.sua, ["bunny", "row-seven", "jellies", "fourth", "laundry", "radio"]),
             (.odette, ["clay", "skates", "mitts", "dance", "fog", "pancakes"])
         ]
         for (role, names) in paths {

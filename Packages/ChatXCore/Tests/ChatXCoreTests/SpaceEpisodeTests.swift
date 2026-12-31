@@ -194,8 +194,12 @@ final class SpaceEpisodeTests: XCTestCase {
         // The fixture declares a ready clip but omits its asset. Do not substitute the prompt.
         XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").isEmpty)
         let payload = String(decoding: detailData(), as: UTF8.self)
-            .replacingOccurrences(of: "voice-arrival-line", with: "voice-arrival-opt-1")
+            .replacingOccurrences(of: "Reply arrival-opt-1", with: "You came.")
+            .replacingOccurrences(of: "回复 arrival-opt-1", with: "你来了。")
+            .replacingOccurrences(of: #""assets":["#, with:
+                #""assets":[{"id":"voice-arrival-opt-1","kind":"voice","fileName":"reply.mp3","contentType":"audio/mpeg"},"#)
         let withReply = try XCTUnwrap(SpaceEpisode.decodePlayable(Data(payload.utf8)))
+        XCTAssertEqual(withReply.playbackAssets(nodeID: "arrival", optionID: nil).map(\.id), ["voice-arrival-line"])
         XCTAssertEqual(withReply.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").map(\.id), ["voice-arrival-opt-1"])
         XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-2").isEmpty)
         XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "left-opt-1").isEmpty)
