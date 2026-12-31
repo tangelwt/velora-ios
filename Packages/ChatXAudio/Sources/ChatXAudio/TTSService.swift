@@ -158,7 +158,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
     // MARK: - Public API
 
     /// Synthesize text through Velora Gateway when configured.
-    public func synthesize(text: String) async throws -> Data {
+    public func synthesize(text: String, voiceType: String? = nil) async throws -> Data {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw TTSError.emptyText }
         let stripped = trimmed.filter { !$0.isPunctuation && $0 != "…" }
@@ -166,6 +166,8 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
 
         let reqId = UUID().uuidString
 
+        // Capture the voice for this request without mutating shared playback settings.
+        let voiceID = Self.resolveVoiceId(voiceType ?? config.voiceType)
         let body: [String: Any]
         switch config.transport {
         case .backend:
@@ -173,7 +175,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
                 "provider": config.backendProvider,
                 "model": config.backendModel,
                 "text": trimmed,
-                "voice": Self.resolveVoiceId(config.voiceType),
+                "voice": voiceID,
                 "speed": config.speedRatio,
                 "format": config.encoding,
                 "sample_rate": 24000,
@@ -200,7 +202,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
         }
 
-        Self.log("请求: \"\(trimmed.prefix(30))\" voice=\(config.voiceType) endpoint=\(config.endpointDescription)")
+        Self.log("请求: \"\(trimmed.prefix(30))\" voice=\(voiceID) endpoint=\(config.endpointDescription)")
 
         let (data, response) = try await session.data(for: request)
 

@@ -41,8 +41,6 @@ struct SharedStoryView: View {
     /// selectedStay still follows the stay option, but the package's
     /// ending lines, place and background stay as published.
     var usesBundledStayEnding = true
-    /// `nil` keeps the built-in ending suggestions, `[]` hides them.
-    var endingSuggestions: [String]? = nil
     /// Per-option tone tags from the package, keyed by "nodeId/optionId".
     var optionTags: [String: String] = [:]
     /// Music reference for remote episodes; `respectActMusic` stops the
@@ -60,7 +58,6 @@ struct SharedStoryView: View {
     var preparePicture: (@MainActor (String) async -> Void)? = nil
     var seriesLink: SpaceSeriesLink? = nil
     @State private var directory = SpaceDirectory()
-    @State private var endingSaved = false
     @Binding var callPresented: Bool
 
     let close: () -> Void
@@ -74,6 +71,7 @@ struct SharedStoryView: View {
     /// replaced (not appended to) by her reply when it arrives.
     @State private var shownLines: [String] = []
     @State private var ready = false
+    @State private var finishedEndingID: String?
     @State private var draft = ""
     @State private var pending: StoryLine?
     @State private var notice: String?
@@ -90,7 +88,6 @@ struct SharedStoryView: View {
     /// Resumed by a tap on the card (or the dwell timeout) so a
     /// silent subtitle can be read, then dismissed early.
     @State private var dwellContinuation: CheckedContinuation<Void, Never>?
-    @State private var freeRound = 0
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let confirmHaptic = UIImpactFeedbackGenerator(style: .light)
     @FocusState private var focused: Bool
@@ -174,15 +171,21 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if endingSaved && ready && !speaking, let link = seriesLink {
-                endingNavigation(link)
-            }
-            if showsOptions {
+            if showsOptions && !node.playerOptions.isEmpty {
                 choices
                     .opacity(ready && !stepping ? 1 : 0)
                     .accessibilityHidden(!ready || stepping)
                     .allowsHitTesting(canReply)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let ending = node.endingNotice {
+                // Reserve the line during playback so the portrait stays still.
+                Text(ending.text(chinese: zh))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .opacity(finishedEndingID == node.id ? 1 : 0)
+                    .accessibilityHidden(finishedEndingID != node.id)
+                    .accessibilityIdentifier(role.screenID + ".episodeEnded")
             }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
@@ -232,11 +235,6 @@ struct SharedStoryView: View {
             defer { picked = nil }
             await advance(option)
         }
-        .task(id: endingSaved) {
-            if endingSaved, let link = seriesLink {
-                await directory.load(role: role, account: link.account)
-            }
-        }
         .task(id: act.storyID) {
             // Remote packages already prefetch verified files by asset ID.
             if !remoteEpisode { await prefetchFixedVoices() }
@@ -255,35 +253,6 @@ struct SharedStoryView: View {
             if !presented, phase == .active { startMedia() }
         }
         .onDisappear { media.stop(); resumeDwell() }
-    }
-
-    // Navigation across episodes always requires a tap. Saving a completion
-    // only changes the recommendation on the companion carousel.
-    private func endingNavigation(_ link: SpaceSeriesLink) -> some View {
-        let next = directory.shelf?.next(excluding: link.current)
-        return Button {
-            focused = false
-            if let next, AccountLocalCache.isStillCurrent(link.account) {
-                link.select(next.summary)
-            } else {
-                directory.showing = true
-            }
-        } label: {
-            HStack {
-                Image(systemName: "list.bullet.rectangle")
-                Text(next.map { (zh ? "下一篇 · " : "Next · ") + $0.summary.title.text(chinese: zh) }
-                     ?? (zh ? "故事目录 · 持续更新" : "Stories · Ongoing"))
-                    .lineLimit(1).minimumScaleFactor(0.82)
-                Spacer()
-                Image(systemName: "chevron.forward")
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(minHeight: 44)
-            .modifier(VeloraControlGlass(cornerRadius: 18))
-        }
-        .buttonStyle(.plain)
-        .disabled(!canReply)
-        .accessibilityIdentifier(role.screenID + ".ending.stories")
     }
 
     private func startMedia() {
@@ -352,7 +321,7 @@ struct SharedStoryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Spacer(minLength: 0)
                 HStack {
-                    Text(role == .sua ? act.title.text(chinese: zh) : role.rawValue.capitalized)
+                    Text(role.spaceSpeakerName)
                         .font(.title3.weight(.semibold))
                     Spacer()
                     Text(speaking ? (zh ? "她在说" : "Speaking") : (zh ? "在场" : "Here"))
@@ -406,15 +375,9 @@ struct SharedStoryView: View {
         ready && presentation != nil && pending == nil && !stepping && !speaking && picked == nil
     }
 
-    @ViewBuilder
     private var choices: some View {
-        let items: [Node.Choice] = if node.stage == .ending, let endingSuggestions {
-            endingSuggestions.map(Node.Choice.suggestion)
-        } else {
-            node.choices(chinese: zh, round: freeRound)
-        }
-        if !items.isEmpty {
-        VStack(spacing: 4) {
+        let items = node.playerOptions
+        return VStack(spacing: 4) {
             Text(zh ? "← 左右滑换答案 →" : "← Swipe to change answer →")
                 .font(.caption2).foregroundStyle(.white.opacity(0.65))
             ScrollView(.horizontal) {
@@ -443,14 +406,13 @@ struct SharedStoryView: View {
             }
         }
         .buttonStyle(.plain)
-        }
     }
 
     /// Every question sways its options twice so it is obvious they can
     /// be swiped sideways. Reduce Motion keeps the static hint text only.
     private func swayHint() async {
         swayOffset = 0
-        guard showsOptions, !reduced else { return }
+        guard showsOptions, !node.playerOptions.isEmpty, !reduced else { return }
         do {
             try await Task.sleep(for: .milliseconds(450))
             for _ in 0..<2 {
@@ -468,23 +430,13 @@ struct SharedStoryView: View {
     private func tapSound() { if sfxEnabled { media.playTap() } }
     private func choiceSound() { if sfxEnabled { media.playChoice() } }
 
-    @ViewBuilder
-    private func choiceButton(_ choice: Node.Choice, index: Int) -> some View {
-        switch choice {
-        case .scripted(let option):
-            optionRow(tag: optionTags[node.id + "/" + option.id] ?? optionTags[option.id] ?? toneTag(index),
-                      text: option.text.text(chinese: zh)) {
-                confirmHaptic.impactOccurred()
-                if canReply { picked = option }
-            }
-            .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
-        case .suggestion(let text):
-            optionRow(tag: toneTag(index), text: text) {
-                confirmHaptic.impactOccurred()
-                send(text, suggestion: true)
-            }
-            .accessibilityIdentifier(role.screenID + ".suggestion.\(index)")
+    private func choiceButton(_ option: Option, index: Int) -> some View {
+        optionRow(tag: optionTags[node.id + "/" + option.id] ?? optionTags[option.id] ?? toneTag(index),
+                  text: option.text.text(chinese: zh)) {
+            confirmHaptic.impactOccurred()
+            if canReply { picked = option }
         }
+        .accessibilityIdentifier(role.screenID + "." + node.id + "." + option.id)
     }
 
     private func optionRow(tag: String, text: String, action: @escaping () -> Void) -> some View {
@@ -523,7 +475,7 @@ struct SharedStoryView: View {
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
                     .accessibilityIdentifier(role.screenID + ".composer")
                     .disabled(pending != nil || stepping)
-                Button { send(trimmed, suggestion: false) } label: {
+                Button { send(trimmed) } label: {
                     if pending != nil {
                         ProgressView().tint(.white).frame(width: 44, height: 44)
                     } else {
@@ -546,7 +498,7 @@ struct SharedStoryView: View {
     /// open the next question. The space stays open at the ending.
     private func advance(_ option: Option) async {
         guard ready, !stepping, !speaking, pending == nil, presentation != nil,
-              node.options.contains(where: { $0.id == option.id }),
+              node.playerOptions.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
         stepping = true
         choiceSound()
@@ -616,7 +568,6 @@ struct SharedStoryView: View {
         if scene.stage == .ending {
             do {
                 try advanceScene(scene, zh)
-                endingSaved = true
             }
             catch {
                 notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
@@ -630,18 +581,15 @@ struct SharedStoryView: View {
         if let spoken = special?.joined(separator: "\n") ?? lines.last {
             await voice(spoken, sceneID: scene.id, live: false)
         }
+        if scene.stage == .ending, node.id == scene.id {
+            withAnimation(animation) { finishedEndingID = scene.id }
+        }
     }
 
-    private func send(_ text: String, suggestion: Bool) {
-        guard canReply, !text.isEmpty else { return }
-        if suggestion {
-            choiceSound()
-            freeRound += 1
-            choiceIndex = 0
-        } else {
-            tapSound()
-            draft = ""
-        }
+    private func send(_ text: String) {
+        guard showsComposer, canReply, !text.isEmpty else { return }
+        tapSound()
+        draft = ""
         notice = nil
         focused = false
         let line = StoryLine(user: true, text: text)
@@ -655,6 +603,7 @@ struct SharedStoryView: View {
         // Clearing pending cancels the view task. Keep it until playback
         // finishes and do not replay a cancelled request after a call.
         defer { if pending?.id == sent.id { pending = nil } }
+        guard showsComposer, !Task.isCancelled else { return }
         let raw = await replyWithTimeout(sent.text, history)
         guard pending?.id == sent.id, node.id == sceneID else { return }
         let parsed = StoryShot.parse(raw ?? "")

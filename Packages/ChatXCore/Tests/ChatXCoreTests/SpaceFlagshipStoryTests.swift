@@ -114,18 +114,27 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         }
     }
 
-    func testSpaceAlwaysOffersThreeRepliesIncludingCompletedSaves() throws {
+    func testStoryCardAndLiveVoiceUseTheSameFlagshipIdentity() {
+        let cast: [(FlagshipRole, String, String)] = [
+            (.sua, "Sua", "87e2073002bf449fb8f7ea46129b72c6"),
+            (.vivienne, "Vivienne", "f7fe817b4b634c2cb763d240d95b1c2c"),
+            (.odette, "Odette", "e3cd384158934cc9a01029cd7d278634")
+        ]
+        for (role, name, voiceID) in cast {
+            XCTAssertEqual(role.spaceSpeakerName, name)
+            XCTAssertEqual(role.spaceVoiceID, voiceID)
+        }
+    }
+
+    func testEndingNoticeReplacesChoicesIncludingCompletedSaves() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             var story = SharedStory()
             story.start(at: .now)
             for node in act.nodes where node.stage != .ending {
-                let choices = node.choices(chinese: true, round: 1)
-                XCTAssertEqual(choices.count, 3)
-                XCTAssertEqual(choices.compactMap { choice -> String? in
-                    guard case .scripted(let option) = choice else { return nil }
-                    return option.id
-                }, node.options.map(\.id))
+                XCTAssertNil(node.endingNotice)
+                XCTAssertEqual(node.playerOptions.count, 3)
+                XCTAssertEqual(node.playerOptions.map(\.id), node.options.map(\.id))
             }
 
             story.chooseSignal(at: .now)
@@ -134,20 +143,9 @@ final class SpaceFlagshipStoryTests: XCTestCase {
             for position in [nil, "answer", "tomorrow", "unknown"] {
                 let end = try XCTUnwrap(act.resume(saved, position: position))
                 XCTAssertEqual(end.stage, .ending)
-                for chinese in [true, false] {
-                    var rounds: [[String]] = []
-                    for round in 0...3 {
-                        let replies = end.choices(chinese: chinese, round: round).compactMap { choice -> String? in
-                            guard case .suggestion(let line) = choice else { return nil }
-                            return line
-                        }
-                        XCTAssertEqual(Set(replies).count, 3)
-                        XCTAssertFalse(replies.contains(""))
-                        rounds.append(replies)
-                    }
-                    XCTAssertEqual(Set(rounds).count, 3)
-                    XCTAssertEqual(rounds.first, rounds.last)
-                }
+                XCTAssertEqual(end.endingNotice?.text(chinese: true), "本篇已结束")
+                XCTAssertEqual(end.endingNotice?.text(chinese: false), "End of episode")
+                XCTAssertTrue(end.playerOptions.isEmpty)
             }
         }
     }

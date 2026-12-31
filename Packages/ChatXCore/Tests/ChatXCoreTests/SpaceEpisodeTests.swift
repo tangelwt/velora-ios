@@ -136,6 +136,8 @@ final class SpaceEpisodeTests: XCTestCase {
           "nodes":\(nodes),
           "assets":[
             \(asset("image-sua-rain-1", "image", "sua-rain-1.jpg", "image/jpeg")),
+            \(asset("image-sua-rain-2", "image", "sua-rain-2.jpg", "image/jpeg")),
+            \(asset("image-sua-rain-3", "image", "sua-rain-3.jpg", "image/jpeg")),
             \(asset("image-option-a1", "image", "option-a1.jpg", "image/jpeg")),
             \(asset("music-rain", "music", "rain.m4a", "audio/mp4")),
             \(asset("sfx-enter", "sfx", "space-enter.m4a", "audio/mp4")),
@@ -638,6 +640,28 @@ final class SpaceEpisodeTests: XCTestCase {
             baseURL: production))
     }
 
+    func testRemoteEndingsReplaceSuggestionsWithNoticeAndKeepComposer() throws {
+        for value in [true, false, ["Keep talking"]] as [Any] {
+            let data = try mutatedPackage { object in
+                object["layout"] = ["endingSuggestions": value, "composer": true]
+            }
+            let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(data))
+            XCTAssertTrue(episode.layout.composer)
+            let act = episode.makeAct(assetReference: { $0 })
+            XCTAssertTrue(act.nodes.contains { $0.stage == .ending })
+            for node in act.nodes {
+                if node.stage == .ending {
+                    XCTAssertEqual(node.endingNotice?.text(chinese: true), "本篇已结束")
+                    XCTAssertEqual(node.endingNotice?.text(chinese: false), "End of episode")
+                    XCTAssertTrue(node.playerOptions.isEmpty)
+                } else {
+                    XCTAssertNil(node.endingNotice)
+                    XCTAssertEqual(node.playerOptions.count, 3)
+                }
+            }
+        }
+    }
+
     func testLayoutDefaultsWhenAbsent() throws {
         let data = try mutatedPackage { object in
             object["layout"] = nil
@@ -777,8 +801,12 @@ final class SpaceEpisodeTests: XCTestCase {
     func testEntryAssetsPrioritisedAndPrefetchCoversRest() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         let entry = episode.entryAssetIDs(nodeId: "arrival")
-        XCTAssertEqual(entry.first, "image-sua-rain-1")
-        XCTAssertTrue(entry.contains("voice-arrival-line"))
+        XCTAssertEqual(Array(entry.prefix(4)), [
+            "image-sua-rain-1", "voice-arrival-line", "image-sua-rain-2", "image-sua-rain-3"
+        ])
+        XCTAssertFalse(entry.contains("image-option-a1"))
+        XCTAssertEqual(episode.entryAssetIDs(nodeId: "right").first, "image-sua-rain-3")
+        XCTAssertEqual(episode.entryAssetIDs(nodeId: "unknown").first, "image-sua-rain-1")
         XCTAssertTrue(entry.contains("music-rain"))
         // Later package assets are not entry-blocking.
         XCTAssertFalse(entry.contains("sfx-knock"))
@@ -905,13 +933,10 @@ final class SpaceEpisodeTests: XCTestCase {
 
     // MARK: - Prefetch, late pictures, presentation route
 
-    func testBackgroundPrefetchRetriesEntryAssetsAfterTimeout() throws {
+    func testBackgroundPrefetchStartsWithCurrentSceneAndCoversEachAssetOnce() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         let entry = episode.entryAssetIDs(nodeId: "arrival")
         let background = episode.backgroundPrefetchAssetIDs(entryIDs: entry)
-        // Entry assets lead the background queue (a timed-out entry
-        // download is retried, not excluded for the session), then
-        // the rest, with no duplicates and full coverage.
         XCTAssertEqual(Array(background.prefix(entry.count)), entry)
         XCTAssertEqual(Set(background), Set(episode.assets.map(\.id)))
         XCTAssertEqual(background.count, Set(background).count)

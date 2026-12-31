@@ -15,6 +15,18 @@ public enum FlagshipRole: String, CaseIterable, Sendable {
         }
     }
 
+    public var spaceSpeakerName: String { rawValue.capitalized }
+
+    /// Live replies in Space use the cast of the recorded story, even if
+    /// a restored profile or a voice preview selected a different voice.
+    public var spaceVoiceID: String {
+        switch self {
+        case .sua: "87e2073002bf449fb8f7ea46129b72c6" // Mina
+        case .vivienne: "f7fe817b4b634c2cb763d240d95b1c2c" // Victoria
+        case .odette: "e3cd384158934cc9a01029cd7d278634" // Laura
+        }
+    }
+
     public var storyID: String {
         switch self {
         case .vivienne: "vivienne_217"

@@ -160,6 +160,26 @@ final class SpaceEpisodeServiceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), payload)
     }
 
+    func testCorruptCachedSceneRemovedBeforePlayerReadsItsPath() async throws {
+        let stub = Stub()
+        let (service, _) = try makeService(stub: stub)
+        stub.handler = { [self] request in
+            if request.url?.path == "/v1/space-episodes/sua-rain-01" {
+                return response(request, body: episodeJSON())
+            }
+            return response(request, body: payload)
+        }
+        let episode = try await service.episode(id: "sua-rain-01", version: 1)
+        let asset = try XCTUnwrap(episode.asset("bg"))
+        let file = try await service.downloadAsset(episode: episode, asset: asset)
+        try Data("damaged".utf8).write(to: file)
+        let cached = await service.cachedAssetURL(episode: episode, asset: asset)
+        XCTAssertNil(cached)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let repaired = try await service.downloadAsset(episode: episode, asset: asset)
+        XCTAssertEqual(try Data(contentsOf: repaired), payload)
+    }
+
     func testIntegrityFailureRejectsAndLeavesNoFile() async throws {
         let stub = Stub()
         let (service, _) = try makeService(stub: stub)
