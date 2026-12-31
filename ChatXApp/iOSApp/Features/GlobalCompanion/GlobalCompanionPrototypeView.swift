@@ -2607,7 +2607,14 @@ private final class VeloraRuntimeState {
     /// the user asked for presents the upgrade screen.
     @discardableResult
     func speak(_ text: String, companion: CompanionProfile, userInitiated: Bool = true, spaceAutoplay: Bool = false) async -> Bool {
-        guard let audio = await synthesizeVoice(text, companion: companion, userInitiated: userInitiated, quiet: false) else {
+        let voiceID: String
+        if spaceAutoplay {
+            guard let role = companion.flagship else { return false }
+            voiceID = role.spaceVoiceID
+        } else {
+            voiceID = companion.voiceId
+        }
+        guard let audio = await synthesizeVoice(text, voiceID: voiceID, userInitiated: userInitiated, quiet: false) else {
             return false
         }
         guard !Task.isCancelled else { return false }
@@ -2627,7 +2634,7 @@ private final class VeloraRuntimeState {
         return await playVoice(data, lipSync: false)
     }
 
-    private func synthesizeVoice(_ text: String, companion: CompanionProfile, userInitiated: Bool, quiet: Bool) async -> Data? {
+    private func synthesizeVoice(_ text: String, voiceID: String, userInitiated: Bool, quiet: Bool) async -> Data? {
         guard requireSignedInForEnergy(prompt: userInitiated) else { return nil }
         guard let container else { return nil }
         let account = AccountLocalCache.accountID
@@ -2657,8 +2664,7 @@ private final class VeloraRuntimeState {
 
         guard AccountLocalCache.isStillCurrent(account) else { return nil }
         do {
-            container.ttsService.setVoice(companion.voiceId)
-            let audio = try await container.ttsService.synthesize(text: text)
+            let audio = try await container.ttsService.synthesize(text: text, voiceType: voiceID)
             incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
             return audio

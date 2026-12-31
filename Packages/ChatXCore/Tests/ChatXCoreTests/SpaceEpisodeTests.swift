@@ -640,7 +640,7 @@ final class SpaceEpisodeTests: XCTestCase {
             baseURL: production))
     }
 
-    func testRemoteEndingsStopChoicesEvenWithLegacySuggestions() throws {
+    func testRemoteEndingsReplaceSuggestionsWithNoticeAndKeepComposer() throws {
         for value in [true, false, ["Keep talking"]] as [Any] {
             let data = try mutatedPackage { object in
                 object["layout"] = ["endingSuggestions": value, "composer": true]
@@ -651,8 +651,11 @@ final class SpaceEpisodeTests: XCTestCase {
             XCTAssertTrue(act.nodes.contains { $0.stage == .ending })
             for node in act.nodes {
                 if node.stage == .ending {
+                    XCTAssertEqual(node.endingNotice?.text(chinese: true), "本篇已结束")
+                    XCTAssertEqual(node.endingNotice?.text(chinese: false), "End of episode")
                     XCTAssertTrue(node.playerOptions.isEmpty)
                 } else {
+                    XCTAssertNil(node.endingNotice)
                     XCTAssertEqual(node.playerOptions.count, 3)
                 }
             }

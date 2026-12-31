@@ -71,6 +71,7 @@ struct SharedStoryView: View {
     /// replaced (not appended to) by her reply when it arrives.
     @State private var shownLines: [String] = []
     @State private var ready = false
+    @State private var finishedEndingID: String?
     @State private var draft = ""
     @State private var pending: StoryLine?
     @State private var notice: String?
@@ -176,6 +177,15 @@ struct SharedStoryView: View {
                     .accessibilityHidden(!ready || stepping)
                     .allowsHitTesting(canReply)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let ending = node.endingNotice {
+                // Reserve the line during playback so the portrait stays still.
+                Text(ending.text(chinese: zh))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .opacity(finishedEndingID == node.id ? 1 : 0)
+                    .accessibilityHidden(finishedEndingID != node.id)
+                    .accessibilityIdentifier(role.screenID + ".episodeEnded")
             }
             if let notice {
                 Text(notice).font(.footnote).multilineTextAlignment(.center)
@@ -311,7 +321,7 @@ struct SharedStoryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Spacer(minLength: 0)
                 HStack {
-                    Text(role == .sua ? act.title.text(chinese: zh) : role.rawValue.capitalized)
+                    Text(role.spaceSpeakerName)
                         .font(.title3.weight(.semibold))
                     Spacer()
                     Text(speaking ? (zh ? "她在说" : "Speaking") : (zh ? "在场" : "Here"))
@@ -488,7 +498,7 @@ struct SharedStoryView: View {
     /// open the next question. The space stays open at the ending.
     private func advance(_ option: Option) async {
         guard ready, !stepping, !speaking, pending == nil, presentation != nil,
-              node.options.contains(where: { $0.id == option.id }),
+              node.playerOptions.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
         stepping = true
         choiceSound()
@@ -571,10 +581,13 @@ struct SharedStoryView: View {
         if let spoken = special?.joined(separator: "\n") ?? lines.last {
             await voice(spoken, sceneID: scene.id, live: false)
         }
+        if scene.stage == .ending, node.id == scene.id {
+            withAnimation(animation) { finishedEndingID = scene.id }
+        }
     }
 
     private func send(_ text: String) {
-        guard canReply, !text.isEmpty else { return }
+        guard showsComposer, canReply, !text.isEmpty else { return }
         tapSound()
         draft = ""
         notice = nil
@@ -590,6 +603,7 @@ struct SharedStoryView: View {
         // Clearing pending cancels the view task. Keep it until playback
         // finishes and do not replay a cancelled request after a call.
         defer { if pending?.id == sent.id { pending = nil } }
+        guard showsComposer, !Task.isCancelled else { return }
         let raw = await replyWithTimeout(sent.text, history)
         guard pending?.id == sent.id, node.id == sceneID else { return }
         let parsed = StoryShot.parse(raw ?? "")

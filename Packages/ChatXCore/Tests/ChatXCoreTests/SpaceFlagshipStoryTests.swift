@@ -114,12 +114,25 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         }
     }
 
-    func testScriptedChoicesStopAtEndingIncludingCompletedSaves() throws {
+    func testStoryCardAndLiveVoiceUseTheSameFlagshipIdentity() {
+        let cast: [(FlagshipRole, String, String)] = [
+            (.sua, "Sua", "87e2073002bf449fb8f7ea46129b72c6"),
+            (.vivienne, "Vivienne", "f7fe817b4b634c2cb763d240d95b1c2c"),
+            (.odette, "Odette", "e3cd384158934cc9a01029cd7d278634")
+        ]
+        for (role, name, voiceID) in cast {
+            XCTAssertEqual(role.spaceSpeakerName, name)
+            XCTAssertEqual(role.spaceVoiceID, voiceID)
+        }
+    }
+
+    func testEndingNoticeReplacesChoicesIncludingCompletedSaves() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)
             var story = SharedStory()
             story.start(at: .now)
             for node in act.nodes where node.stage != .ending {
+                XCTAssertNil(node.endingNotice)
                 XCTAssertEqual(node.playerOptions.count, 3)
                 XCTAssertEqual(node.playerOptions.map(\.id), node.options.map(\.id))
             }
@@ -130,6 +143,8 @@ final class SpaceFlagshipStoryTests: XCTestCase {
             for position in [nil, "answer", "tomorrow", "unknown"] {
                 let end = try XCTUnwrap(act.resume(saved, position: position))
                 XCTAssertEqual(end.stage, .ending)
+                XCTAssertEqual(end.endingNotice?.text(chinese: true), "本篇已结束")
+                XCTAssertEqual(end.endingNotice?.text(chinese: false), "End of episode")
                 XCTAssertTrue(end.playerOptions.isEmpty)
             }
         }

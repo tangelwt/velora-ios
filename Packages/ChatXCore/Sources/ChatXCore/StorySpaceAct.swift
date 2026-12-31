@@ -108,9 +108,13 @@ public struct StorySpaceAct: Codable, Sendable {
             self.echo = echo
         }
 
-        /// The ending stays open for typed chat, with no more answer cards.
+        /// End the story without turning the remaining input field into another question.
         public var playerOptions: [Option] {
             stage == .ending ? [] : options
+        }
+
+        public var endingNotice: Copy? {
+            stage == .ending ? Copy(en: "End of episode", zh: "本篇已结束") : nil
         }
 
         public func spokenLines(chinese: Bool, immediateSignal: String? = nil) -> [String] {
