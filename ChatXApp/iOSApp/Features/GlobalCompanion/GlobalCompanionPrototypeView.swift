@@ -4327,9 +4327,6 @@ private extension CompanionProfile {
         if nightKeywords.contains(where: { content.contains($0) }) {
             result.append(.nightOwl)
         }
-        if CompanionBadge.hotIDs.contains(id) {
-            result.append(.hot)
-        }
         return result
     }
 
@@ -4354,7 +4351,6 @@ private extension CompanionProfile {
 }
 
 private enum CompanionBadge: String, CaseIterable {
-    case hot
     case crown
     case nightOwl
     case exclusive
@@ -4362,7 +4358,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var icon: String {
         switch self {
-        case .hot: return "flame.fill"
         case .crown: return "crown.fill"
         case .nightOwl: return "moon.stars.fill"
         case .exclusive: return "diamond.fill"
@@ -4372,7 +4367,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .hot: return String(localized: "Hot")
         case .crown: return String(localized: "Premium")
         case .nightOwl: return String(localized: "Night Owl")
         case .exclusive: return String(localized: "Exclusive")
@@ -4382,7 +4376,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var color: Color {
         switch self {
-        case .hot: return Color(hex: 0xff4500)
         case .crown: return VeloraPalette.orange
         case .nightOwl: return Color(hex: 0x7c3aed)
         case .exclusive: return VeloraPalette.cyan
@@ -4392,8 +4385,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     var gradient: LinearGradient {
         switch self {
-        case .hot:
-            return LinearGradient(colors: [Color(hex: 0xff4500), Color(hex: 0xff6b35)], startPoint: .topLeading, endPoint: .bottomTrailing)
         case .crown:
             return LinearGradient(colors: [VeloraPalette.orange, Color(hex: 0xea580c)], startPoint: .topLeading, endPoint: .bottomTrailing)
         case .nightOwl:
@@ -4407,7 +4398,6 @@ private enum CompanionBadge: String, CaseIterable {
 
     static let staffPickIDs: Set<String> = ["aria"]
     static let exclusiveIDs: Set<String> = ["seraphine"]
-    static let hotIDs: Set<String> = ["aria", "seraphine"]
 }
 
 private struct BadgeChip: View {
@@ -5460,7 +5450,6 @@ private struct DiscoverScreen: View {
         if card.reason == .curated { return .curated }
         if card.reason == .newlyPublished { return .new }
         if card.reason == .recentActivity { return .hot }
-        if card.profile.companionBadges.contains(.hot) { return .hot }
         if card.profile.companionBadges.contains(.staffPick) { return .curated }
         return nil
     }
@@ -7166,7 +7155,7 @@ private struct CompanionGridCard: View {
                         .padding(.vertical, 5)
                         .veloraGlass(in: Capsule())
                 } else if let badge = companion.companionBadges.first(where: {
-                    showsLegacyRankingBadges || ($0 != .hot && $0 != .staffPick)
+                    showsLegacyRankingBadges || $0 != .staffPick
                 }) {
                     BadgeChip(badge: badge, style: .compact)
                 }
@@ -10704,21 +10693,6 @@ private struct ChatListScreen: View {
             HStack(spacing: 13) {
                 VeloraEditorialPortrait(companion: companion, size: CGSize(width: 52, height: 52))
                     .veloraAvatar(size: 56)
-                    .overlay(alignment: .bottomTrailing) {
-                        // AI companions are always reachable — no presence
-                        // backend exists, so the draft's online dot is shown
-                        // for every row.
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(hex: 0x8FE6B8), Color(hex: 0x35B873)],
-                                    startPoint: .top, endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 14, height: 14)
-                            .overlay(Circle().strokeBorder(VeloraRedesign.background, lineWidth: 2.5))
-                            .offset(x: 3, y: 3)
-                    }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(companion.callName)
