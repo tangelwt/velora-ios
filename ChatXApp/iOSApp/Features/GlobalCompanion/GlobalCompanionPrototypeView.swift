@@ -6493,16 +6493,7 @@ private struct RemoteStorySpaceHost: View {
                     return await voiceCache.speak(text, live: true,
                                                   companion: companion, runtime: runtime)
                 }
-                // Ready pre-recorded audio always speaks, even when
-                // the package carries a leftover autoVoice: false from
-                // preview authoring (see effectiveAutoVoice). A
-                // subtitle-only package returns false so the player
-                // holds the line for a readable dwell (tap to
-                // continue) instead of flashing past it.
-                guard episode.effectiveAutoVoice else { return false }
-                return await prepared.speak(text)
-            }, prefetch: { text in
-                await prepared.prefetch(text)
+                return false // Fixed lines use node + option identity below.
             },
             // Visibility only. layout.optionsStyle ("swipe"/"list")
             // is recorded from the package but intentionally does not
@@ -6526,6 +6517,10 @@ private struct RemoteStorySpaceHost: View {
             respectActMusic: true,
             voiceTimeoutSeconds: 60,
             remoteEpisode: true,
+            playFixed: { nodeID, optionID in
+                await prepared.speak(nodeID: nodeID, optionID: optionID)
+            },
+            preparePicture: { nodeID in await prepared.preparePicture(nodeID: nodeID) },
             seriesLink: seriesLink,
             callPresented: $showVoiceCall,
             close: close)
@@ -6874,7 +6869,9 @@ private struct FlagshipSeriesPage: View {
             }
         }
         .task(id: refresh) {
-            if refresh { await directory.load(role: role, account: account) }
+            guard refresh else { return }
+            directory.refreshProgress(role: role, account: account)
+            await directory.load(role: role, account: account)
         }
         .onChange(of: runtime.presentedSpace?.id) { _, id in
             // Do not offer the previous episode while its replacement is loading.

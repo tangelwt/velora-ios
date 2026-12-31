@@ -188,6 +188,34 @@ final class SpaceEpisodeTests: XCTestCase {
 
     // MARK: - Envelope and summaries
 
+    func testPlaybackNeverSubstitutesPromptForOptionOrBorrowedClip() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        XCTAssertEqual(episode.playbackAssets(nodeID: "arrival", optionID: nil).map(\.id), ["voice-arrival-line"])
+        // The fixture declares a ready clip but omits its asset. Do not substitute the prompt.
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").isEmpty)
+        let payload = String(decoding: detailData(), as: UTF8.self)
+            .replacingOccurrences(of: "voice-arrival-line", with: "voice-arrival-opt-1")
+        let withReply = try XCTUnwrap(SpaceEpisode.decodePlayable(Data(payload.utf8)))
+        XCTAssertEqual(withReply.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-1").map(\.id), ["voice-arrival-opt-1"])
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "arrival-opt-2").isEmpty)
+        XCTAssertTrue(episode.playbackAssets(nodeID: "arrival", optionID: "left-opt-1").isEmpty)
+        XCTAssertTrue(episode.playbackAssets(nodeID: "left", optionID: nil).isEmpty)
+    }
+
+    func testOnlyCurrentVisiblePictureCanStartSpeech() {
+        var frame = StoryFrameGate()
+        let old = frame.ticket
+        frame = StoryFrameGate()
+        frame.didDisplay(old)
+        XCTAssertNil(frame.presentation(active: true, covered: false))
+        frame.didDisplay(frame.ticket)
+        XCTAssertNil(frame.presentation(active: false, covered: false))
+        XCTAssertNil(frame.presentation(active: true, covered: true))
+        XCTAssertEqual(frame.presentation(active: true, covered: false), frame.ticket)
+        XCTAssertEqual(StoryFrameGate.replyPause, .milliseconds(1200))
+        XCTAssertEqual(StoryFrameGate.fadeSeconds, 0.35)
+    }
+
     func testDecodesGatewayDetailEnvelopeRealShape() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         XCTAssertEqual(episode.episodeId, "sua-rain-01")

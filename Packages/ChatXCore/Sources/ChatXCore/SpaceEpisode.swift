@@ -1583,3 +1583,20 @@ public enum SpacePresentationRoute: Equatable, Sendable {
         currentID == closingID
     }
 }
+
+extension SpaceEpisode {
+    /// Two nodes can share the same subtitle. Never resolve a reply by
+    /// looking up its text, or play the prompt for an unvoiced reply.
+    public func playbackAssets(nodeID: String, optionID: String?) -> [Asset] {
+        guard let node = node(nodeID) else { return [] }
+        let ids: [String?]
+        if let optionID {
+            guard let option = node.options.first(where: { $0.id == optionID }) else { return [] }
+            ids = [option.reply?.audioAssetId]
+        } else {
+            ids = node.lines.map(\.audioAssetId)
+        }
+        let clips = ids.compactMap { asset($0) }.filter { $0.kind == "voice" }
+        return clips.count == ids.count ? clips : []
+    }
+}

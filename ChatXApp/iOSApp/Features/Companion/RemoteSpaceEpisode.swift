@@ -120,13 +120,6 @@ final class PreparedRemoteEpisode {
     /// "knock"), as local file paths. A moment whose file has not
     /// landed yet keeps the bundled sound for that entry.
     let sfxReferences: [String: String]
-    /// Fixed line/reply subtitles (both languages) mapped to their
-    /// pre-recorded English clip assets, in play order.
-    private let voiceAssets: [String: [SpaceEpisode.Asset]]
-    /// Every fixed subtitle in the package. A known line with no
-    /// clip asset is pending audio: silent subtitle with a readable
-    /// dwell in the player, not a missing-voice error.
-    private let knownTexts: Set<String>
     private let player = RemoteVoicePlayer()
     private var prefetchTask: Task<Void, Never>?
     private var prefetchGate = PrefetchGate()
@@ -138,15 +131,11 @@ final class PreparedRemoteEpisode {
     private static let entryTimeoutSeconds: Double = 15
 
     private init(episode: SpaceEpisode, act: StorySpaceAct, musicReference: String?,
-                 sfxReferences: [String: String],
-                 voiceAssets: [String: [SpaceEpisode.Asset]],
-                 knownTexts: Set<String>) {
+                 sfxReferences: [String: String]) {
         self.episode = episode
         self.act = act
         self.musicReference = musicReference
         self.sfxReferences = sfxReferences
-        self.voiceAssets = voiceAssets
-        self.knownTexts = knownTexts
     }
 
     /// Only assets that declare both a SHA-256 and a size within
@@ -183,39 +172,6 @@ final class PreparedRemoteEpisode {
         await download(entryAssets, episode: episode,
                        timeoutSeconds: entryTimeoutSeconds)
 
-        // The player speaks one line per scene (the last, as a
-        // sequence of the scene's clips) and each fixed reply, keyed
-        // by the exact subtitle text in either language.
-        var voices: [String: [SpaceEpisode.Asset]] = [:]
-        var known: Set<String> = []
-        func register(text: SpaceEpisode.LocalizedText,
-                      assets: [SpaceEpisode.Asset]) {
-            for variant in [text.en, text.zh].compactMap({ $0 }) {
-                let key = variant.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !key.isEmpty else { continue }
-                known.insert(key)
-                if !assets.isEmpty, voices[key] == nil { voices[key] = assets }
-            }
-        }
-        for node in episode.nodes {
-            let lineAssets = node.lines.compactMap { episode.asset($0.audioAssetId) }
-                .filter(downloadable)
-            if let last = node.lines.last {
-                register(text: last.text, assets: lineAssets)
-            }
-            for line in node.lines {
-                register(text: line.text,
-                         assets: episode.asset(line.audioAssetId)
-                             .flatMap { downloadable($0) ? [$0] : nil } ?? [])
-            }
-            for option in node.options {
-                guard let reply = option.reply else { continue }
-                register(text: reply.text,
-                         assets: episode.asset(reply.audioAssetId)
-                             .flatMap { downloadable($0) ? [$0] : nil } ?? [])
-            }
-        }
-
         var sfx: [String: String] = [:]
         for (moment, assetId) in episode.mix?.sfx?.byMoment ?? [:] {
             if let path = paths[assetId] { sfx[moment] = path }
@@ -225,10 +181,7 @@ final class PreparedRemoteEpisode {
             episode: episode,
             act: episode.makeAct(assetReference: reference),
             musicReference: reference(episode.mix?.musicAssetId),
-            sfxReferences: sfx,
-            voiceAssets: voices,
-            knownTexts: known
-        )
+            sfxReferences: sfx)
         // Cancelled while loading (the host was dismissed): never
         // start a background prefetch nobody is left to cancel.
         if !Task.isCancelled {
@@ -309,12 +262,10 @@ final class PreparedRemoteEpisode {
     /// verification or could not be fetched returns false so the
     /// player holds the subtitle for a readable dwell instead of
     /// flashing past it.
-    func speak(_ text: String) async -> Bool {
-        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Pending (known, no clip) and unknown lines alike: silent
-        // subtitle, held by the player's dwell.
-        guard knownTexts.contains(key),
-              let assets = voiceAssets[key], !assets.isEmpty else { return false }
+    func speak(nodeID: String, optionID: String?) async -> Bool {
+        guard episode.effectiveAutoVoice else { return false }
+        let assets = episode.playbackAssets(nodeID: nodeID, optionID: optionID)
+        guard !assets.isEmpty, assets.allSatisfy(Self.downloadable) else { return false }
         var urls: [URL] = []
         for asset in assets {
             if Task.isCancelled { return false }
@@ -325,13 +276,13 @@ final class PreparedRemoteEpisode {
         return await player.play(urls)
     }
 
-    func prefetch(_ text: String) async {
-        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for asset in voiceAssets[key] ?? [] {
-            if Task.isCancelled { return }
-            _ = try? await SpaceEpisodeService.shared.downloadAsset(
-                episode: episode, asset: asset)
-        }
+    // Prioritize the selected path while its reply plays. Only the service
+    // may write to these paths, after checking the size and digest.
+    func preparePicture(nodeID: String) async {
+        guard let node = episode.node(nodeID),
+              let asset = episode.asset(node.backgroundAssetId), Self.downloadable(asset),
+              !Task.isCancelled else { return }
+        _ = try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
     }
 
     func stopVoice() { player.stop() }
@@ -616,6 +567,15 @@ final class SpaceDirectory {
     private var selection: SpaceEpisodeSummary?
     private var choseOpening = false
     private var request = UUID()
+    private var lastCatalogue: (account: String, role: FlagshipRole, items: [SpaceEpisodeSummary])?
+
+    /// Re-read progress on dismissal before the network refresh. Only reuse
+    /// this page's own successful catalogue for the same role and account.
+    func refreshProgress(role: FlagshipRole, account: String) {
+        guard let lastCatalogue, lastCatalogue.account == account, lastCatalogue.role == role,
+              AccountLocalCache.isStillCurrent(account) else { return }
+        shelf = SharedStoryPilot.shared.series(role: role, account: account, published: lastCatalogue.items)
+    }
 
     func invalidate() {
         request = UUID()
@@ -634,6 +594,7 @@ final class SpaceDirectory {
         let published = try? await SpaceEpisodeService.shared.allEpisodes(role: role)
         guard !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
         failed = published == nil
+        lastCatalogue = published.map { (account, role, $0) }
         shelf = SharedStoryPilot.shared.series(role: role, account: account, published: published ?? [])
     }
 

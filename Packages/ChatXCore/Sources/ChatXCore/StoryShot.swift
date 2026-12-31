@@ -96,3 +96,22 @@ extension StoryShot {
         remoteEpisode ? [] : allowed(role: role, stage: stage, stayed: stayed)
     }
 }
+
+/// Each scene visit owns a fresh ticket. A late image/animation callback
+/// from an earlier visit (including a replay of the same node) cannot start speech.
+public struct StoryFrameGate: Sendable {
+    public static let replyPause: Duration = .milliseconds(1200)
+    public static let fadeSeconds = 0.35
+    public private(set) var ticket = UUID()
+    public private(set) var visible = false
+    public init() {}
+
+    public mutating func didDisplay(_ ticket: UUID) {
+        guard ticket == self.ticket else { return }
+        visible = true
+    }
+
+    public func presentation(active: Bool, covered: Bool) -> UUID? {
+        visible && active && !covered ? ticket : nil
+    }
+}
