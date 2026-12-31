@@ -15809,6 +15809,9 @@ private struct NotificationsScreen: View {
                     notificationToggleRow
                 }
                 sheMessagesFirstRow
+                if sheMessagesFirst == true, auth.isLoggedIn {
+                    ProactivePhoneAlertSetting()
+                }
                 if let sheMessagesFirstError {
                     Text(sheMessagesFirstError)
                         .font(.system(size: 12))
@@ -16048,6 +16051,36 @@ private struct ProactiveIntroduction: View {
     }
 }
 
+/// Account consent is separate from both the inbox and iOS notification permission.
+private struct ProactivePhoneAlertSetting: View {
+    @State private var store = ProactivePreferencesStore.shared
+
+    var body: some View {
+        if let preferences = store.preferences, preferences.supportsMultipleCompanions,
+           let account = store.account, account == BackendAuth.sessionUserID {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Phone notifications for proactive messages", isOn: Binding(
+                    get: { preferences.mobileAlertsEnabled },
+                    set: { enabled in
+                        Task {
+                            guard await store.save(.setMobileAlerts(enabled), expectedAccount: account),
+                                  enabled, account == BackendAuth.sessionUserID,
+                                  store.preferences?.mobileAlertsEnabled == true,
+                                  PushMasterSwitch.isOn else { return }
+                            await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                        }
+                    }))
+                    .disabled(store.isSaving)
+                ProactiveDeliveryStatus(showSuccess: false)
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
 private struct ProactiveAlertOptIn: View {
     let companionID: String
     @State private var store = ProactivePreferencesStore.shared
@@ -16152,6 +16185,9 @@ private struct AccountSettingsScreen: View {
                     notificationToggleRow
                 }
                 sheMessagesFirstRow
+                if sheMessagesFirst == true, auth.isLoggedIn {
+                    ProactivePhoneAlertSetting()
+                }
                 if let sheMessagesFirstError {
                     Text(sheMessagesFirstError)
                         .font(.system(size: 12))
