@@ -6114,6 +6114,7 @@ private struct StorySpaceHost: View {
 
     private struct Entry {
         let initial: StorySpaceAct.Node
+        let visit: StorySpaceVisit
         let stayed: Bool
     }
     @State private var entry: Entry?
@@ -6133,7 +6134,13 @@ private struct StorySpaceHost: View {
                         loadFailed = true
                         return
                     }
-                    entry = Entry(initial: initial, stayed: initial.stage == .ending &&
+                    let visit = StorySpaceVisit(start: act.start, checkpoint: initial.id,
+                                                completed: pilot.hasFinished(role, account: account))
+                    guard let first = act.node(visit.nodeID) else {
+                        loadFailed = true
+                        return
+                    }
+                    entry = Entry(initial: first, visit: visit, stayed: first.stage == .ending &&
                                   pilot.stayed(in: act, account: account, companion: companion))
                 }
             }
@@ -6154,9 +6161,11 @@ private struct StorySpaceHost: View {
         SharedStoryView(role: role, act: act, initial: entry.initial, artwork: artwork(role),
                         stayedInitially: entry.stayed,
                         commit: { option, text, custom in
+                guard !entry.visit.isReplay else { return }
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
             }, advanceScene: { node, chinese in
+                guard !entry.visit.isReplay else { return }
                 try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
                     let stayedNow = pilot.stayed(in: act, account: account, companion: companion)
                     let line: String
@@ -6245,7 +6254,7 @@ private struct RemoteStorySpaceHost: View {
     @Environment(\.catalogAvatarFiles) private var files
     @Environment(\.locale) private var locale
     @State private var prepared: PreparedRemoteEpisode?
-    @State private var initial: StorySpaceAct.Node?
+    @State private var visit: StorySpaceVisit?
     @State private var progress: SpaceEpisodeProgress?
     @State private var showEnergyStore = false
     @State private var showVoiceCall = false
@@ -6262,8 +6271,9 @@ private struct RemoteStorySpaceHost: View {
 
     var body: some View {
         Group {
-            if let role = companion.flagship, let prepared, let initial {
-                space(role, prepared: prepared, initial: initial)
+            if let role = companion.flagship, let prepared, let visit,
+               let initial = prepared.act.node(visit.nodeID) ?? prepared.act.node(prepared.act.start) {
+                space(role, prepared: prepared, initial: initial, visit: visit)
             } else if failed {
                 // Weak network / unpublished: exit or retry, never a
                 // spinner with no way out. Closing reloads the
@@ -6346,54 +6356,49 @@ private struct RemoteStorySpaceHost: View {
         var state = RemoteSpaceEpisodeProgressStore.load(
             account: account, role: role, episode: episode)
             ?? SpaceEpisodeProgress(episode: episode)
-        // Where entry lands decides which assets are first-scene:
-        // a resumed or completed episode prioritises its own scene,
-        // not the opening.
-        let initialNodeId: String?
-        if !episode.layout.resume {
-            state.restart(startNodeId: episode.startNode?.id)
-            initialNodeId = episode.startNode?.id
-        } else if state.isCompleted {
-            initialNodeId = state.endingNodeId
-                ?? episode.endingNodes.first?.id ?? episode.startNode?.id
-        } else {
-            initialNodeId = state.nodeId ?? episode.startNode?.id
+        guard let start = episode.startNode else { failed = true; return }
+        if !episode.layout.resume, !state.isCompleted {
+            state.restart(startNodeId: start.id)
         }
+        // Select the same question for image prefetch and for the first card.
+        let visit = StorySpaceVisit(start: start.id, checkpoint: state.nodeId,
+                                    completed: state.isCompleted)
         let chapter = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId)
         if let chapter, !SharedStoryPilot.shared.visible(chapter, account: account, chat: false) {
             close()
             return
         }
         let loaded = await PreparedRemoteEpisode.prepare(
-            episode, initialNodeId: initialNodeId)
+            episode, initialNodeId: visit.nodeID)
         guard !hostGone, !Task.isCancelled,
               AccountLocalCache.isStillCurrent(account) else {
             loaded.cancelPrefetch()
             return
         }
-        let act = loaded.act
-        let start = act.node(act.start) ?? act.nodes.first
-        let node = initialNodeId.flatMap { act.node($0) } ?? start
         progress = state
-        RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
-        initial = node
-        prepared = loaded
-        if let chapter, node != nil {
-            SharedStoryPilot.shared.updateLine(account: account) { $0.didOpen(chapter) }
+        visit.record {
+            RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
+            if let chapter {
+                SharedStoryPilot.shared.updateLine(account: account) { $0.didOpen(chapter) }
+            }
         }
+        self.visit = visit
+        prepared = loaded
     }
 
     private func space(_ role: FlagshipRole, prepared: PreparedRemoteEpisode,
-                       initial: StorySpaceAct.Node) -> some View {
+                       initial: StorySpaceAct.Node, visit: StorySpaceVisit) -> some View {
         let episode = prepared.episode
         let layout = episode.layout
         return SharedStoryView(
             role: role, act: prepared.act, initial: initial, artwork: artwork(role),
-            stayedInitially: progress?.choseStay ?? false,
+            stayedInitially: !visit.isReplay && progress?.choseStay == true,
             commit: { option, text, _ in
-                try commit(option: option, text: text, role: role)
+                try visit.record { try commit(option: option, text: text, role: role) }
             }, advanceScene: { node, chinese in
-                try advanceScene(node: node, chinese: chinese, role: role, act: prepared.act)
+                try visit.record {
+                    try advanceScene(node: node, chinese: chinese, role: role, act: prepared.act)
+                }
             }, reply: { text, history, scene, shots in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
                                          history: history, scene: scene, shots: shots)

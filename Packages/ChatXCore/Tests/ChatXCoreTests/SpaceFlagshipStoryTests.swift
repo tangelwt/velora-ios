@@ -3,6 +3,39 @@ import XCTest
 @testable import ChatXCore
 
 final class SpaceFlagshipStoryTests: XCTestCase {
+    func testOpeningReplayStartsAtFirstQuestionWithoutRewritingCompletedStory() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            var story = SharedStory()
+            story.start(at: .now)
+            story.chooseSignal(at: .now)
+            let closing = try XCTUnwrap(act.resume(story, position: nil))
+            let interrupted = StorySpaceVisit(start: act.start, checkpoint: closing.id,
+                                              completed: story.completedAt != nil)
+            XCTAssertEqual(interrupted.nodeID, closing.id)
+            XCTAssertFalse(interrupted.isReplay)
+            interrupted.record { XCTAssertTrue(story.finishSpace(at: .now)) }
+
+            let saved = try XCTUnwrap(act.resume(story, position: nil))
+            let replay = StorySpaceVisit(start: act.start, checkpoint: saved.id,
+                                         completed: story.completedAt != nil)
+            XCTAssertTrue(replay.isReplay)
+            XCTAssertEqual(replay.nodeID, act.start)
+            var node = try XCTUnwrap(act.node(replay.nodeID))
+            for i in 0..<4 {
+                XCTAssertNil(node.endingNotice)
+                XCTAssertEqual(node.playerOptions.count, 3)
+                let option = try XCTUnwrap(node.playerOptions.dropFirst(i % 3).first)
+                replay.record { XCTFail("Replay must not save answers") }
+                let next = try XCTUnwrap(act.node(option.next))
+                XCTAssertNotEqual(node.background, next.background)
+                node = next
+            }
+            XCTAssertNotNil(node.endingNotice)
+            replay.record { XCTFail("Replay must not send the closing again") }
+        }
+    }
+
     func testRecoverOnlyBrokenSignalCheckpoints() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)

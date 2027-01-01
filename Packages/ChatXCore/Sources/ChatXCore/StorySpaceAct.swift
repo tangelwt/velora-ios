@@ -288,3 +288,20 @@ public struct StorySpaceAct: Codable, Sendable {
     }
 }
 
+
+/// Snapshot the mode once when a player opens. A completed save belongs to
+/// the original playthrough. Rewatching must not overwrite its choices,
+/// repeat the closing message or undo the next episode recommendation.
+public struct StorySpaceVisit: Sendable {
+    public let nodeID: String
+    public let isReplay: Bool
+
+    public init(start: String, checkpoint: String?, completed: Bool) {
+        isReplay = completed
+        nodeID = completed ? start : (checkpoint ?? start)
+    }
+
+    public func record(_ write: () throws -> Void) rethrows {
+        if !isReplay { try write() }
+    }
+}

@@ -710,6 +710,32 @@ final class SpaceEpisodeTests: XCTestCase {
         XCTAssertNil(progress.completionSummary)
     }
 
+    func testRemoteVisitOnlyReplaysAfterCompletion() throws {
+        let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
+        let act = episode.makeAct { $0 }
+        var progress = SpaceEpisodeProgress(episode: episode)
+        func visit() -> StorySpaceVisit {
+            StorySpaceVisit(start: act.start, checkpoint: progress.nodeId, completed: progress.isCompleted)
+        }
+        for id in ["arrival", "right", "signal"] {
+            let current = visit()
+            XCTAssertEqual(current.nodeID, id)
+            let question = try XCTUnwrap(episode.node(id))
+            let option = try XCTUnwrap(question.options.dropFirst(1).first)
+            current.record { progress.recordChoice(nodeId: id, option: option, chinese: false) }
+        }
+        let pending = visit()
+        XCTAssertEqual(pending.nodeID, "finale-b")
+        pending.record { progress.complete(endingNodeId: "finale-b", handoff: "Done", choiceSubject: nil) }
+        let saved = progress
+        let replay = visit()
+        XCTAssertEqual(replay.nodeID, "arrival")
+        XCTAssertEqual(act.node(replay.nodeID)?.playerOptions.count, 3)
+        XCTAssertEqual(episode.entryAssetIDs(nodeId: replay.nodeID).first, "image-sua-rain-1")
+        replay.record { progress.restart(startNodeId: replay.nodeID) }
+        XCTAssertEqual(progress, saved)
+    }
+
     func testMarkerQuestionRecordedOnceAcrossReplayAndReanswer() throws {
         let episode = try XCTUnwrap(SpaceEpisode.decodePlayable(detailData()))
         var progress = SpaceEpisodeProgress(episode: episode)
