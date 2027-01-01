@@ -130,3 +130,14 @@ public enum FlagshipPortrait: String, CaseIterable, Sendable {
         return nil
     }
 }
+
+extension FlagshipRole {
+    /// The opening and every sequel share one bundled score per character.
+    public var spaceSoundtrack: String {
+        switch self {
+        case .sua: "bundle:space-kpop.m4a"
+        case .vivienne: "bundle:space-jazz.m4a"
+        case .odette: "bundle:space-gym.m4a"
+        }
+    }
+}

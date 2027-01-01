@@ -324,3 +324,29 @@ public struct StorySpaceVisit: Sendable {
         if !isReplay { try write() }
     }
 }
+
+/// A transient first chat turn. Only the destination conversation may claim it.
+public struct SpaceChatHandoff: Identifiable, Sendable {
+    public let id = UUID()
+    public let account: String
+    public let companionID: String
+    public let text: String
+    public let ending: String
+
+    public init?(account: String, companionID: String, text: String, ending: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        self.account = account
+        self.companionID = companionID
+        self.text = trimmed
+        self.ending = ending
+    }
+
+    public static func take(from pending: inout Self?, account: String, companionID: String) -> Self? {
+        guard let turn = pending else { return nil }
+        guard turn.account == account else { pending = nil; return nil }
+        guard turn.companionID == companionID else { return nil }
+        pending = nil
+        return turn
+    }
+}

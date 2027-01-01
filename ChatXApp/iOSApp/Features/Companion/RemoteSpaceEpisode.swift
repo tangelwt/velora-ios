@@ -108,7 +108,6 @@ final class RemoteVoicePlayer {
 final class PreparedRemoteEpisode {
     let episode: SpaceEpisode
     let act: StorySpaceAct
-    let musicReference: String?
     /// Package sound effects by moment ("enter"/"choice"/"tap"/
     /// "knock"), as local file paths. A moment whose file has not
     /// landed yet keeps the bundled sound for that entry.
@@ -124,11 +123,10 @@ final class PreparedRemoteEpisode {
     // A foreground request for a clip or scene can join its prefetch.
     private var downloads: [String: Task<URL?, Never>] = [:]
 
-    private init(episode: SpaceEpisode, act: StorySpaceAct, musicReference: String?,
+    private init(episode: SpaceEpisode, act: StorySpaceAct,
                  sfxReferences: [String: String]) {
         self.episode = episode
         self.act = act
-        self.musicReference = musicReference
         self.sfxReferences = sfxReferences
     }
 
@@ -144,22 +142,9 @@ final class PreparedRemoteEpisode {
     static func prepare(_ episode: SpaceEpisode,
                         initialNodeId: String?) async -> PreparedRemoteEpisode {
         let service = SpaceEpisodeService.shared
-        // Deterministic verified-file paths for every downloadable
-        // declared asset, whether or not it has landed yet.
         let firstPicture = (initialNodeId.flatMap { episode.node($0) } ?? episode.startNode)?.backgroundAssetId
-        var paths: [String: String] = [:]
-        for asset in episode.assets where downloadable(asset) {
-            // Expired downloads are deleted before their path is
-            // referenced, so the player cannot show stale bytes
-            // while the re-download is still in flight.
-            if asset.id == firstPicture {
-                // The first frame can be read before prefetch runs. Reject corrupt cached bytes too.
-                _ = await service.cachedAssetURL(episode: episode, asset: asset)
-            } else {
-                await service.pruneExpiredAsset(episode: episode, asset: asset)
-            }
-            paths[asset.id] = await service.assetFileURL(episode: episode, asset: asset).path
-        }
+        let files = episode.assets.filter { $0.id != episode.mix?.musicAssetId && downloadable($0) }
+        let paths = await service.playbackPaths(episode: episode, assets: files, firstPicture: firstPicture)
         func reference(_ assetId: String?) -> String? {
             guard let assetId else { return nil }
             return paths[assetId]
@@ -174,7 +159,6 @@ final class PreparedRemoteEpisode {
         let prepared = PreparedRemoteEpisode(
             episode: episode,
             act: episode.makeAct(assetReference: reference),
-            musicReference: reference(episode.mix?.musicAssetId),
             sfxReferences: sfx)
         // Cancelled while loading (the host was dismissed): never
         // start a background prefetch nobody is left to cancel.
@@ -212,7 +196,7 @@ final class PreparedRemoteEpisode {
         prefetchTask?.cancel()
         let rest = episode.backgroundPrefetchAssetIDs(entryIDs: entryIDs)
             .compactMap { episode.asset($0) }
-            .filter(Self.downloadable)
+            .filter { $0.id != episode.mix?.musicAssetId && Self.downloadable($0) }
         guard !rest.isEmpty else { return }
         prefetchTask = Task(priority: .utility) { [weak self] in
             await withTaskGroup(of: Void.self) { group in
@@ -539,7 +523,6 @@ final class SpaceDirectory {
     var showing = false
     private(set) var shelf: SpaceSeries?
     private(set) var failed = false
-    private(set) var loading = false
     private var selection: SpaceEpisodeSummary?
     private var choseOpening = false
     private var request = UUID()
@@ -553,25 +536,49 @@ final class SpaceDirectory {
         shelf = SharedStoryPilot.shared.series(role: role, account: account, published: lastCatalogue.items)
     }
 
-    func invalidate() {
+    func invalidate(forgetCatalogue: Bool = false) {
+        if forgetCatalogue { lastCatalogue = nil }
         request = UUID()
         shelf = nil
         failed = false
-        loading = false
+    }
+
+    func prime(role: FlagshipRole, account: String) async {
+        let token = request
+        guard let cached = await SpaceEpisodeService.shared.cachedEpisodes(role: role),
+              !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
+        display(cached, role: role, account: account)
     }
 
     func load(role: FlagshipRole, account: String) async {
         guard AccountLocalCache.isStillCurrent(account) else { return }
         let token = UUID()
         request = token
-        loading = true
         failed = false
-        defer { if request == token { loading = false } }
-        let published = try? await SpaceEpisodeService.shared.allEpisodes(role: role)
+        if let lastCatalogue, lastCatalogue.account != account || lastCatalogue.role != role {
+            self.lastCatalogue = nil
+            shelf = nil
+        }
+        let service = SpaceEpisodeService.shared
+        await prime(role: role, account: account)
         guard !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
-        failed = published == nil
-        lastCatalogue = published.map { (account, role, $0) }
-        shelf = SharedStoryPilot.shared.series(role: role, account: account, published: published ?? [])
+        do {
+            let updated = try await service.allEpisodes(role: role)
+            guard !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
+            display(updated, role: role, account: account)
+        } catch {
+            guard !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
+            if case SpaceEpisodeServiceError.unpublished(_) = error {
+                lastCatalogue = nil
+                shelf = nil
+            }
+            failed = shelf == nil
+        }
+    }
+
+    private func display(_ items: [SpaceEpisodeSummary], role: FlagshipRole, account: String) {
+        lastCatalogue = (account, role, items)
+        shelf = SharedStoryPilot.shared.series(role: role, account: account, published: items)
     }
 
     func choose(_ summary: SpaceEpisodeSummary?) {
@@ -606,9 +613,7 @@ struct SpaceDirectorySheet: View {
                                 done: item.status == .finished, reading: item.status != .unread)
                         }
                     }
-                    if directory.loading {
-                        ProgressView().frame(maxWidth: .infinity)
-                    } else if directory.failed {
+                    if directory.failed {
                         Text(zh ? "暂时无法更新目录，下拉重试。" : "Couldn’t update stories. Pull to retry.")
                             .foregroundStyle(.secondary)
                     }
@@ -656,32 +661,30 @@ struct SpaceDirectorySheet: View {
 }
 
 extension PreparedRemoteEpisode {
-    // A preview is decorative only. It never bypasses the detail request,
-    // advances the scene, or opens the voice gate.
-    private static let bannerURLs = NSCache<NSString, NSURL>()
-
-    private static func bannerKey(_ summary: SpaceEpisodeSummary) -> NSString {
-        "\(summary.id):\(summary.contentHash ?? "")" as NSString
-    }
-
-    static func cachedBanner(_ summary: SpaceEpisodeSummary) -> UIImage? {
-        guard let url = bannerURLs.object(forKey: bannerKey(summary)) else { return nil }
-        return PublicAvatarImageCache.shared.cachedPortrait(url as URL)
-    }
-
-    /// No voice, progress mutation or analytics during banner display.
-    static func banner(_ summary: SpaceEpisodeSummary) async throws -> UIImage? {
-        let service = SpaceEpisodeService.shared
-        let episode = try await service.episode(id: summary.episodeId, version: summary.version)
-        guard !Task.isCancelled, episode.episodeId == summary.episodeId,
-              episode.version == summary.version, episode.flagshipRole == summary.flagshipRole,
-              let asset = episode.asset(episode.startNode?.backgroundAssetId), downloadable(asset)
-        else { return nil }
-        let url = try await service.downloadAsset(episode: episode, asset: asset)
+    /// Prepare only the recommended episode. Use the opening on the banner
+    /// and the saved question for playback. No progress changes or playback.
+    static func banner(_ episode: SpaceEpisode) async throws -> UIImage? {
+        guard let asset = episode.asset(episode.startNode?.backgroundAssetId),
+              downloadable(asset) else { return nil }
+        let url = try await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
         try Task.checkCancellation()
-        let image = await PublicAvatarImageCache.shared.portrait(for: url)
-        if image != nil { bannerURLs.setObject(url as NSURL, forKey: bannerKey(summary)) }
-        return image
+        return await PublicAvatarImageCache.shared.portrait(for: url)
+    }
+
+    static func warmEntry(_ episode: SpaceEpisode, checkpoint: String?) async throws {
+        guard let node = checkpoint.flatMap({ episode.node($0) }) ?? episode.startNode else { return }
+        let service = SpaceEpisodeService.shared
+        if node.backgroundAssetId != episode.startNode?.backgroundAssetId,
+           let picture = episode.asset(node.backgroundAssetId), downloadable(picture) {
+            try Task.checkCancellation()
+            let file = try await service.downloadAsset(episode: episode, asset: picture)
+            _ = await PublicAvatarImageCache.shared.portrait(for: file)
+        }
+        guard episode.effectiveAutoVoice else { return }
+        for clip in episode.playbackAssets(nodeID: node.id, optionID: nil) where downloadable(clip) {
+            try Task.checkCancellation()
+            _ = try await service.downloadAsset(episode: episode, asset: clip)
+        }
     }
 }
 
