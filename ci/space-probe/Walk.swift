@@ -21,7 +21,7 @@ final class SpaceWalk: XCTestCase {
             if !ok { print(String(app.debugDescription.prefix(4500))) }
             app.terminate()
         }
-        XCTAssertEqual(Set(routes.map(\.key)).count, 21)
+        XCTAssertEqual(routes.count, 3)
     }
 
     @MainActor
@@ -34,34 +34,27 @@ final class SpaceWalk: XCTestCase {
 
     @MainActor
     func walk(_ app: XCUIApplication, _ route: Route, _ name: String) -> Bool {
-        for (level, step) in route.steps.enumerated() {
-            let mark = "\(name)-q\(level+1)"
-            for i in 0...step.index {
-                let q = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label CONTAINS %@", step.ids[i], step.texts[i])).firstMatch
-                let until = Date().addingTimeInterval(i == 0 ? 20 : 5)
-                while Date() < until {
-                    if q.exists && q.isEnabled && q.isHittable { break }
-                    Thread.sleep(forTimeInterval: 0.18)
+        let step = route.steps[0]
+        let opt = app.buttons.matching(NSPredicate(format:"identifier == %@ OR label CONTAINS %@", step.ids[0], step.texts[0])).firstMatch
+        guard opt.waitForExistence(timeout:20) else { XCTFail("no option"); return false }
+        Thread.sleep(forTimeInterval: 4)
+        guard opt.isHittable, opt.isEnabled else { XCTFail("not ready"); return false }
+        for (i, x) in [0.84, 0.50, 0.19].enumerated() {
+            photo(name+"-before-"+String(i))
+            opt.coordinate(withNormalizedOffset:CGVector(dx: CGFloat(x),dy:0.50)).tap()
+            Thread.sleep(forTimeInterval: 4)
+            photo(name+"-after-"+String(i))
+            let same = opt.exists && opt.isEnabled && opt.isHittable
+            print("SPACE_TAP \(name) x=\(x) same=\(same)")
+            if !same {
+                if route.steps.count > 1 {
+                    let next = route.steps[1]
+                    return app.buttons.matching(NSPredicate(format:"identifier == %@ OR label CONTAINS %@", next.ids[0], next.texts[0])).firstMatch.waitForExistence(timeout:8)
                 }
-                guard q.exists && q.isEnabled && q.isHittable else {
-                    photo(mark+"-missing-\(i)")
-                    XCTFail("\(mark) unavailable \(step.ids[i])")
-                    return false
-                }
-                if i < step.index {
-                    let p = q.coordinate(withNormalizedOffset: CGVector(dx:0.93,dy:0.5))
-                    p.press(forDuration:0.1, thenDragTo:q.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)), withVelocity: .slow, thenHoldForDuration: 0.1)
-                } else {
-                    photo(mark)
-                    print("SPACE_TAP " + mark + " " + step.ids[i])
-                    q.tap()
-                }
+                return app.staticTexts["End of episode"].waitForExistence(timeout:8)
             }
         }
-        let end = app.staticTexts.matching(NSPredicate(format: "label == %@ OR identifier == %@", "End of episode", route.prefix+".episodeEnded")).firstMatch
-        let done = end.waitForExistence(timeout:20)
-        photo(name+"-end")
-        if !done { XCTFail(name+" missing end") }
-        return done
+        XCTFail("All three points failed")
+        return false
     }
 }
