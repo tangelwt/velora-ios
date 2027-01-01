@@ -92,11 +92,13 @@ final class SharedStoryPilot {
                  companion: CompanionProfile, account: String) throws {
         guard let role = companion.flagship,
               let node = currentNode(in: act, account: account, role: role),
-              let actual = act.option(option.id, at: node.id), actual.next == option.next,
-              !custom || node.isSignal else { throw SaveError.unavailable }
+              let actual = act.option(option.id, at: node.id), actual.next == option.next else { throw SaveError.unavailable }
         var current = state(for: account, role: role)
         if node.isSignal {
-            guard let value = StorySpaceAct.shortSignal(text), let preset = actual.action.preset,
+            // A sentence can answer the signal question. Only a short answer
+            // becomes the shared signal; otherwise use the matched cue.
+            let cue = StorySpaceAct.shortSignal(text) ?? (custom ? actual.text.text(chinese: current.replyChinese ?? false) : nil)
+            guard let value = cue, let preset = actual.action.preset,
                   let signal = SharedStory.signal(value, role: role),
                   let scope = AccountLocalCache.memoryNamespace(for: companion),
                   !CompanionMemorySync.shared.wasDeleted(current.story.signalID, namespace: scope),
@@ -105,7 +107,7 @@ final class SharedStoryPilot {
             else { throw SaveError.unavailable }
             let zh = current.replyChinese ?? false
             guard let choice = CompanionMemory(kind: .choice, subject: act.choiceSubject.text(chinese: zh),
-                                                value: response.text.text(chinese: zh)),
+                                                value: current.typedChoice ?? response.text.text(chinese: zh)),
                   let date = CompanionMemory(kind: .date, subject: act.title.text(chinese: zh),
                                              value: Self.day(current.story.startedAt ?? .now)) else { throw SaveError.unavailable }
             try storeMemories([(current.story.choiceID, choice), (current.story.dateID, date),
@@ -115,7 +117,8 @@ final class SharedStoryPilot {
             VeloraAnalytics.story(role, .signal, ["option": custom ? "custom" : preset.preset])
         } else if node.stage == .confession {
             current.replyID = actual.id
-            current.replyChinese = text == actual.text.zh
+            current.typedChoice = custom ? text : nil
+            current.replyChinese = custom ? text.range(of: #"\p{Han}"#, options: .regularExpression) != nil : text == actual.text.zh
             VeloraAnalytics.story(role, .branch, ["branch": actual.id])
         }
         current.spaceNode = actual.next

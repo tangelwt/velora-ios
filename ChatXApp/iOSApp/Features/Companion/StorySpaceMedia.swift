@@ -363,7 +363,7 @@ struct SpacePhotoAlbum {
     }
 
     // An iOS container's absolute path can change after an app update.
-    private func identifier(_ reference: String) -> String? {
+    func identifier(_ reference: String) -> String? {
         guard let url = StoryArtwork.url(reference) else { return nil }
         if reference.hasPrefix("bundle:") || url.scheme == "https" { return reference }
         let prefix = cacheRoot.standardizedFileURL.path + "/"
@@ -371,7 +371,7 @@ struct SpacePhotoAlbum {
         return "cache:" + String(url.standardizedFileURL.path.dropFirst(prefix.count))
     }
 
-    private func source(_ id: String) -> URL? {
+    func source(_ id: String) -> URL? {
         if id.hasPrefix("cache:") {
             let url = cacheRoot.appendingPathComponent(String(id.dropFirst(6))).standardizedFileURL
             guard url.path.hasPrefix(cacheRoot.standardizedFileURL.path + "/") else { return nil }
@@ -440,19 +440,18 @@ struct SpaceChatBackdrop: View {
     @State private var picture: UIImage?
 
     var body: some View {
-        GeometryReader { bounds in
+        // Match the original portrait: centred aspect fill, clipped to the
+        // screen. ChatConvoScreen already supplies the single 28% scrim.
+        ZStack {
+            Color.clear
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill()
-                    .frame(width: bounds.size.width, height: bounds.size.height)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(colors: [.black.opacity(0.32), .black.opacity(0.08), .black.opacity(0.42)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
                     .id(ObjectIdentifier(picture))
                     .transition(.opacity)
             }
         }
+        .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
+        .clipped()
         .accessibilityHidden(true)
         .allowsHitTesting(false)
         .task(id: spaceOpen) {

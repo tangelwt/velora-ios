@@ -1279,8 +1279,8 @@ public struct SpaceEpisodeProgress: Codable, Equatable, Sendable {
 
     public mutating func recordChoice(nodeId: String, option: SpaceEpisode.Option,
                                       chinese: Bool, choiceSubject: String? = nil,
-                                      now: Date = .now) {
-        let selected = option.text.text(chinese: chinese)
+                                      customText: String? = nil, now: Date = .now) {
+        let selected = customText ?? option.text.text(chinese: chinese)
         // Contract markers are instructions, not copy: "choice" (and
         // the signal markers) save the subject plus the selected text,
         // "" saves nothing, and the literal marker never becomes a

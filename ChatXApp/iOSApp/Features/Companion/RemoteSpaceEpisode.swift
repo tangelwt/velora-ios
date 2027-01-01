@@ -390,7 +390,6 @@ struct RemoteSpaceEpisodeSection: View {
     let companion: CompanionProfile
     let account: String
     var bottomPadding: CGFloat = 0
-    var inChat = false
     var hasPro = false
     @State private var pilot = SharedStoryPilot.shared
     /// Whether the root presenter is currently showing a space;
@@ -410,10 +409,10 @@ struct RemoteSpaceEpisodeSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(summaries) { summary in
                         if let chapter = SpaceRelationship.Chapter(role: role, episodeID: summary.episodeId) {
-                            if pilot.visible(chapter, account: account, chat: inChat) {
+                            if pilot.visible(chapter, account: account, chat: false) {
                                 row(summary, role: role, latest: true, chapter: chapter)
                             }
-                        } else if !inChat || role != .vivienne {
+                        } else {
                             // Keep the rest of her catalogue on the profile.
                             row(summary, role: role, latest: summary.id == summaries.first?.id)
                         }
@@ -484,13 +483,6 @@ struct RemoteSpaceEpisodeSection: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier(role.screenID + ".remoteEpisode." + summary.episodeId)
 
-            if inChat, let chapter {
-                Button(zh ? "以后再说" : "Maybe later") {
-                    pilot.updateLine(account: account) { $0.decline(chapter) }
-                }
-                .font(.footnote)
-                .buttonStyle(.plain)
-            }
             if let progress {
                 VStack(spacing: 6) {
                     Image(systemName: progress.isCompleted

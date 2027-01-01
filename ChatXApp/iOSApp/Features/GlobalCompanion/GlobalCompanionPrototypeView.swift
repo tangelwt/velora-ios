@@ -1321,7 +1321,7 @@ private final class VeloraRuntimeState {
     /// bundled space — never a fullScreenCover owned by the entry
     /// list, which an entry refresh could dismiss mid-episode.
     func openRemoteSpace(_ companion: CompanionProfile, account: String,
-                         summary: SpaceEpisodeSummary) {
+                         summary: SpaceEpisodeSummary, replay: Bool = false) {
         guard presentedSpace == nil,
               SharedStoryPilot.shared.canPlay(companion, account: account),
               summary.flagshipRole == companion.flagship,
@@ -1329,7 +1329,7 @@ private final class VeloraRuntimeState {
               canEnterEpisode(summary) else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         presentedSpace = StorySpaceDestination(account: account, companion: companion,
-                                               remoteSummary: summary)
+                                               remoteSummary: summary, replay: replay)
     }
 
     // Switch in place. A delayed callback from the old episode cannot replace
@@ -2783,13 +2783,19 @@ private final class VeloraRuntimeState {
         return ProactiveInbox.shared.merge(cached.isEmpty && includesGreeting ? FigmaChatMessage.seed(for: companion) : cached, for: companion.id)
     }
 
-    func deliverStoryClosing(_ text: String, event: String, companion: CompanionProfile, account: String) throws {
+    func deliverStoryClosing(_ text: String, act: StorySpaceAct, photo: String?,
+                             companion: CompanionProfile, account: String) throws {
+        let event = act.closingEvent
+        let picture = companion.flagship.flatMap { role in
+            photo.flatMap { SpacePhotoAlbum(account: account, role: role).identifier($0) }
+        }
         guard AccountLocalCache.isStillCurrent(account) else { throw CocoaError(.userCancelled) }
         var thread = loadChatMessages(for: companion, includesGreeting: false)
         guard !thread.contains(where: { $0.spaceClosingID == event }) else { return }
         let id = max(FigmaChatMessage.nextId(), (thread.last?.id ?? 0) + 1)
         thread.append(FigmaChatMessage(id: id, fromUser: false, kind: .text(text),
-                                       time: FigmaChatMessage.currentTimeString(), spaceClosingID: event))
+                                       time: FigmaChatMessage.currentTimeString(), spaceClosingID: event,
+                                       spaceTitle: act.title, spaceThumbnail: picture))
         saveChatMessages(thread, for: companion, expectedAccount: .some(account))
         guard AccountLocalCache.isStillCurrent(account),
               cachedChatMessages(for: companion).last?.spaceClosingID == event else {
@@ -6086,6 +6092,7 @@ private struct StorySpaceDestination: Identifiable {
     let companion: CompanionProfile
     /// Non-nil for a published remote episode; nil is the bundled act.
     var remoteSummary: SpaceEpisodeSummary? = nil
+    var replay = false
 
     var route: SpacePresentationRoute { SpacePresentationRoute(summary: remoteSummary) }
 }
@@ -6106,7 +6113,7 @@ private struct StorySpacePresenter: ViewModifier {
                 Group {
                     if let summary = route.remoteSummary {
                         RemoteStorySpaceHost(account: route.account, companion: route.companion,
-                                             runtime: runtime, summary: summary,
+                                             runtime: runtime, summary: summary, replay: route.replay,
                                              seriesLink: runtime.seriesLink(for: route),
                                              sendToChat: { onSend(route, $0, $1) },
                                              close: { runtime.closeSpace(id: route.id) })
@@ -6216,7 +6223,7 @@ private struct StorySpaceHost: View {
                 guard !entry.visit.isReplay else { return }
                 try pilot.advance(in: act, option: option, text: text, custom: custom,
                                   companion: companion, account: account)
-            }, advanceScene: { node, chinese in
+            }, advanceScene: { node, chinese, photo in
                 guard !entry.visit.isReplay else { return }
                 try pilot.advanceScene(in: act, from: node.id, companion: companion, account: account) {
                     let stayedNow = pilot.stayed(in: act, account: account, companion: companion)
@@ -6227,12 +6234,12 @@ private struct StorySpaceHost: View {
                         guard let handoff = node.handoff else { throw CocoaError(.fileReadCorruptFile) }
                         line = handoff.text(chinese: chinese)
                     }
-                    try runtime.deliverStoryClosing(line, event: act.closingEvent,
+                    try runtime.deliverStoryClosing(line, act: act, photo: photo,
                                                     companion: companion, account: account)
                 }
-            }, reply: { text, history, scene, shots in
+            }, reply: { text, history, scene, routes in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
-                                         history: history, scene: scene, shots: shots)
+                                         history: history, scene: scene, routes: routes)
             }, speak: { text, live in
                 await voiceCache.speak(text, live: live, companion: companion, runtime: runtime)
             }, prefetch: { text in
@@ -6300,6 +6307,7 @@ private struct RemoteStorySpaceHost: View {
     let companion: CompanionProfile
     let runtime: VeloraRuntimeState
     let summary: SpaceEpisodeSummary
+    let replay: Bool
     let seriesLink: SpaceSeriesLink
     let sendToChat: (String, String) -> Bool
     /// Same close path as the bundled space: the root presenter
@@ -6431,7 +6439,7 @@ private struct RemoteStorySpaceHost: View {
         }
         // Select the same question for image prefetch and for the first card.
         let visit = StorySpaceVisit(start: start.id, checkpoint: state.nodeId,
-                                    completed: state.isCompleted)
+                                    completed: replay || state.isCompleted)
         let chapter = SpaceRelationship.Chapter(role: role, episodeID: episode.episodeId)
         if let chapter, !SharedStoryPilot.shared.visible(chapter, account: account, chat: false) {
             close()
@@ -6478,15 +6486,15 @@ private struct RemoteStorySpaceHost: View {
         return SharedStoryView(
             role: role, act: prepared.act, initial: initial, artwork: artwork(role),
             stayedInitially: !visit.isReplay && progress?.choseStay == true,
-            commit: { option, text, _ in
-                try visit.record { try commit(option: option, text: text, role: role) }
-            }, advanceScene: { node, chinese in
+            commit: { option, text, custom in
+                try visit.record { try commit(option: option, customText: custom ? text : nil, role: role) }
+            }, advanceScene: { node, chinese, photo in
                 try visit.record {
-                    try advanceScene(node: node, chinese: chinese, role: role, act: prepared.act)
+                    try advanceScene(node: node, chinese: chinese, role: role, act: prepared.act, photo: photo)
                 }
-            }, reply: { text, history, scene, shots in
+            }, reply: { text, history, scene, routes in
                 await runtime.spaceReply(companion: companion, account: account, text: text,
-                                         history: history, scene: scene, shots: shots)
+                                         history: history, scene: scene, routes: routes)
             }, speak: { text, live in
                 if live {
                     return await voiceCache.speak(text, live: true,
@@ -6494,12 +6502,8 @@ private struct RemoteStorySpaceHost: View {
                 }
                 return false // Fixed lines use node + option identity below.
             },
-            // Visibility only. layout.optionsStyle ("swipe"/"list")
-            // is recorded from the package but intentionally does not
-            // change the player: both styles use the existing swipe
-            // visuals (UI freeze).
-            showsOptions: layout.showsOptions,
-            showsComposer: layout.composer,
+            // Use the shared player's answer row and composer even for
+            // old studio drafts with preview-only visibility switches.
             showsCall: layout.call,
             sfxEnabled: layout.sfx,
             sfxReferences: prepared.sfxReferences,
@@ -6552,7 +6556,7 @@ private struct RemoteStorySpaceHost: View {
             }
     }
 
-    private func commit(option: StorySpaceAct.Option, text: String, role: FlagshipRole) throws {
+    private func commit(option: StorySpaceAct.Option, customText: String?, role: FlagshipRole) throws {
         guard var state = progress, let episode = prepared?.episode else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -6565,7 +6569,7 @@ private struct RemoteStorySpaceHost: View {
             throw CocoaError(.fileWriteUnknown)
         }
         state.recordChoice(nodeId: node.id, option: actual, chinese: zh,
-                           choiceSubject: episode.choiceSubject.text(chinese: zh))
+                           choiceSubject: episode.choiceSubject.text(chinese: zh), customText: customText)
         progress = state
         RemoteSpaceEpisodeProgressStore.save(state, account: account, role: role)
         RemoteSpaceEpisodeMemory.write(episode: episode, companion: companion,
@@ -6573,7 +6577,7 @@ private struct RemoteStorySpaceHost: View {
     }
 
     private func advanceScene(node: StorySpaceAct.Node, chinese: Bool,
-                              role: FlagshipRole, act: StorySpaceAct) throws {
+                              role: FlagshipRole, act: StorySpaceAct, photo: String?) throws {
         guard node.stage == .ending, var state = progress,
               let episode = prepared?.episode else {
             throw CocoaError(.fileWriteUnknown)
@@ -6584,7 +6588,7 @@ private struct RemoteStorySpaceHost: View {
             ?? episode.callback.text(chinese: chinese)
         // Deliver into chat first; only then mark completed, so a failed
         // delivery stays retryable on re-entry instead of being lost.
-        try runtime.deliverStoryClosing(handoff, event: act.closingEvent,
+        try runtime.deliverStoryClosing(handoff, act: act, photo: photo,
                                         companion: companion, account: account)
         state.complete(endingNodeId: node.id, handoff: handoff,
                        choiceSubject: episode.choiceSubject.text(chinese: chinese))
@@ -6616,21 +6620,24 @@ private struct RemoteStorySpaceHost: View {
 
 private extension VeloraRuntimeState {
     func spaceReply(companion: CompanionProfile, account: String, text: String,
-                    history: [StoryLine], scene: String, shots: [String]) async -> String? {
+                    history: [StoryLine], scene: String, routes: [String]) async -> String? {
         guard !isStreaming, AccountLocalCache.isStillCurrent(account), !Task.isCancelled else { return nil }
         // Space replies use the same chat turn and relationship context as ordinary talk.
         // streamReply checks the allowance once for this turn.
         let context = history.enumerated().map { i, line in
             FigmaChatMessage(id: i, fromUser: line.user, kind: .text(line.text), time: "")
         }
-        let shotList = shots.isEmpty ? "none" : shots.joined(separator: ", ")
+        guard !routes.isEmpty else { return nil }
         let chinese = text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
         let instruction = """
         Current scene: \(scene). Stay in character. Answer the user in their language in one or two \
         short spoken lines. \(chinese ? "The user wrote Chinese. Reply only in Chinese." : "") \
-        Keep the scene here. Leave decisions to the user. \
-        End with exactly one tag from this list: \(shotList). Use the form [shot:name]. \
-        Pick the picture that matches this reply. Do not mention the tag in the spoken line.
+        Match the user's intent to the closest numbered answer below. The text after the arrow \
+        is your next scripted line, for continuity only. Respond to what the user actually said. \
+        Do not quote the next line, ask another question or assume consent. \
+        End with exactly one hidden tag [route:N]. Replace N with the matching answer number. \
+        Never describe the choices, routing or tags in the spoken reply.
+        \(routes.joined(separator: "\n"))
         """
         var result = ""
         let sent = await streamReply(companion: companion, messages: context, userText: text,
@@ -6644,7 +6651,6 @@ private extension VeloraRuntimeState {
             spoken = "这句我接不住。我还在这儿。今晚你真正想说的，告诉我。"
         }
         guard !spoken.isEmpty else { return nil }
-        if let shot = parsed.shot { return spoken + " [shot:\(shot)]" }
         return spoken
     }
 }
@@ -11082,8 +11088,35 @@ private struct FlagshipChatPortrait: View {
     }
 }
 
+private struct SpaceReplayThumbnail: View {
+    let album: SpacePhotoAlbum
+    let photo: String?
+    let companion: CompanionProfile
+    @State private var picture: UIImage?
+
+    var body: some View {
+        Group {
+            if let picture { Image(uiImage: picture).resizable().scaledToFill() }
+            else { CompanionImage(companion: companion) }
+        }
+        .frame(width: 52, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityHidden(true)
+        .task(id: photo) {
+            guard let photo, let url = album.source(photo) else { return }
+            let image = await PublicAvatarImageCache.shared.image(for: url)
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(album.account) else { return }
+            picture = image
+        }
+    }
+}
+
 private struct ChatConvoScreen: View {
     @State private var portraitEmotion: String?
+    @State private var replayEpisodes: [SpaceEpisodeSummary] = []
+    @State private var replayRequest: String?
+    @State private var replayUnavailable = false
+    @Environment(\.locale) private var storyLocale
 
     private var emotionPhotos: [String: String] {
         guard let role = companion.flagship else { return [:] }
@@ -11233,6 +11266,17 @@ private struct ChatConvoScreen: View {
                 Color.black.opacity(0.28)
             }
             .ignoresSafeArea()
+        }
+        .onChange(of: runtime.presentedSpace?.id) { _, id in
+            // Opening the player above an existing chat does not recreate its state.
+            guard id == nil, runtime.spaceChat == nil, allowsChat else { return }
+            let saved = runtime.loadChatMessages(for: companion, includesGreeting: false)
+            let existing = Set(messages.compactMap(\.spaceClosingID))
+            let newClosings = saved.filter { message in
+                guard let event = message.spaceClosingID else { return false }
+                return !existing.contains(event)
+            }
+            messages.append(contentsOf: newClosings)
         }
         .onChange(of: runtime.isStreaming ? nil : runtime.spaceChat?.id, initial: true) { _, id in
             guard id != nil, allowsChat,
@@ -11404,15 +11448,11 @@ private struct ChatConvoScreen: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
                     ForEach(messages) { message in
-                        chatMessage(message)
-                        if message.vivienneStoryEvent == "invitation" {
-                            storyInvitation(.proactive)
+                        if allowsChat, let role = companion.flagship, let event = message.spaceClosingID {
+                            replayCard(message, event: event, role: role)
                         }
+                        chatMessage(message)
                     }
-                    if !messages.contains(where: { $0.vivienneStoryEvent == "invitation" }) {
-                        storyInvitation(.chat)
-                    }
-                    remoteInvitation
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 4)
@@ -11440,6 +11480,30 @@ private struct ChatConvoScreen: View {
             // mid-list (owner regression report 2026-07-18), so entry must
             // issue NO scrollTo at all.
             .defaultScrollAnchor(.bottom)
+            .task(id: companion.id) {
+                replayEpisodes = []
+                guard allowsChat, let role = companion.flagship,
+                      messages.contains(where: { $0.spaceClosingID?.hasPrefix("space.remote.") == true }) else { return }
+                let service = SpaceEpisodeService.shared
+                var catalogue = await service.cachedEpisodes(role: role) ?? []
+                // Older closing messages contain the event ID but no title.
+                let legacyIDs = messages.compactMap { message -> String? in
+                    guard message.spaceTitle == nil, let event = message.spaceClosingID else { return nil }
+                    return Self.remoteID(for: event)
+                }
+                if !Task.isCancelled, !Set(legacyIDs).isSubset(of: Set(catalogue.map(\.episodeId))),
+                   let fresh = try? await service.allEpisodes(role: role) {
+                    catalogue = fresh
+                }
+                if !Task.isCancelled, replayEpisodes.isEmpty { replayEpisodes = catalogue }
+            }
+            .task(id: replayRequest) {
+                if let replayRequest { await replayEpisode(replayRequest) }
+            }
+            .alert(storyLocale.language.languageCode?.identifier == "zh" ? "暂时无法打开这一篇" : "Story unavailable",
+                   isPresented: $replayUnavailable) {
+                Button("OK", role: .cancel) {}
+            }
             // Initial history load (0 → N) is handled by defaultScrollAnchor
             // and must NOT scroll here; only genuinely new messages re-pin,
             // covering the case where the user had scrolled up to read.
@@ -11465,50 +11529,69 @@ private struct ChatConvoScreen: View {
         }
     }
 
-    // One current invitation, independent of previously delivered chat bubbles.
+    // Keep the card attached to the recorded closing, even across a relaunch
+    // or guest-history merge. A catalogue refresh never creates a chat entry.
     @ViewBuilder
-    private var remoteInvitation: some View {
+    private func replayCard(_ message: FigmaChatMessage, event: String, role: FlagshipRole) -> some View {
+        let zh = storyLocale.language.languageCode?.identifier == "zh"
         let account = AccountLocalCache.localNamespaceID
-        if allowsChat, let role = companion.flagship,
-           storyPilot.hasFinished(role, account: account) || runtime.hasCompletedTextChat(for: companion) {
-            RemoteSpaceEpisodeSection(
-                companion: companion, account: account, inChat: true, hasPro: runtime.tier == .pro,
-                spacePresented: runtime.presentedSpace != nil
-            ) { summary, owner in
-                isMessageFieldFocused = false
-                runtime.openRemoteSpace(companion, account: owner, summary: summary)
+        let remoteID = Self.remoteID(for: event)
+        let summary = replayEpisodes.first { $0.episodeId == remoteID && $0.flagshipRole == role }
+        let title = message.spaceTitle?.text(chinese: zh) ?? summary?.title.text(chinese: zh)
+            ?? (remoteID == nil ? role.script.title : (zh ? "空间故事" : "Space story"))
+        Button {
+            guard AccountLocalCache.isStillCurrent(account) else { return }
+            isMessageFieldFocused = false
+            if let remoteID {
+                replayRequest = remoteID
+            } else if event.hasPrefix("space.\(role.storyID).v") {
+                runtime.openSpace(companion, account: account, entry: .chat)
             }
-            .padding(.horizontal, 16)
+        } label: {
+            HStack(spacing: 12) {
+                SpaceReplayThumbnail(album: SpacePhotoAlbum(account: account, role: role),
+                                     photo: message.spaceThumbnail, companion: companion)
+                    .id([account, event])
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.bold()).lineLimit(2)
+                    Text(zh ? "已完成 · 点击回看" : "Completed · Replay")
+                        .font(.caption).foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.circle").font(.title2)
+            }
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.leading)
+            .padding(10)
+            .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 18))
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(role.screenID + ".replay." + event)
+        .padding(.horizontal, 14)
     }
 
-    @ViewBuilder
-    private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
-        // Story state is local (guest-local signed out, merged at
-        // sign-in), so the invitation does not require an account.
+    private static func remoteID(for event: String) -> String? {
+        // Existing IDs are space.remote.<episodeId>.v<version>.closing.
+        let parts = event.split(separator: ".")
+        guard parts.count == 5, parts[0] == "space", parts[1] == "remote",
+              parts[3].hasPrefix("v"), parts[4] == "closing" else { return nil }
+        return String(parts[2])
+    }
+
+    private func replayEpisode(_ id: String) async {
+        guard let role = companion.flagship else { return }
         let account = AccountLocalCache.localNamespaceID
-        if allowsChat, let role = companion.flagship, storyPilot.canPlay(companion, account: account),
-           !(role == .vivienne && storyPilot.hasFinished(role, account: account)),
-           entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    isMessageFieldFocused = false
-                    runtime.openSpace(companion, account: account, entry: entry)
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(role.script.title).font(.subheadline.bold())
-                        if entry == .chat {
-                            Text(role.script.invitation).font(.footnote)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier(role.screenID + ".inbox")
-            }
-            .padding(.horizontal, 16)
+        defer { if !Task.isCancelled { replayRequest = nil } }
+        if !replayEpisodes.contains(where: { $0.episodeId == id && $0.flagshipRole == role }) {
+            let list = try? await SpaceEpisodeService.shared.allEpisodes(role: role)
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+            if let list { replayEpisodes = list }
         }
+        guard let summary = replayEpisodes.first(where: { $0.episodeId == id && $0.flagshipRole == role }) else {
+            replayUnavailable = true
+            return
+        }
+        runtime.openRemoteSpace(companion, account: account, summary: summary, replay: true)
     }
 
     @ViewBuilder
@@ -12492,6 +12575,8 @@ struct FigmaChatMessage: Identifiable, Codable, Sendable {
     var vivienneStoryEvent: String? = nil
     // A spoken closing line remains ordinary assistant context for the user's reply.
     var spaceClosingID: String? = nil
+    var spaceTitle: StorySpaceAct.Copy? = nil
+    var spaceThumbnail: String? = nil
     // A local display id may be renumbered when two histories merge.
     var contextDate: Date? = .now
     var syncID: String? = UUID().uuidString
@@ -16846,7 +16931,8 @@ enum AccountLocalCache {
                     didCompleteUserTurn: message.didCompleteUserTurn,
                     isVivienneStoryEcho: message.isVivienneStoryEcho,
                     vivienneStoryEvent: message.vivienneStoryEvent,
-                    spaceClosingID: message.spaceClosingID, contextDate: message.contextDate,
+                    spaceClosingID: message.spaceClosingID, spaceTitle: message.spaceTitle,
+                    spaceThumbnail: message.spaceThumbnail, contextDate: message.contextDate,
                     syncID: message.syncID, restoredFromServer: message.restoredFromServer,
                     syncIncomplete: message.syncIncomplete
                 )

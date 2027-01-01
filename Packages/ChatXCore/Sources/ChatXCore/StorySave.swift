@@ -9,6 +9,7 @@ public struct StorySave: Codable, Sendable {
     public var spaceVersion: Int?
     public var replyID: String?
     public var replyChinese: Bool?
+    public var typedChoice: String?
     public var signalAction: StorySpaceAct.Action?
 
     public init(story: SharedStory, visit: SharedStoryVisit? = nil, spaceVersion: Int? = nil) {

@@ -8,7 +8,7 @@ struct StoryLine: Identifiable, Sendable {
     let text: String
 }
 
-/// The host owns persistence and chat calls. A typed conversation never selects a branch.
+/// The host saves each answer. A typed reply takes one of the current question’s authored paths.
 struct SharedStoryView: View {
     typealias Node = StorySpaceAct.Node
     typealias Option = StorySpaceAct.Option
@@ -18,17 +18,10 @@ struct SharedStoryView: View {
     let artwork: StoryArtwork
     let stayedInitially: Bool
     let commit: (Option, String, Bool) throws -> Void
-    let advanceScene: (Node, Bool) throws -> Void
+    let advanceScene: (Node, Bool, String?) throws -> Void
     let reply: @MainActor (String, [StoryLine], String, [String]) async -> String?
     var speak: @MainActor (String, Bool) async -> Bool = { _, _ in false }
     var prefetch: @MainActor (String) async -> Void = { _ in }
-    /// Remote episode layout switches. Defaults reproduce the bundled
-    /// acts exactly; a published package may hide pieces of the chrome.
-    /// Visibility only: a package whose layout.options style is "list"
-    /// still plays in this existing swipe player — the style is data,
-    /// the screen does not change (UI freeze).
-    var showsOptions = true
-    var showsComposer = true
     var showsCall = true
     var sfxEnabled = true
     /// Package sound effects by moment ("enter"/"choice"/"tap"/
@@ -44,9 +37,9 @@ struct SharedStoryView: View {
     /// Per-option tone tags from the package, keyed by "nodeId/optionId".
     var optionTags: [String: String] = [:]
     var voiceTimeoutSeconds: Double = 25
-    /// Published remote episode: its own scene pictures always win
-    /// over the bundled acts' legacy shots, free-input replies never
-    /// switch the picture, and a line with no ready voice is a silent
+    /// Published remote episodes use their own scene pictures. Both
+    /// answer modes keep the current frame until the next question.
+    /// A fixed line with no ready voice is a silent
     /// subtitle (readable dwell, no missing-voice notice) instead of
     /// an error. Layout and controls are identical either way.
     var remoteEpisode = false
@@ -93,15 +86,7 @@ struct SharedStoryView: View {
     private var node: Node { selected ?? initial }
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var animation: Animation? { reduced ? nil : .easeOut(duration: 0.2) }
-    private var allowedShots: [String] {
-        StoryShot.allowedShots(remoteEpisode: remoteEpisode, role: role,
-                               stage: node.stage, stayed: stayed)
-    }
-    /// One picture per question (owner 2026-12-31): the node's own
-    /// background, shown from the moment the question opens and held
-    /// through her reply. A free-input reply may switch the shot
-    /// within the question; entering the next node always restores
-    /// that node's picture (see `advance`/`present`).
+    // The same scene stays visible through fixed and typed replies.
     private var portraitReference: String? {
         StoryShot.portraitReference(
             remoteEpisode: remoteEpisode,
@@ -122,18 +107,6 @@ struct SharedStoryView: View {
         // line never shows twice.
         if !shownLines.isEmpty { return shownLines.joined(separator: "\n") }
         return node.lines.map { $0.text(chinese: zh) }.joined(separator: "\n")
-    }
-
-    /// Replace the card text with her reply alone. Returns false when the
-    /// reply is the same line already on screen (repeated fallback), so
-    /// callers do not append a duplicate to the history.
-    @discardableResult
-    private func showReply(_ text: String) -> Bool {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return false }
-        let duplicate = shownLines == [line]
-        withAnimation(animation) { shownLines = [line] }
-        return !duplicate
     }
 
     /// Every fixed line of the whole act/episode, not just the current
@@ -181,7 +154,7 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if showsOptions && !node.playerOptions.isEmpty && !stepping {
+            if !node.playerOptions.isEmpty && !stepping {
                 choices
                     .transition(.opacity)
                     .opacity(ready ? 1 : 0)
@@ -203,10 +176,7 @@ struct SharedStoryView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .modifier(VeloraControlGlass(cornerRadius: 16))
             }
-            if showsComposer {
-                composer
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            composer.fixedSize(horizontal: false, vertical: true)
         }
         .animation(reduced ? nil : .easeInOut(duration: StoryFrameGate.fadeSeconds), value: stepping)
         .padding(.horizontal, 16)
@@ -292,7 +262,7 @@ struct SharedStoryView: View {
                     Image(systemName: "phone.fill").glassCircleButton()
                 }
                 .accessibilityLabel(zh ? "通话" : "Voice call")
-                .disabled(stepping)
+                .disabled(stepping || pending != nil)
             }
         }
         .buttonStyle(.plain)
@@ -414,7 +384,7 @@ struct SharedStoryView: View {
     /// be swiped sideways. Reduce Motion keeps the static hint text only.
     private func swayHint() async {
         swayOffset = 0
-        guard showsOptions, !node.playerOptions.isEmpty, !reduced else { return }
+        guard !node.playerOptions.isEmpty, !reduced else { return }
         do {
             try await Task.sleep(for: .milliseconds(450))
             for _ in 0..<2 {
@@ -502,19 +472,24 @@ struct SharedStoryView: View {
         guard ready, !stepping, !speaking, pending == nil, presentation != nil,
               node.playerOptions.contains(where: { $0.id == option.id }),
               let target = act.node(option.next) else { return }
-        stepping = true
         choiceSound()
-        let text = option.text.text(chinese: zh)
-        do { try commit(option, text, false) }
+        await playAnswer(option, target: target, text: option.text.text(chinese: zh), liveReply: nil)
+    }
+
+    /// One commit and one frame change per turn. Only the reply audio source differs.
+    private func playAnswer(_ option: Option, target: Node, text: String, liveReply: String?) async {
+        stepping = true
+        do { try commit(option, text, liveReply != nil) }
         catch {
             stepping = false
+            if liveReply != nil { draft = text }
             notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
             return
         }
         if node.isSignal { selectedStay = option.action == .stay }
         focused = false
         notice = nil
-        let reply = option.reply?.text(chinese: zh) ?? ""
+        let reply = liveReply ?? option.reply?.text(chinese: zh) ?? ""
         withAnimation(animation) {
             bubbles = [StoryLine(user: true, text: text)]
             shownLines = reply.isEmpty ? [] : [reply]
@@ -531,7 +506,7 @@ struct SharedStoryView: View {
         }
         defer { warm.cancel(); stepping = false }
         if !reply.isEmpty {
-            await voice(reply, sceneID: node.id, live: false, optionID: option.id)
+            await voice(reply, sceneID: node.id, live: liveReply != nil, optionID: option.id)
         }
         do { try await Task.sleep(for: StoryFrameGate.replyPause) } catch { return }
         guard !Task.isCancelled else { return }
@@ -569,7 +544,7 @@ struct SharedStoryView: View {
         }
         if scene.stage == .ending {
             do {
-                try advanceScene(scene, zh)
+                try advanceScene(scene, zh, displayedPhoto)
             }
             catch {
                 notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
@@ -593,7 +568,7 @@ struct SharedStoryView: View {
     }
 
     private func send(_ text: String) {
-        guard showsComposer, canReply, !text.isEmpty else { return }
+        guard canReply, !text.isEmpty else { return }
         tapSound()
         if node.stage == .ending {
             let ending = [act.title.text(chinese: zh), place, quote].joined(separator: "\n")
@@ -611,38 +586,23 @@ struct SharedStoryView: View {
         draft = ""
         notice = nil
         focused = false
-        let line = StoryLine(user: true, text: text)
-        bubbles.append(line)
-        pending = line
+        pending = StoryLine(user: true, text: text)
     }
 
     private func respond(to sent: StoryLine) async {
-        let sceneID = node.id
-        let history = Array(bubbles.dropLast().suffix(12))
-        // Clearing pending cancels the view task. Keep it until playback
-        // finishes and do not replay a cancelled request after a call.
+        let ticket = frame.ticket
+        let options = node.playerOptions
         defer { if pending?.id == sent.id { pending = nil } }
-        guard showsComposer, !Task.isCancelled else { return }
-        let raw = await replyWithTimeout(sent.text, history)
-        guard pending?.id == sent.id, node.id == sceneID else { return }
-        let parsed = StoryShot.parse(raw ?? "")
-        let spoken = parsed.text
-        if Task.isCancelled || spoken.isEmpty {
-            bubbles.removeAll { $0.id == sent.id }
-            if draft.isEmpty { draft = sent.text }
+        guard !Task.isCancelled else { return }
+        let raw = await replyWithTimeout(sent.text, Array(bubbles.suffix(12)))
+        guard !Task.isCancelled, pending?.id == sent.id, frame.ticket == ticket else { return }
+        guard let raw, let answer = SpaceAnswer.resolve(raw, text: sent.text, options: options),
+              let target = act.node(answer.option.next) else {
+            draft = sent.text
             notice = zh ? "暂时没收到回复，可以重试或继续选台词。" : "No reply yet. Retry or pick a line to continue."
             return
         }
-        if !remoteEpisode, let next = StoryShot.accepted(parsed.shot, allowed: allowedShots) {
-            withAnimation(animation) { shot = next }
-        }
-        // Reply clears the question and stands alone, then she speaks it.
-        // A repeated fallback line is not appended a second time.
-        if showReply(spoken) {
-            withAnimation(animation) { bubbles.append(StoryLine(user: false, text: spoken)) }
-        }
-        // Model replies change every time, so this one is synthesized live.
-        await voice(spoken, sceneID: node.id, live: true)
+        await playAnswer(answer.option, target: target, text: sent.text, liveReply: answer.spoken)
     }
 
     /// A hung reply/TTS must never wedge the space (owner: 卡死嫌疑).
@@ -650,10 +610,15 @@ struct SharedStoryView: View {
     private func replyWithTimeout(_ text: String, _ history: [StoryLine]) async -> String? {
         let reply = self.reply
         let scene = node.scene.text(chinese: zh)
-        let shots = allowedShots
+        // Route numbers are local to this question. Never accept a node ID from the model.
+        let routes = node.playerOptions.enumerated().map { index, option in
+            let target = act.node(option.next)
+            let next = target?.lines.map { $0.text(chinese: zh) }.joined(separator: " ") ?? ""
+            return "\(index + 1). \(option.text.text(chinese: zh)) → \(next.prefix(220))"
+        }
         return await withTaskGroup(of: String?.self) { group in
             group.addTask {
-                await reply(text, history, scene, shots)
+                await reply(text, history, scene, routes)
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(35))
@@ -687,7 +652,7 @@ struct SharedStoryView: View {
             group.cancelAll()
         }
         media.duckForVoice(false)
-        if !played, !live, !Task.isCancelled, phase == .active {
+        if !played, !Task.isCancelled, phase == .active {
             // No audible voice (pending clip, failed download or
             // playback): keep the subtitle up long enough to read
             // before the scene moves on. A tap on the card continues
@@ -745,5 +710,30 @@ struct PurpleLiquidGlassFrame: View {
             .padding(.top, -5)
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// A single generation supplies the spoken reply and the closest authored edge.
+private enum SpaceAnswer {
+    typealias Option = StorySpaceAct.Option
+
+    static func resolve(_ raw: String, text: String, options: [Option]) -> (option: Option, spoken: String)? {
+        guard let first = options.first else { return nil }
+        let tag = try! NSRegularExpression(pattern: #"\[\s*route\s*:\s*([^\]]*)\]"#, options: .caseInsensitive)
+        let range = NSRange(raw.startIndex..., in: raw)
+        let number = tag.matches(in: raw, range: range).last.flatMap { match -> Int? in
+            guard let value = Range(match.range(at: 1), in: raw) else { return nil }
+            return Int(raw[value].trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let spoken = tag.stringByReplacingMatches(in: raw, range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return nil }
+        let exact = options.first { option in
+            [option.text.en, option.text.zh].contains { $0.localizedCaseInsensitiveCompare(text) == .orderedSame }
+        }
+        if let exact { return (exact, spoken) }
+        if let number, (1...options.count).contains(number) { return (options[number - 1], spoken) }
+        // A legacy or malformed reply cannot invent a jump or opt into the stay ending.
+        return (options.first(where: { $0.action != .stay }) ?? first, spoken)
     }
 }
