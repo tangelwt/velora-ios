@@ -21720,6 +21720,129 @@
         }
       }
     },
+    "Generate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generar"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "생성"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "產生"
+          }
+        }
+      }
+    },
+    "Generate avatar?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Generar avatar?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アバターを生成しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아바타를 생성할까요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerar avatar?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成头像？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "產生頭像？"
+          }
+        }
+      }
+    },
+    "Uses 1 included Pro image if available, otherwise %lld Energy. You pay when the avatar is generated, even if you don’t save the character." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se usará 1 imagen incluida en Pro si está disponible. Si no, se cobrarán %lld de energía. Se cobra al generar el avatar, aunque no guardes el personaje."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pro の画像生成枠が残っている場合は1回分、なければエネルギーを%lld消費します。キャラクターを保存しなくても、生成時に消費されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pro 이미지 잔여 횟수가 있으면 1회를 사용하고, 없으면 에너지 %lld을 사용합니다. 캐릭터를 저장하지 않아도 생성 시 차감됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa 1 imagem incluída no Pro, se disponível. Caso contrário, custa %lld de energia. A cobrança ocorre ao gerar o avatar, mesmo que você não salve o personagem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "优先使用 1 次 Pro 套餐内生图额度，没有剩余额度则扣除 %lld 能量。生成成功即扣费，即使最后没有保存角色。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "優先使用 1 次 Pro 方案內的圖片額度，沒有剩餘額度則扣除 %lld 能量。產生成功即扣款，即使最後沒有儲存角色。"
+          }
+        }
+      }
+    },
     "Regenerate" : {
       "extractionState" : "stale",
       "localizations" : {

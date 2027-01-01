@@ -1606,6 +1606,10 @@ private final class VeloraRuntimeState {
                 let quota = try? await billing.quota()
                 guard stillCurrent() else { return }
                 serverQuota = quota
+                if let quota {
+                    AccountLocalCache.set(quota.usage.totalImages, forLegacyKey: "velora.planImages." + quota.month)
+                    AccountLocalCache.set(quota.usage.ttsMessages, forLegacyKey: "velora.planVoice." + quota.month)
+                }
             } catch {
                 // Deliberately NOT downgrading to .free here. The account call
                 // fails for transient reasons too — most often at launch, when
@@ -2439,9 +2443,17 @@ private final class VeloraRuntimeState {
         return consumed
     }
 
-    private func confirmServerCharge(cost: Int) async -> Bool {
+    private func hasPendingMedia(_ feature: MediaRetryToken.Feature) -> Bool {
+        guard let account = AccountLocalCache.accountID else { return false }
+        return MediaRetryToken.hasPending(account: account, feature: feature)
+    }
+
+    private func confirmServerCharge(cost: Int, media: MediaRetryToken.Feature? = nil) async -> Bool {
         guard requireSignedInForEnergy() else { return false }
         await refresh()
+        // The last successful debit may have emptied the wallet before the
+        // response was lost. Let the server match the exact receipt first.
+        if let media, hasPendingMedia(media) { return true }
         guard coinBalance >= cost else {
             presentOutOfEnergyAlert()
             return false
@@ -2698,9 +2710,9 @@ private final class VeloraRuntimeState {
             break
         case .requiresCoins(let cost):
             if quiet {
-                guard coinBalance >= cost else { return nil }
+                guard coinBalance >= cost || hasPendingMedia(.voice) else { return nil }
             } else {
-                guard await confirmServerCharge(cost: cost) else { return nil }
+                guard await confirmServerCharge(cost: cost, media: .voice) else { return nil }
             }
         case .requiresUpgrade:
             if !quiet {
@@ -2713,7 +2725,6 @@ private final class VeloraRuntimeState {
         guard AccountLocalCache.isStillCurrent(account) else { return nil }
         do {
             let audio = try await container.ttsService.synthesize(text: text, voiceType: voiceID)
-            incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
             return audio
         } catch {
@@ -2750,7 +2761,7 @@ private final class VeloraRuntimeState {
         case .allowed:
             break
         case .requiresCoins(let cost):
-            guard await confirmServerCharge(cost: cost) else { return }
+            guard await confirmServerCharge(cost: cost, media: .voice) else { return }
         case .requiresUpgrade:
             statusMessage = String(localized: "Voice requires Pro.")
             upgradePromptCount += 1
@@ -2762,7 +2773,6 @@ private final class VeloraRuntimeState {
         do {
             container.ttsService.setVoice(voiceType)
             try await container.ttsService.speak(text: text)
-            incrementMonthlyTTSMessages(expectedAccount: .some(account))
             await refresh()
         } catch {
             if AccountLocalCache.isStillCurrent(account) {
@@ -3011,7 +3021,7 @@ private final class VeloraRuntimeState {
         case .allowed:
             break
         case .requiresCoins(let cost):
-            guard await confirmServerCharge(cost: cost) else { return }
+            guard await confirmServerCharge(cost: cost, media: .image) else { return }
         case .requiresUpgrade:
             statusMessage = quality == .hd ? String(localized: "HD images require Pro.") : String(localized: "Image generation requires Pro.")
             upgradePromptCount += 1
@@ -3058,7 +3068,6 @@ private final class VeloraRuntimeState {
                 remoteURL: response.url.absoluteString
             ))
             try? modelContext?.save()
-            incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
             statusMessage = String(localized: "Image generated.")
             VeloraAnalytics.imageGenerated(companionId: companion.id, quality: quality.rawValue)
             await refresh()
@@ -3182,7 +3191,7 @@ private final class VeloraRuntimeState {
         case .allowed:
             break
         case .requiresCoins(let cost):
-            let ok = await confirmServerCharge(cost: cost)
+            let ok = await confirmServerCharge(cost: cost, media: .image)
             guard ok else { return nil }
         case .requiresUpgrade:
             statusMessage = String(localized: "Image generation requires Pro.")
@@ -3228,7 +3237,6 @@ private final class VeloraRuntimeState {
                 referenceAssetID: reference?.assetID
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
-            incrementMonthlyImageCount(quality: quality, expectedAccount: .some(account))
             await refresh()
             return response.url.absoluteString
         } catch {
@@ -3292,7 +3300,7 @@ private final class VeloraRuntimeState {
         case .allowed:
             break
         case .requiresCoins(let cost):
-            guard await confirmServerCharge(cost: cost) else { return nil }
+            guard await confirmServerCharge(cost: cost, media: .image) else { return nil }
         case .requiresUpgrade:
             statusMessage = String(localized: "Avatar regeneration requires Pro.")
             upgradePromptCount += 1
@@ -3332,7 +3340,6 @@ private final class VeloraRuntimeState {
                 referenceAssetID: referenceB64 != nil ? referenceAssetID : nil
             ))
             guard AccountLocalCache.isStillCurrent(account) else { return nil }
-            incrementMonthlyImageCount(quality: .standard, expectedAccount: .some(account))
             VeloraAnalytics.imageGenerated(companionId: companion.id, quality: ImageGenerateRequest.Quality.standard.rawValue)
             await refresh()
             return (
@@ -3582,25 +3589,20 @@ private final class VeloraRuntimeState {
         IAPProductCatalog.extraTTSMessageCost
     }
 
+    private var quotaMonth: String {
+        String(Date().ISO8601Format().prefix(7))
+    }
+
     private func monthlyTTSMessagesUsed() -> Int {
-        if let serverQuota { return serverQuota.usage.ttsMessages }
-        return AccountLocalCache.integer(forLegacyKey: monthlyKey("velora.ttsMessages"))
+        let month = quotaMonth
+        if let serverQuota, serverQuota.month == month { return serverQuota.usage.ttsMessages }
+        return AccountLocalCache.integer(forLegacyKey: "velora.planVoice." + month)
     }
 
-    private func incrementMonthlyTTSMessages(expectedAccount: String?? = nil) {
-        if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
-        let key = monthlyKey("velora.ttsMessages")
-        AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
-    }
-
-    private func monthlyImageCount(quality: ImageGenerateRequest.Quality) -> Int {
-        AccountLocalCache.integer(forLegacyKey: monthlyKey("velora.images.\(quality.rawValue)"))
-    }
-
-    /// Pro's quota is ONE pool across qualities (owner 2026-07-17).
     private func monthlyImagesTotal() -> Int {
-        if let serverQuota { return serverQuota.usage.totalImages }
-        return monthlyImageCount(quality: .standard) + monthlyImageCount(quality: .hd)
+        let month = quotaMonth
+        if let serverQuota, serverQuota.month == month { return serverQuota.usage.totalImages }
+        return AccountLocalCache.integer(forLegacyKey: "velora.planImages." + month)
     }
 
     private func imageCostAuthorization(for quality: ImageGenerateRequest.Quality) -> VideoCostAuthorization {
@@ -3617,16 +3619,7 @@ private final class VeloraRuntimeState {
         return VideoCostAuthorization(tier: tier.rawValue, creditBucket: bucket)
     }
 
-    private func incrementMonthlyImageCount(quality: ImageGenerateRequest.Quality, expectedAccount: String?? = nil) {
-        if let expectedAccount, !AccountLocalCache.isStillCurrent(expectedAccount) { return }
-        let key = monthlyKey("velora.images.\(quality.rawValue)")
-        AccountLocalCache.set(AccountLocalCache.integer(forLegacyKey: key) + 1, forLegacyKey: key)
-    }
 
-    private func monthlyKey(_ prefix: String) -> String {
-        let components = Calendar.current.dateComponents([.year, .month], from: .now)
-        return "\(prefix).\(components.year ?? 0).\(components.month ?? 0)"
-    }
 }
 
 private enum VeloraTab: String, CaseIterable, Identifiable {
@@ -8469,6 +8462,7 @@ private struct CreateCompanionScreen: View {
     @State private var nameGenerationError: String?
     @State private var avatarGenerationError: AvatarGenerationFailure?
     @State private var avatarRegenerateCount = 0
+    @State private var avatarChargeAccount: String?
     @State private var isRevealingAvatars = false
     @State private var loadingPulseOpacity: Double = 0.32
     @State private var isViewingAvatarFullscreen = false
@@ -8538,6 +8532,20 @@ private struct CreateCompanionScreen: View {
         .swipeBack(action: goBack)
         .onChange(of: selectedPhotoItem) { _, item in
             Task { await loadAvatar(from: item) }
+        }
+        .alert("Generate avatar?", isPresented: Binding(
+            get: { avatarChargeAccount != nil },
+            set: { if !$0 { avatarChargeAccount = nil } }
+        ), presenting: avatarChargeAccount) { account in
+            Button("Cancel", role: .cancel) {}
+            Button("Generate") {
+                Task {
+                    guard step == .profile, AccountLocalCache.isStillCurrent(account) else { return }
+                    await generateAvatars(regenerate: !avatarCandidates.isEmpty)
+                }
+            }
+        } message: { _ in
+            Text("Uses 1 included Pro image if available, otherwise \(IAPProductCatalog.standardImageCost) Energy. You pay when the avatar is generated, even if you don’t save the character.")
         }
         .publicationConsent($publicationPrompt) { acceptance in
             guard visibility == "Public" else { return }
@@ -9193,9 +9201,9 @@ private struct CreateCompanionScreen: View {
                 }
 
                 Button {
-                    Task { await generateAvatars(regenerate: true) }
+                    requestAvatarGeneration()
                 } label: {
-                    Label("Regenerate", systemImage: "sparkles")
+                    Label(avatarCandidates.isEmpty ? String(localized: "Generate") : String(localized: "Regenerate"), systemImage: "sparkles")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(VeloraRedesign.ctaText)
                         .frame(maxWidth: .infinity)
@@ -9347,7 +9355,7 @@ private struct CreateCompanionScreen: View {
         case .retry(let reason):
             message = reason
             actionTitle = "Retry"
-            action = { Task { await generateAvatars(regenerate: true) } }
+            action = { requestAvatarGeneration() }
         }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
@@ -9790,11 +9798,9 @@ private struct CreateCompanionScreen: View {
     }
 
     @MainActor
-    private func generateProfilePreview() async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await generateNames(replaceCurrentName: true) }
-            group.addTask { await generateAvatars(regenerate: false) }
-        }
+    private func requestAvatarGeneration() {
+        guard !isGeneratingAvatars, runtime.requireSignedInForEnergy() else { return }
+        avatarChargeAccount = AccountLocalCache.accountID
     }
 
     @MainActor
@@ -9824,6 +9830,7 @@ private struct CreateCompanionScreen: View {
 
     @MainActor
     private func generateAvatars(regenerate: Bool) async {
+        guard !isGeneratingAvatars else { return }
         let account = AccountLocalCache.accountID
         // Signed out, creation is local: uploaded/system avatars work,
         // generated avatars (Energy) prompt sign-in instead of failing
@@ -9858,6 +9865,7 @@ private struct CreateCompanionScreen: View {
             )
             guard AccountLocalCache.isStillCurrent(account) else { isGeneratingAvatars = false; return }
             avatarCandidates = candidates
+            Task { await runtime.refresh() }
             if let first = candidates.first {
                 // Keep selectedAvatarImage: it's the live face-lock reference,
                 // shown again if the user X-es the generated result away.
@@ -9907,8 +9915,9 @@ private struct CreateCompanionScreen: View {
             }
             step = nextStep
         }
-        if nextStep == .profile && avatarCandidates.isEmpty && nameSuggestions.isEmpty {
-            Task { await generateProfilePreview() }
+        // Browsing or abandoning the preview must never reserve an image.
+        if nextStep == .profile && nameSuggestions.isEmpty && !isGeneratingNames {
+            Task { await generateNames(replaceCurrentName: true) }
         }
     }
 
@@ -17007,6 +17016,7 @@ enum AccountLocalCache {
     /// deletion), including legacy keys when that account claimed them.
     /// Other accounts' namespaces on the same device are untouched.
     static func purgeDefaults(account: String) {
+        MediaRetryToken.purge(account: account)
         let defaults = UserDefaults.standard
         let scopedPrefix = "velora.account.\(account)."
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(scopedPrefix) {

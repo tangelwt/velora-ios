@@ -59,6 +59,7 @@ public final class DependencyContainer: Sendable {
         if useBackend {
             self.ttsService = VeloraTTSService(config: VeloraTTSService.Config(
                 backendBaseURL: GatewayBaseURL.current,
+                accountIDProvider: { BackendAuth.sessionUserID },
                 authorizationHeaderProvider: { BackendAuth.authorizationHeader }
             ))
         } else {

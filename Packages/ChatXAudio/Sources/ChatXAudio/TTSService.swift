@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import ChatXCore
 
 /// Velora TTS service. Production requests go through Velora Gateway so the app
 /// never stores provider API keys.
@@ -14,6 +15,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
         }
 
         public let transport: Transport
+        public let accountIDProvider: @Sendable () -> String?
         public let authorizationHeaderProvider: @Sendable () -> String?
         public var voiceType: String
         public var encoding: String
@@ -26,6 +28,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
             encoding: String = "mp3",
             speedRatio: Float = 1.0
         ) {
+            self.accountIDProvider = { nil }
             self.transport = .disabled
             self.authorizationHeaderProvider = { nil }
             self.voiceType = voiceType
@@ -35,11 +38,13 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
 
         public init(
             backendBaseURL: URL,
+            accountIDProvider: @escaping @Sendable () -> String? = { nil },
             authorizationHeaderProvider: @escaping @Sendable () -> String? = { nil },
             voiceType: String = "Kore",
             encoding: String = "mp3",
             speedRatio: Float = 1.0
         ) {
+            self.accountIDProvider = accountIDProvider
             self.transport = .backend(backendBaseURL)
             self.authorizationHeaderProvider = authorizationHeaderProvider
             self.voiceType = voiceType
@@ -164,7 +169,7 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
         let stripped = trimmed.filter { !$0.isPunctuation && $0 != "…" }
         guard !stripped.trimmingCharacters(in: .whitespaces).isEmpty else { throw TTSError.emptyText }
 
-        let reqId = UUID().uuidString
+        let account = config.accountIDProvider()
 
         // Capture the voice for this request without mutating shared playback settings.
         let voiceID = Self.resolveVoiceId(voiceType ?? config.voiceType)
@@ -189,19 +194,24 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
             throw TTSError.synthesizeFailed("TTS backend is not configured")
         }
 
-        let bodyData = try JSONSerialization.data(withJSONObject: body)
+        let bodyData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let retry = account.map {
+            MediaRetryToken(account: $0, feature: .voice, endpoint: endpointURL, input: bodyData)
+        }
 
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
         request.httpBody = bodyData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(reqId, forHTTPHeaderField: "X-Api-Connect-Id")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Api-Connect-Id")
+        request.setValue(retry?.id, forHTTPHeaderField: "Idempotency-Key")
 
         if case .backend = config.transport,
            let authorization = config.authorizationHeaderProvider() {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
         }
 
+        guard account == config.accountIDProvider() else { throw CancellationError() }
         Self.log("请求: \"\(trimmed.prefix(30))\" voice=\(voiceID) endpoint=\(config.endpointDescription)")
 
         let (data, response) = try await session.data(for: request)
@@ -214,11 +224,20 @@ public final class VeloraTTSService: NSObject, @unchecked Sendable {
         Self.log("响应: HTTP \(httpResponse.statusCode), size=\(data.count) bytes")
 
         if httpResponse.statusCode != 200 {
+            if [400, 402, 410, 422].contains(httpResponse.statusCode) { retry?.finish() }
             let errStr = String(data: data.prefix(300), encoding: .utf8) ?? "?"
             Self.log("HTTP错误: \(errStr)")
             throw TTSError.httpError(httpResponse.statusCode)
         }
 
+        let audio = try decodedSpeech(data)
+        guard !audio.isEmpty else { throw TTSError.synthesizeFailed("Empty audio") }
+        retry?.finish()
+        guard account == config.accountIDProvider() else { throw CancellationError() }
+        return audio
+    }
+
+    private func decodedSpeech(_ data: Data) throws -> Data {
         // V3 HTTP Chunked 返回可能是多个 JSON 行拼接（NDJSON），按换行分割逐行解析
         // 每行格式：{"code":0,"message":"Success","sequence":N,"data":"base64audio","addition":{"duration":"xxx"}}
         // sequence 为负数表示最后一段

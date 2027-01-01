@@ -7,9 +7,11 @@ let package = Package(
     products: [
         .library(name: "ChatXAudio", targets: ["ChatXAudio"])
     ],
+    dependencies: [.package(path: "../ChatXCore")],
     targets: [
         .target(
             name: "ChatXAudio",
+            dependencies: ["ChatXCore"],
             swiftSettings: [.enableUpcomingFeature("StrictConcurrency")]
         ),
         .testTarget(

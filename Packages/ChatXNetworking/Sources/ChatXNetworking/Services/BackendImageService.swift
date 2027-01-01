@@ -16,10 +16,10 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
     }
 
     public func generate(_ request: ImageGenerateRequest) async throws -> ImageGenerateResponse {
-        try await generate(request, canRefreshSession: true)
+        try await generate(request, account: BackendAuth.sessionUserID, canRefreshSession: true)
     }
 
-    private func generate(_ request: ImageGenerateRequest, canRefreshSession: Bool) async throws -> ImageGenerateResponse {
+    private func generate(_ request: ImageGenerateRequest, account: String?, canRefreshSession: Bool) async throws -> ImageGenerateResponse {
         let styledPrompt: String
         if request.style.isEmpty || request.prompt.contains(request.style) {
             styledPrompt = request.prompt
@@ -27,16 +27,21 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             styledPrompt = "\(request.prompt)，\(request.style)风格"
         }
 
-        let bodyData = try JSONSerialization.data(
-            withJSONObject: Self.requestBody(for: request, styledPrompt: styledPrompt)
-        )
-
+        var body = Self.requestBody(for: request, styledPrompt: styledPrompt)
+        let bodyData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let url = baseURL.appendingPathComponent("v1/image/generate")
+        // Balance/tier can change after a lost response. The media input
+        // itself identifies the pending attempt, not the predicted price.
+        body.removeValue(forKey: "cost_authorization")
+        let input = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let retry = account.map { MediaRetryToken(account: $0, feature: .image, endpoint: url, input: input) }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.httpBody = bodyData
+        urlRequest.setValue(retry?.id, forHTTPHeaderField: "Idempotency-Key")
         BackendAuth.attach(to: &urlRequest)
+        guard account == BackendAuth.sessionUserID else { throw CancellationError() }
 
         let (data, response) = try await session.data(for: urlRequest)
         if let httpResponse = response as? HTTPURLResponse,
@@ -46,9 +51,12 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
             // Energy generation is account-only; signed out this is a
             // sign-in prompt upstream, never a guest generation.
             if case .guestLocal = result { throw ImageError.insufficientEnergy }
-            return try await generate(request, canRefreshSession: false)
+            return try await generate(request, account: account, canRefreshSession: false)
         }
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            if let http = response as? HTTPURLResponse, [400, 402, 410, 422].contains(http.statusCode) {
+                retry?.finish()
+            }
             throw Self.responseError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
         }
         let result = try JSONDecoder().decode(BackendImageResponse.self, from: data)
@@ -57,6 +65,8 @@ public final class BackendImageService: ImageService, @unchecked Sendable {
               let imageURL = URL(string: urlStr) else {
             throw ImageError.generationFailed(result.message ?? "未知错误")
         }
+        retry?.finish()
+        guard account == BackendAuth.sessionUserID else { throw CancellationError() }
         return ImageGenerateResponse(
             imageId: UUID(),
             url: imageURL,
