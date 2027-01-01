@@ -11443,6 +11443,12 @@ private struct ChatConvoScreen: View {
                             replayCard(message, event: event, role: role)
                         }
                         chatMessage(message)
+                        if message.vivienneStoryEvent == "invitation" {
+                            storyInvitation(.proactive)
+                        }
+                    }
+                    if !messages.contains(where: { $0.vivienneStoryEvent == "invitation" }) {
+                        storyInvitation(.chat)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -11517,6 +11523,39 @@ private struct ChatConvoScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    // Active invitation back in chat (owner decision 2027-01-01): one
+    // current card, independent of previously delivered chat bubbles.
+    // The full episode catalogue stays on the profile page only; the
+    // timeline replay cards above are unchanged.
+    @ViewBuilder
+    private func storyInvitation(_ entry: SharedStoryPilot.Entry) -> some View {
+        // Story state is local (guest-local signed out, merged at
+        // sign-in), so the invitation does not require an account.
+        let account = AccountLocalCache.localNamespaceID
+        if allowsChat, let role = companion.flagship, storyPilot.canPlay(companion, account: account),
+           !(role == .vivienne && storyPilot.hasFinished(role, account: account)),
+           entry == .proactive || runtime.hasCompletedTextChat(for: companion) {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    isMessageFieldFocused = false
+                    runtime.openSpace(companion, account: account, entry: entry)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(role.script.title).font(.subheadline.bold())
+                        if entry == .chat {
+                            Text(role.script.invitation).font(.footnote)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(role.screenID + ".inbox")
+            }
+            .padding(.horizontal, 16)
         }
     }
 
@@ -16296,6 +16335,12 @@ private struct MeScreen: View {
             accountMenuRow("Account Settings", icon: "gearshape",
                            tint: Color(hex: 0xD5BCD9), value: proactiveStatusText) {
                 onNavigate(.accountSettings)
+            }
+            menuDivider
+            accountMenuRow("My Subscription", icon: "crown",
+                           tint: Color(hex: 0xD5BCD9),
+                           value: runtime.tier == .pro ? runtime.planBadgeText : nil) {
+                onNavigate(.paywall)
             }
             menuDivider
             accountMenuRow("Notifications", icon: "bell", tint: Color(hex: 0xD5BCD9),
