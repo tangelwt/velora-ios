@@ -15361,24 +15361,38 @@ private struct ProactivePhoneAlertSetting: View {
         if let preferences = store.preferences, preferences.supportsMultipleCompanions,
            let account = store.account, account == BackendAuth.sessionUserID {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Phone notifications for proactive messages", isOn: Binding(
-                    get: { preferences.mobileAlertsEnabled },
-                    set: { enabled in
-                        Task {
-                            guard await store.save(.setMobileAlerts(enabled), expectedAccount: account),
-                                  enabled, account == BackendAuth.sessionUserID,
-                                  store.preferences?.mobileAlertsEnabled == true,
-                                  PushMasterSwitch.isOn else { return }
-                            await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
-                        }
-                    }))
-                    .disabled(store.isSaving)
+                HStack(spacing: 12) {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(VeloraPalette.violet, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Text("Phone notifications for proactive messages")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { preferences.mobileAlertsEnabled },
+                        set: { enabled in
+                            Task {
+                                guard await store.save(.setMobileAlerts(enabled), expectedAccount: account),
+                                      enabled, account == BackendAuth.sessionUserID,
+                                      store.preferences?.mobileAlertsEnabled == true,
+                                      PushMasterSwitch.isOn else { return }
+                                await PushNotificationManager.shared.prepareRemoteNotifications(requestPermission: true)
+                            }
+                        }))
+                        .labelsHidden()
+                        .disabled(store.isSaving)
+                        .accessibilityLabel(Text("Phone notifications for proactive messages"))
+                }
                 ProactiveDeliveryStatus(showSuccess: false)
+                    .padding(.leading, 44)
             }
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.white)
             .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08)))
+            .padding(.horizontal, 16)
         }
     }
 }
