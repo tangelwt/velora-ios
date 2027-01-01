@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import Vision
 import CryptoKit
 import AVFAudio
 import Security
@@ -4941,6 +4942,7 @@ private extension EnvironmentValues {
 private struct CompanionImage: View {
     @Environment(\.catalogAvatarFiles) private var catalogAvatarFiles
     let companion: CompanionProfile
+    var storyBanner = false
     var publicAvatarResolution: PublicAvatarResolution? = nil
 
     /// Only use a seed when its exact official identity matches. This covers
@@ -4962,9 +4964,9 @@ private struct CompanionImage: View {
         if let cached = catalogAvatarFiles[companion.id] {
             let seedAsset = Self.seedAsset(for: companion)
             if let url = cached.url {
-                CachedPublicAvatar(url: url, resolution: publicAvatarResolution ?? .portrait, seedAsset: seedAsset)
+                CachedPublicAvatar(url: url, resolution: publicAvatarResolution ?? .portrait, seedAsset: seedAsset, storyBanner: storyBanner)
             } else if let seedAsset {
-                Image(seedAsset).resizable().scaledToFill()
+                bundled(seedAsset)
             } else {
                 NeutralAvatarPlaceholder()
             }
@@ -4980,7 +4982,8 @@ private struct CompanionImage: View {
             bundled(name)
         case .localImage(let fileName):
             if let image = UIImage(data: (try? Data(contentsOf: CompanionAvatarStore().fileURL(for: fileName))) ?? Data()) {
-                Image(uiImage: image).resizable().scaledToFill()
+                if storyBanner { StoryBannerPhoto(image: image) }
+                else { Image(uiImage: image).resizable().scaledToFill() }
             } else {
                 bundled(companion.imageName)
             }
@@ -4989,7 +4992,7 @@ private struct CompanionImage: View {
                 MockAvatarPreview(urlString: urlString)
             } else if let url = URL(string: urlString) {
                 if let publicAvatarResolution, companion.isPubliclyVisible, url.scheme == "https" {
-                    CachedPublicAvatar(url: url, resolution: publicAvatarResolution)
+                    CachedPublicAvatar(url: url, resolution: publicAvatarResolution, storyBanner: storyBanner)
                 } else {
                     AsyncImage(url: url) { phase in
                         switch phase {
@@ -5008,6 +5011,8 @@ private struct CompanionImage: View {
     private func bundled(_ name: String) -> some View {
         if Self.placeholderNames.contains(name) {
             NeutralAvatarPlaceholder()
+        } else if storyBanner, let image = UIImage(named: name) {
+            StoryBannerPhoto(image: image)
         } else {
             Image(name).resizable().scaledToFill()
         }
@@ -5057,6 +5062,7 @@ private struct CachedPublicAvatar: View {
     let url: URL
     let resolution: PublicAvatarResolution
     var seedAsset: String? = nil
+    var storyBanner = false
     @State private var loaded: (url: URL, image: UIImage)?
 
     var body: some View {
@@ -5064,7 +5070,9 @@ private struct CachedPublicAvatar: View {
         let portrait = resolution == .portrait ? cache.cachedPortrait(url) : nil
         let image = portrait ?? (loaded?.url == url ? loaded?.image : cache.cached(url))
         Group {
-            if let image {
+            if storyBanner, let photo = image ?? seedAsset.flatMap({ UIImage(named: $0) }) {
+                StoryBannerPhoto(image: photo)
+            } else if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let seedAsset {
                 Image(seedAsset).resizable().scaledToFill()
@@ -6789,7 +6797,7 @@ private struct FlagshipSeriesPage: View {
         GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
                 Button { enter() } label: {
-                    CompanionImage(companion: companion, publicAvatarResolution: .portrait)
+                    CompanionImage(companion: companion, storyBanner: next == nil, publicAvatarResolution: .portrait)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                         .overlay {
@@ -6917,6 +6925,87 @@ private struct FlagshipSeriesPage: View {
     }
 }
 
+/// Only the home carousel uses this crop. Keep the photo at its original
+/// aspect ratio and move the visible window, never the story's source image.
+private enum StoryBannerCrop {
+    static func frame(image: CGSize, card: CGSize, face: CGRect?) -> CGRect {
+        guard image.width > 0, image.height > 0, card.width > 0, card.height > 0 else { return .zero }
+        let scale = max(card.width / image.width, card.height / image.height)
+        let width = image.width * scale
+        let height = image.height * scale
+        let x = (face?.midX ?? 0.5) * width - card.width / 2
+        // Aim between the directory button and the title. Allow more
+        // headroom for close-ups, and prefer the top if detection fails.
+        var y: CGFloat = 0
+        if let face {
+            let faceHeight = face.height * height
+            let center = min(card.height * 0.46, max(card.height * 0.36, card.height * 0.19 + faceHeight / 2))
+            y = face.midY * height - center
+            if faceHeight <= card.height {
+                y = min(face.minY * height, max(y, face.maxY * height - card.height))
+            }
+        }
+        return CGRect(x: -max(0, min(x, width - card.width)),
+                      y: -max(0, min(y, height - card.height)), width: width, height: height)
+    }
+}
+
+/// Vision reports bottom-left coordinates. Keep only the largest face's
+/// bounds, in memory, for as long as the existing image cache owns the photo.
+private actor StoryBannerFaces {
+    static let shared = StoryBannerFaces()
+    private let results = NSMapTable<UIImage, NSValue>(keyOptions: [.weakMemory, .objectPointerPersonality],
+                                                       valueOptions: .strongMemory)
+
+    func bounds(in image: UIImage) -> CGRect? {
+        guard !Task.isCancelled else { return nil }
+        if let cached = results.object(forKey: image)?.cgRectValue {
+            return cached.isNull ? nil : cached
+        }
+        guard let source = image.cgImage else { return nil }
+        let orientation: CGImagePropertyOrientation
+        switch image.imageOrientation {
+        case .up: orientation = .up
+        case .down: orientation = .down
+        case .left: orientation = .left
+        case .right: orientation = .right
+        case .upMirrored: orientation = .upMirrored
+        case .downMirrored: orientation = .downMirrored
+        case .leftMirrored: orientation = .leftMirrored
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: orientation = .up
+        }
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: source, orientation: orientation, options: [:])
+        do { try handler.perform([request]) } catch { return nil }
+        let largest = request.results?.map(\.boundingBox).max { $0.width * $0.height < $1.width * $1.height }
+        let face = largest.map { CGRect(x: $0.minX, y: 1 - $0.maxY, width: $0.width, height: $0.height) }
+        results.setObject(NSValue(cgRect: face ?? .null), forKey: image)
+        return face
+    }
+}
+
+private struct StoryBannerPhoto: View {
+    let image: UIImage
+    @State private var face: CGRect?
+
+    var body: some View {
+        GeometryReader { geo in
+            let rect = StoryBannerCrop.frame(image: image.size, card: geo.size, face: face)
+            Image(uiImage: image).resizable()
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+        }
+        .clipped()
+        .task(id: ObjectIdentifier(image)) {
+            face = nil
+            let bounds = await StoryBannerFaces.shared.bounds(in: image)
+            guard !Task.isCancelled else { return }
+            face = bounds
+        }
+    }
+}
+
 private struct SeriesBannerImage: View {
     let summary: SpaceEpisodeSummary
     let directory: SpaceDirectory
@@ -6926,12 +7015,8 @@ private struct SeriesBannerImage: View {
     @State private var cover: UIImage?
 
     var body: some View {
-        GeometryReader { geo in
-            if let cover {
-                Image(uiImage: cover).resizable().scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            }
+        GeometryReader { _ in
+            if let cover { StoryBannerPhoto(image: cover) }
         }
         .task {
             do {
@@ -16456,7 +16541,7 @@ private struct MeScreen: View {
 
     // MARK: - Account header
 
-    /// Top identity row: circular avatar, name, plan line, and Edit
+    /// Top identity row: square avatar, name, plan line, and Edit
     /// Profile. The old top-right gear is gone; Account Settings stays
     /// in the menu below. Signed out, Apple sign-in sits under the row.
     @ViewBuilder
@@ -16554,11 +16639,11 @@ private struct MeScreen: View {
             }
         }
         .frame(width: 76, height: 76)
-        .clipShape(Circle())
+        .clipShape(Rectangle())
         .padding(3)
-        .overlay(Circle().strokeBorder(Color(hex: 0xE9C27E).opacity(0.9), lineWidth: 1))
+        .overlay(Rectangle().strokeBorder(Color(hex: 0xE9C27E).opacity(0.9), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 10, x: 0, y: 6)
-        .contentShape(Circle())
+        .contentShape(Rectangle())
     }
 
     // The Energy tile displays the balance and opens the store.
