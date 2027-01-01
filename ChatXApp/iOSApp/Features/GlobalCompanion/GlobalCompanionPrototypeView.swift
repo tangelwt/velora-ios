@@ -11102,10 +11102,79 @@ private struct SpaceReplayThumbnail: View {
     }
 }
 
+// Rebuild presentation order after the separately stored inbox and local
+// history are merged. Never rewrite message timestamps or assistant context.
+private struct SpaceInvitationHistory {
+    let rows: [FigmaChatMessage]
+    private let invited: Set<String>
+
+    private static func sourceID(_ message: FigmaChatMessage) -> String? {
+        guard message.isProactiveInboxMessage == true, message.vivienneStoryEvent == "invitation" else { return nil }
+        return message.proactiveMessageID ?? "legacy-\(message.id)"
+    }
+
+    static func pendingSource(in messages: [FigmaChatMessage], lastHandled: String?) -> String? {
+        // A batch may contain old invitations. Never walk back to an older
+        // one after handling the newest, even when its card ages out.
+        guard let latest = messages.last(where: { sourceID($0) != nil }),
+              let id = sourceID(latest), id != lastHandled,
+              !messages.contains(where: { $0.spaceInvitationSourceID == id }) else { return nil }
+        return id
+    }
+
+    init(_ messages: [FigmaChatMessage]) {
+        invited = Set(messages.compactMap(\.spaceInvitationID))
+        let sources = Set(messages.compactMap { Self.sourceID($0) })
+        guard !sources.isEmpty, !invited.isEmpty else { rows = messages; return }
+        var attached: [String: FigmaChatMessage] = [:]
+        let ordinary = messages.filter { message in
+            guard let id = message.spaceInvitationSourceID, sources.contains(id),
+                  attached[id] == nil else { return true }
+            attached[id] = message
+            return false
+        }
+        var ordered: [FigmaChatMessage] = []
+        for message in ordinary {
+            ordered.append(message)
+            if let id = Self.sourceID(message), let card = attached.removeValue(forKey: id) {
+                ordered.append(card)
+            }
+        }
+        rows = ordered
+    }
+
+    static func remoteID(for event: String) -> String? {
+        let prefix = "space.remote."
+        guard event.hasPrefix(prefix), event.hasSuffix(".closing") else { return nil }
+        let stem = event.dropFirst(prefix.count).dropLast(".closing".count)
+        guard let version = stem.range(of: ".v", options: .backwards),
+              version.lowerBound != stem.startIndex,
+              Int(stem[version.upperBound...]) != nil else { return nil }
+        return String(stem[..<version.lowerBound])
+    }
+
+    static func episodeID(for event: String, role: FlagshipRole) -> String? {
+        if event.hasPrefix("space.\(role.storyID).v") { return "opening" }
+        return remoteID(for: event)
+    }
+
+    func needsReplay(for event: String, role: FlagshipRole) -> Bool {
+        guard let id = Self.episodeID(for: event, role: role) else { return true }
+        return !invited.contains(id)
+    }
+}
+
 private struct ChatConvoScreen: View {
     @State private var portraitEmotion: String?
     @State private var replayEpisodes: [SpaceEpisodeSummary] = []
-    @State private var replayRequest: String?
+    private struct RemoteStoryRequest: Equatable {
+        let id: String
+        let account: String
+        let role: FlagshipRole
+        let replay: Bool
+    }
+    @State private var replayRequest: RemoteStoryRequest?
+    @State private var catalogueResolved = false
     @State private var replayUnavailable = false
     @Environment(\.locale) private var storyLocale
 
@@ -11369,9 +11438,7 @@ private struct ChatConvoScreen: View {
                   companionId == companion.id else { return }
             messages = ProactiveInbox.shared.merge(messages, for: companion.id)
             if scenePhase == .active { ProactiveInbox.shared.markOpened(companion.id) }
-            // Proactive story invitation: attach the single-episode
-            // card right after her message in history.
-            maybeInsertInvitation()
+            maybeInsertInvitation(proactiveOnly: true)
         }
     }
 
@@ -11442,19 +11509,21 @@ private struct ChatConvoScreen: View {
     }
 
     private var messageList: some View {
-        ScrollViewReader { proxy in
+        let history = SpaceInvitationHistory(messages)
+        return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    ForEach(messages) { message in
+                    ForEach(history.rows) { message in
                         if allowsChat, let role = companion.flagship,
-                           message.spaceInvitationID != nil {
+                           let inviteID = message.spaceInvitationID {
                             // One anchored invitation card in history;
                             // it scrolls with the chat, never sits
                             // above the composer, and becomes the
                             // replay entry after completion.
-                            invitationCard(message, role: role)
+                            invitationCard(message, inviteID: inviteID, role: role)
                         } else {
-                            if allowsChat, let role = companion.flagship, let event = message.spaceClosingID {
+                            if allowsChat, let role = companion.flagship, let event = message.spaceClosingID,
+                               history.needsReplay(for: event, role: role) {
                                 replayCard(message, event: event, role: role)
                             }
                             chatMessage(message)
@@ -11489,15 +11558,27 @@ private struct ChatConvoScreen: View {
             .defaultScrollAnchor(.bottom)
             .task(id: companion.id) {
                 replayEpisodes = []
+                catalogueResolved = false
                 guard allowsChat, let role = companion.flagship else { return }
+                let account = AccountLocalCache.localNamespaceID
                 let service = SpaceEpisodeService.shared
-                var catalogue = await service.cachedEpisodes(role: role) ?? []
-                if catalogue.isEmpty,
-                   let fresh = try? await service.allEpisodes(role: role) {
-                    catalogue = fresh
+                let cached = await service.cachedEpisodes(role: role)
+                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                if !catalogueResolved { replayEpisodes = cached ?? [] }
+                // Show cached titles immediately. Only a complete list can retire
+                // a missing invitation. A transient failure must not retire it.
+                let pendingRemote = messages.contains { message in
+                    guard let id = message.spaceInvitationID, id != "opening" else { return false }
+                    return !invitationCompleted(id, account: account, role: role)
                 }
-                guard !Task.isCancelled else { return }
-                replayEpisodes = catalogue
+                if replayEpisodes.isEmpty || pendingRemote {
+                    let fresh = try? await service.allEpisodes(role: role)
+                    guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                    if let fresh {
+                        replayEpisodes = fresh
+                        catalogueResolved = true
+                    }
+                }
                 maybeInsertInvitation()
             }
             .task(id: replayRequest) {
@@ -11553,12 +11634,17 @@ private struct ChatConvoScreen: View {
         return ids
     }
 
+    private func remoteSummary(_ id: String, role: FlagshipRole) -> SpaceEpisodeSummary? {
+        replayEpisodes.first { $0.episodeId == id && $0.flagshipRole == role }
+    }
+
     private func invitationCompleted(_ id: String, account: String, role: FlagshipRole) -> Bool {
-        if id == "opening" { return storyPilot.hasFinished(role, account: account) }
         if messages.contains(where: {
-            $0.spaceClosingID?.hasPrefix("space.remote.\(id).") == true
+            guard let event = $0.spaceClosingID else { return false }
+            return SpaceInvitationHistory.episodeID(for: event, role: role) == id
         }) { return true }
-        guard let summary = replayEpisodes.first(where: { $0.episodeId == id }) else { return false }
+        if id == "opening" { return storyPilot.hasFinished(role, account: account) }
+        guard let summary = remoteSummary(id, role: role) else { return false }
         return RemoteSpaceEpisodeProgressStore.load(
             account: account, role: role, summary: summary)?.isCompleted == true
     }
@@ -11589,20 +11675,34 @@ private struct ChatConvoScreen: View {
     /// No stacking: while an earlier invitation is still unfinished,
     /// no new card is added. Chat entry requires a completed text
     /// turn; a proactive story invitation delivers immediately.
-    private func maybeInsertInvitation() {
+    private func maybeInsertInvitation(proactiveOnly: Bool = false) {
         let account = AccountLocalCache.localNamespaceID
         guard allowsChat, let role = companion.flagship,
               storyPilot.canPlay(companion, account: account) else { return }
-        let proactive = messages.contains {
-            $0.vivienneStoryEvent == "invitation" && $0.spaceInvitationID == nil
-        }
-        guard proactive || runtime.hasCompletedTextChat(for: companion) else { return }
-        let openInvitation = messages.contains {
-            guard let id = $0.spaceInvitationID else { return false }
+        let sourceKey = Self.invitedKey(account: account, role: role) + ".lastSource"
+        let source = SpaceInvitationHistory.pendingSource(
+            in: messages, lastHandled: UserDefaults.standard.string(forKey: sourceKey))
+        guard source != nil || (!proactiveOnly && runtime.hasCompletedTextChat(for: companion)) else { return }
+        if let index = messages.lastIndex(where: { message in
+            guard let id = message.spaceInvitationID else { return false }
+            if id != "opening", catalogueResolved, remoteSummary(id, role: role) == nil { return false }
             return !invitationCompleted(id, account: account, role: role)
+        }) {
+            guard let source, let id = messages[index].spaceInvitationID,
+                  id == "opening" || remoteSummary(id, role: role) != nil else { return }
+            // A push may arrive after chat entry already offered this episode.
+            // Attach the existing card once, never create a second copy.
+            if messages[index].spaceInvitationSourceID == nil {
+                messages[index].spaceInvitationSourceID = source
+                runtime.saveChatMessages(messages, for: companion, expectedAccount: .some(account))
+            }
+            UserDefaults.standard.set(source, forKey: sourceKey)
+            return
         }
-        guard !openInvitation,
-              let next = recommendedInvitation(account: account, role: role) else { return }
+        guard let next = recommendedInvitation(account: account, role: role) else {
+            if let source, catalogueResolved { UserDefaults.standard.set(source, forKey: sourceKey) }
+            return
+        }
         let zh = storyLocale.language.languageCode?.identifier == "zh"
         let title: StorySpaceAct.Copy
         let copy: String
@@ -11618,7 +11718,8 @@ private struct ChatConvoScreen: View {
             id: id, fromUser: false, kind: .text(copy),
             time: FigmaChatMessage.currentTimeString(),
             vivienneStoryEvent: "invitation",
-            spaceInvitationID: next.id, spaceTitle: title))
+            spaceInvitationID: next.id, spaceInvitationSourceID: source, spaceTitle: title))
+        if let source { UserDefaults.standard.set(source, forKey: sourceKey) }
         var invited = invitedIDs(account: account, role: role)
         invited.insert(next.id)
         UserDefaults.standard.set(Array(invited),
@@ -11627,47 +11728,43 @@ private struct ChatConvoScreen: View {
     }
 
     @ViewBuilder
-    private func invitationCard(_ message: FigmaChatMessage, role: FlagshipRole) -> some View {
+    private func invitationCard(_ message: FigmaChatMessage, inviteID: String, role: FlagshipRole) -> some View {
         let account = AccountLocalCache.localNamespaceID
         let zh = storyLocale.language.languageCode?.identifier == "zh"
-        let inviteID = message.spaceInvitationID ?? "opening"
-        let summary = replayEpisodes.first { $0.episodeId == inviteID }
+        let summary = remoteSummary(inviteID, role: role)
         let completed = invitationCompleted(inviteID, account: account, role: role)
         let title = message.spaceTitle?.text(chinese: zh)
             ?? summary?.title.text(chinese: zh) ?? role.script.title
-        Button {
-            guard AccountLocalCache.isStillCurrent(account) else { return }
-            isMessageFieldFocused = false
-            if completed {
-                if summary != nil {
-                    replayRequest = inviteID
+        let retired = inviteID != "opening" && catalogueResolved && summary == nil && !completed
+        if !retired {
+            Button {
+                guard AccountLocalCache.isStillCurrent(account) else { return }
+                isMessageFieldFocused = false
+                if inviteID == "opening" {
+                    runtime.openSpace(companion, account: account, entry: completed ? .chat : .proactive)
                 } else {
-                    runtime.openSpace(companion, account: account, entry: .chat)
+                    replayRequest = RemoteStoryRequest(id: inviteID, account: account, role: role, replay: completed)
                 }
-            } else if let summary {
-                runtime.openRemoteSpace(companion, account: account, summary: summary)
-            } else {
-                runtime.openSpace(companion, account: account, entry: .proactive)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.subheadline.bold())
-                if completed {
-                    Text(String(localized: "Completed · Replay")).font(.footnote)
-                } else {
-                    Text(summary?.invitation.text(chinese: zh) ?? message.textContent)
-                        .font(.footnote).lineLimit(3)
-                    if let summary, summary.locked(hasPro: runtime.tier == .pro) {
-                        Text(summary.releaseText(now: .now)).font(.footnote.bold())
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.subheadline.bold())
+                    if completed {
+                        Text(String(localized: "Completed · Replay")).font(.footnote)
+                    } else {
+                        Text(summary?.invitation.text(chinese: zh) ?? message.textContent)
+                            .font(.footnote).lineLimit(3)
+                        if let summary, summary.locked(hasPro: runtime.tier == .pro) {
+                            Text(summary.releaseText(now: .now)).font(.footnote.bold())
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier(role.screenID + ".invitation." + inviteID)
+            .padding(.horizontal, 16)
         }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier(role.screenID + ".invitation." + inviteID)
-        .padding(.horizontal, 16)
     }
 
     // Keep the card attached to the recorded closing, even across a relaunch
@@ -11676,7 +11773,7 @@ private struct ChatConvoScreen: View {
     private func replayCard(_ message: FigmaChatMessage, event: String, role: FlagshipRole) -> some View {
         let zh = storyLocale.language.languageCode?.identifier == "zh"
         let account = AccountLocalCache.localNamespaceID
-        let remoteID = Self.remoteID(for: event)
+        let remoteID = SpaceInvitationHistory.remoteID(for: event)
         let summary = replayEpisodes.first { $0.episodeId == remoteID && $0.flagshipRole == role }
         let title = message.spaceTitle?.text(chinese: zh) ?? summary?.title.text(chinese: zh)
             ?? (remoteID == nil ? role.script.title : (String(localized: "Space story")))
@@ -11684,7 +11781,7 @@ private struct ChatConvoScreen: View {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             isMessageFieldFocused = false
             if let remoteID {
-                replayRequest = remoteID
+                replayRequest = RemoteStoryRequest(id: remoteID, account: account, role: role, replay: true)
             } else if event.hasPrefix("space.\(role.storyID).v") {
                 runtime.openSpace(companion, account: account, entry: .chat)
             }
@@ -11711,28 +11808,26 @@ private struct ChatConvoScreen: View {
         .padding(.horizontal, 14)
     }
 
-    private static func remoteID(for event: String) -> String? {
-        // Existing IDs are space.remote.<episodeId>.v<version>.closing.
-        let parts = event.split(separator: ".")
-        guard parts.count == 5, parts[0] == "space", parts[1] == "remote",
-              parts[3].hasPrefix("v"), parts[4] == "closing" else { return nil }
-        return String(parts[2])
-    }
-
-    private func replayEpisode(_ id: String) async {
-        guard let role = companion.flagship else { return }
-        let account = AccountLocalCache.localNamespaceID
-        defer { if !Task.isCancelled { replayRequest = nil } }
-        if !replayEpisodes.contains(where: { $0.episodeId == id && $0.flagshipRole == role }) {
-            let list = try? await SpaceEpisodeService.shared.allEpisodes(role: role)
-            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-            if let list { replayEpisodes = list }
+    private func replayEpisode(_ request: RemoteStoryRequest) async {
+        defer { if !Task.isCancelled, replayRequest == request { replayRequest = nil } }
+        guard !Task.isCancelled, companion.flagship == request.role,
+              AccountLocalCache.isStillCurrent(request.account) else { return }
+        if remoteSummary(request.id, role: request.role) == nil {
+            let list = try? await SpaceEpisodeService.shared.allEpisodes(role: request.role)
+            guard !Task.isCancelled, replayRequest == request,
+                  AccountLocalCache.isStillCurrent(request.account) else { return }
+            if let list {
+                replayEpisodes = list
+                catalogueResolved = true
+            }
         }
-        guard let summary = replayEpisodes.first(where: { $0.episodeId == id && $0.flagshipRole == role }) else {
+        guard let summary = remoteSummary(request.id, role: request.role) else {
             replayUnavailable = true
+            if catalogueResolved { maybeInsertInvitation() }
             return
         }
-        runtime.openRemoteSpace(companion, account: account, summary: summary, replay: true)
+        let replay = request.replay || invitationCompleted(request.id, account: request.account, role: request.role)
+        runtime.openRemoteSpace(companion, account: request.account, summary: summary, replay: replay)
     }
 
     @ViewBuilder
@@ -12721,6 +12816,8 @@ struct FigmaChatMessage: Identifiable, Codable, Sendable {
     // delivered once per episode, and turns into a replay entry once
     // that episode is completed. Optional for legacy history.
     var spaceInvitationID: String? = nil
+    // The inbox is merged separately and sorted by timestamp on each load.
+    var spaceInvitationSourceID: String? = nil
     var spaceTitle: StorySpaceAct.Copy? = nil
     var spaceThumbnail: String? = nil
     // A local display id may be renumbered when two histories merge.
@@ -17044,7 +17141,8 @@ enum AccountLocalCache {
                     isVivienneStoryEcho: message.isVivienneStoryEcho,
                     vivienneStoryEvent: message.vivienneStoryEvent,
                     spaceClosingID: message.spaceClosingID,
-                    spaceInvitationID: message.spaceInvitationID, spaceTitle: message.spaceTitle,
+                    spaceInvitationID: message.spaceInvitationID,
+                    spaceInvitationSourceID: message.spaceInvitationSourceID, spaceTitle: message.spaceTitle,
                     spaceThumbnail: message.spaceThumbnail, contextDate: message.contextDate,
                     syncID: message.syncID, restoredFromServer: message.restoredFromServer,
                     syncIncomplete: message.syncIncomplete
