@@ -1,0 +1,42 @@
+{
+  "en-US": [
+    "Meet her in a story",
+    "Choose your reply",
+    "Hear her voice"
+  ],
+  "en-GB": [
+    "Step into her story",
+    "Choose what to say",
+    "Hear her reply"
+  ],
+  "zh-Hans": [
+    "走进她的故事",
+    "下一句，你来选",
+    "听见她的回应"
+  ],
+  "zh-Hant": [
+    "走進她的故事",
+    "下一句，由你選",
+    "聽見她的回應"
+  ],
+  "ja": [
+    "彼女の物語の中へ",
+    "次の言葉を選ぼう",
+    "彼女の声を聞いて"
+  ],
+  "ko": [
+    "그녀의 이야기 속으로",
+    "다음 대사는 내 선택",
+    "목소리로 듣는 답장"
+  ],
+  "es-MX": [
+    "Entra en su historia",
+    "Elige tu respuesta",
+    "Escucha su voz"
+  ],
+  "pt-BR": [
+    "Entre na história dela",
+    "Escolha sua resposta",
+    "Ouça a voz dela"
+  ]
+}
