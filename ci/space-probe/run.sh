@@ -26,18 +26,22 @@ PY
 )
 device=$(xcrun simctl create SpaceWalk "$kind" "$runtime")
 echo "SpaceWalk simulator: $kind $runtime"
-xcrun simctl boot "$device"
 gem install --user-install --no-document xcodeproj --version 1.27.0
 mkdir -p ci/space-probe/data
 python3 ci/space-probe/cases.py ci/space-probe/data
 cp ci/space-probe/Probe.swift ChatXApp/iOSApp/ChatXApp.swift
 ruby ci/space-probe/target.rb
+echo "Building simulator tests before starting iOS"
+settings=(-project Velora.xcodeproj -scheme SpaceWalk -configuration Debug
+    -destination "platform=iOS Simulator,id=$device" -derivedDataPath "${RUNNER_TEMP:-$temp}/VeloraSimulatorDerivedData"
+    ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO)
+xcodebuild build-for-testing "${settings[@]}" 2>&1 | tee "$temp/build.log" | awk '/error:|SwiftCompile .*Probe|SwiftCompile .*ChatXApp.swift|SwiftCompile .* Walk.swift|TEST BUILD|BUILD (SUCCEEDED|FAILED)/ {print substr($0,1,250); fflush()} NR%1200==0 {print "Building " NR,substr($0,1,95); fflush()}' || { tail -25 "$temp/build.log" |cut -c1-300; exit 1; }
+echo "Finished building, booting device"
 xcrun simctl bootstatus "$device" -b
+echo "Starting UI test"
 set +e
-xcodebuild test -project Velora.xcodeproj -scheme SpaceWalk -configuration Debug \
-    -destination "platform=iOS Simulator,id=$device" -derivedDataPath "${RUNNER_TEMP:-$temp}/VeloraSimulatorDerivedData" \
-    -resultBundlePath "$temp/Walk.xcresult" -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-    ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$temp/test.log" | grep -E 'error:|SPACE_TAP |SPACE_CHECK |Test [Cc]ase|TEST (SUCCEEDED|FAILED)|Test Suite|Failed to|timed out'
+xcodebuild test-without-building "${settings[@]}" -resultBundlePath "$temp/Walk.xcresult" \
+    -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 2>&1 | tee "$temp/test.log" | awk '/error:|SPACE_TAP |SPACE_CHECK |Test [Cc]ase|TEST (SUCCEEDED|FAILED)|Test Suite|Failed to|timed out|Testing started/ {print substr($0,1,380); fflush()}'
 rc=${PIPESTATUS[0]}
 set -e
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
