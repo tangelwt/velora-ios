@@ -124,6 +124,25 @@ public struct StorySpaceAct: Codable, Sendable {
             }
             return result
         }
+
+        /// Lines shown when this node opens, and spoken as one prepared
+        /// clip. A few bundled scripts reuse an answer as a line in the
+        /// next question: keep the actual question, without repeating
+        /// the answer. The joined text is the prepared-voice key, so
+        /// playback and prefetch derive it here, never ad hoc — playing
+        /// only the last line left the earlier lines silent, because no
+        /// single-line clip exists for them (owner 2027-01-01).
+        public func presentedLines(chinese: Bool, previousReply: String? = nil) -> [String] {
+            let result = lines.map { $0.text(chinese: chinese) }
+            guard let previousReply, result.count > 1 else { return result }
+            let unique = result.filter { $0 != previousReply }
+            return unique.isEmpty ? result : unique
+        }
+
+        public func spokenText(chinese: Bool, previousReply: String? = nil) -> String {
+            presentedLines(chinese: chinese, previousReply: previousReply)
+                .joined(separator: "\n")
+        }
     }
 
     public static let currentVersion = 2

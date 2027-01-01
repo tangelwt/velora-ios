@@ -147,9 +147,21 @@ struct SharedStoryView: View {
         for scene in act.nodes {
             lines += scene.lines.map { $0.text(chinese: zh) }
             lines += scene.options.compactMap { $0.reply?.text(chinese: zh) }
+            // present() speaks the whole node as one joined clip, so
+            // prefetch that exact text too — including the variant with
+            // a repeated previous reply removed, which is what actually
+            // plays on those routes.
+            lines.append(scene.spokenText(chinese: zh))
+            for reply in act.nodes.flatMap(\.options)
+                .filter({ $0.next == scene.id })
+                .compactMap({ $0.reply?.text(chinese: zh) }) {
+                lines.append(scene.spokenText(chinese: zh, previousReply: reply))
+            }
         }
-        if usesBundledStayEnding {
-            lines += StorySpaceAct.stayEnding(role: role, chinese: zh) ?? []
+        if usesBundledStayEnding,
+           let stay = StorySpaceAct.stayEnding(role: role, chinese: zh) {
+            lines += stay
+            lines.append(stay.joined(separator: "\n"))
         }
         for line in lines where seen.insert(line).inserted {
             guard !Task.isCancelled else { return }
@@ -559,11 +571,11 @@ struct SharedStoryView: View {
             media.playKnock()
         }
         if let special { lines = special }
-        // A few bundled scripts reuse an answer as a line in the next
-        // question. Keep the actual question, without repeating the answer.
-        if !remoteEpisode, special == nil, let previousReply, lines.count > 1 {
-            let unique = lines.filter { $0 != previousReply }
-            if !unique.isEmpty { lines = unique }
+        else if !remoteEpisode {
+            // A few bundled scripts reuse an answer as a line in the
+            // next question. Keep the actual question, without
+            // repeating the answer (see `presentedLines`).
+            lines = scene.presentedLines(chinese: zh, previousReply: previousReply)
         }
         if scene.stage == .ending {
             do {
@@ -578,7 +590,11 @@ struct SharedStoryView: View {
             bubbles = lines.map { StoryLine(user: false, text: $0) }
             ready = true
         }
-        if let spoken = special?.joined(separator: "\n") ?? lines.last {
+        // The whole question is one prepared clip: the stay ending
+        // already spoke its lines joined, and ordinary nodes now do
+        // the same, on the deduped lines actually shown above.
+        let spoken = lines.joined(separator: "\n")
+        if !spoken.isEmpty {
             await voice(spoken, sceneID: scene.id, live: false)
         }
         if scene.stage == .ending, node.id == scene.id {

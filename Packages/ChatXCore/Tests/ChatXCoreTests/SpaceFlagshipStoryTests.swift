@@ -87,6 +87,34 @@ final class SpaceFlagshipStoryTests: XCTestCase {
         XCTAssertNil(StorySpaceAct.stayEnding(role: .sua, chinese: true))
     }
 
+    func testNodeSpokenTextIsWholeQuestionJoined() throws {
+        for role in FlagshipRole.allCases {
+            let act = try StorySpaceAct.load(for: role)
+            for node in act.nodes {
+                for chinese in [false, true] {
+                    // Playback speaks the entire node as one prepared
+                    // clip, never only its last line.
+                    XCTAssertEqual(node.spokenText(chinese: chinese),
+                                   node.lines.map { $0.text(chinese: chinese) }
+                                       .joined(separator: "\n"),
+                                   "\(role) \(node.id)")
+                    guard node.lines.count > 1,
+                          let repeated = node.lines.first?.text(chinese: chinese)
+                    else { continue }
+                    XCTAssertTrue(node.spokenText(chinese: chinese).contains(repeated))
+                    // A previous reply repeated as a line is removed
+                    // from both the shown lines and the spoken clip.
+                    let presented = node.presentedLines(chinese: chinese,
+                                                        previousReply: repeated)
+                    XCTAssertFalse(presented.contains(repeated))
+                    XCTAssertEqual(node.spokenText(chinese: chinese,
+                                                   previousReply: repeated),
+                                   presented.joined(separator: "\n"))
+                }
+            }
+        }
+    }
+
     func testEveryRouteAndResumeWithoutMedia() throws {
         for role in FlagshipRole.allCases {
             let act = try StorySpaceAct.load(for: role)

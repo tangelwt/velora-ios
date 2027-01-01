@@ -815,9 +815,27 @@ enum BundledSpaceAssetPrefetch {
                     lines.append(copy.text(chinese: chinese))
                     lines.append(copy.en)
                 }
+                // present() speaks the whole node as one joined clip:
+                // prefetch that exact text (both languages on a Chinese
+                // locale, matching the single lines above), including
+                // the variant with a repeated previous reply removed,
+                // which is what actually plays on those routes.
+                for language in [chinese, false] {
+                    lines.append(node.spokenText(chinese: language))
+                    for reply in act.nodes.flatMap(\.options)
+                        .filter({ $0.next == node.id })
+                        .compactMap({ $0.reply?.text(chinese: language) }) {
+                        lines.append(node.spokenText(chinese: language,
+                                                      previousReply: reply))
+                    }
+                }
             }
-            lines += StorySpaceAct.stayEnding(role: role, chinese: chinese) ?? []
-            lines += StorySpaceAct.stayEnding(role: role, chinese: false) ?? []
+            for language in [chinese, false] {
+                if let stay = StorySpaceAct.stayEnding(role: role, chinese: language) {
+                    lines += stay
+                    lines.append(stay.joined(separator: "\n"))
+                }
+            }
             for line in lines where seen.insert(line).inserted {
                 guard !Task.isCancelled else { return }
                 if BundledSpaceVoiceCache.isCached(role: role.rawValue, text: line) {
