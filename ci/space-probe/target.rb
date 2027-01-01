@@ -12,7 +12,7 @@ end
 group = project.main_group.new_group('SpaceWalk')
 target.source_build_phase.add_file_reference(group.new_file('ci/space-probe/Walk.swift'))
 target.resources_build_phase.add_file_reference(group.new_file('ci/space-probe/data/matrix.json'))
-Dir['ci/space-probe/data/probe-*.json'].each { |f| app.resources_build_phase.add_file_reference(group.new_file(f)) }
+Dir['ci/space-probe/data/probe-*.json','ci/space-probe/data/frame-*.jpg'].each { |f| app.resources_build_phase.add_file_reference(group.new_file(f)) }
 project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.add_build_target(app)

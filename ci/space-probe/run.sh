@@ -37,13 +37,16 @@ set +e
 xcodebuild test -project Velora.xcodeproj -scheme SpaceWalk -configuration Debug \
     -destination "platform=iOS Simulator,id=$device" -derivedDataPath "${RUNNER_TEMP:-$temp}/VeloraSimulatorDerivedData" \
     -resultBundlePath "$temp/Walk.xcresult" -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-    ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$temp/test.log" | grep -E 'error:|SPACE_CHECK |Test [Cc]ase|TEST (SUCCEEDED|FAILED)|Test Suite|Failed to|timed out'
+    ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$temp/test.log" | grep -E 'error:|SPACE_TAP |SPACE_CHECK |Test [Cc]ase|TEST (SUCCEEDED|FAILED)|Test Suite|Failed to|timed out'
 rc=${PIPESTATUS[0]}
 set -e
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     { echo "### UI assertions (xcodebuild exit $rc)"; grep 'SPACE_CHECK ' "$temp/test.log" || true; } >> "$GITHUB_STEP_SUMMARY"
 fi
-if [[ $rc != 0 ]]; then tail -45 "$temp/test.log"; fi
+if [[ $rc != 0 ]]; then
+    tail -45 "$temp/test.log"
+    grep -A2 'SPACE_CHECK .* FAIL' "$temp/test.log" | head -30 || true
+fi
 xcrun xcresulttool export attachments --path "$temp/Walk.xcresult" --output-path "$temp/shots"
 python3 - "$temp/shots" "$out" <<'PY'
 import sys,json,pathlib,shutil,re

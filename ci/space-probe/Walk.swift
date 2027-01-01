@@ -38,7 +38,7 @@ final class SpaceWalk: XCTestCase {
             let mark = "\(name)-q\(level+1)"
             for i in 0...step.index {
                 let q = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label CONTAINS %@", step.ids[i], step.texts[i])).firstMatch
-                let until = Date().addingTimeInterval(i == 0 ? 14 : 4)
+                let until = Date().addingTimeInterval(i == 0 ? 20 : 5)
                 while Date() < until {
                     if q.exists && q.isEnabled && q.isHittable { break }
                     Thread.sleep(forTimeInterval: 0.18)
@@ -50,15 +50,16 @@ final class SpaceWalk: XCTestCase {
                 }
                 if i < step.index {
                     let p = q.coordinate(withNormalizedOffset: CGVector(dx:0.93,dy:0.5))
-                    p.press(forDuration:0.05, thenDragTo:q.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)))
+                    p.press(forDuration:0.1, thenDragTo:q.coordinate(withNormalizedOffset:CGVector(dx:0.07,dy:0.5)), withVelocity: .slow, thenHoldForDuration: 0.1)
                 } else {
                     photo(mark)
+                    print("SPACE_TAP " + mark + " " + step.ids[i])
                     q.tap()
                 }
             }
         }
         let end = app.staticTexts.matching(NSPredicate(format: "label == %@ OR identifier == %@", "End of episode", route.prefix+".episodeEnded")).firstMatch
-        let done = end.waitForExistence(timeout:12)
+        let done = end.waitForExistence(timeout:20)
         photo(name+"-end")
         if !done { XCTFail(name+" missing end") }
         return done

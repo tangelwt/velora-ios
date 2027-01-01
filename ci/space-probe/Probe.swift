@@ -25,18 +25,12 @@ struct SpaceProbe: App {
             let detail = SpaceEpisode.decodePlayable(try! Data(contentsOf: url))!
             episode = detail
             role = detail.flagshipRole!
-            // Distinct local image files stand in for downloaded files. Keep
-            // the published node IDs, transitions, options and display flags.
-            let colors: [UIColor] = [.systemIndigo, .systemGreen, .systemOrange, .systemPink, .systemBlue, .systemTeal]
             var files: [String:String] = [:]
             for (i, node) in detail.nodes.enumerated() {
                 guard let id = node.backgroundAssetId else { continue }
                 let copy = URL.documentsDirectory.appendingPathComponent(key + "-" + config + "-" + node.id + ".jpg")
-                let data = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 390)).jpegData(withCompressionQuality: 0.85) { ctx in
-                    colors[i % colors.count].setFill()
-                    ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 390))
-                    (node.id as NSString).draw(at: CGPoint(x: 44, y: 100), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: UIColor.white])
-                }
+                let source = Bundle.main.url(forResource:"frame-" + key + "-" + node.id, withExtension:"jpg")!
+                let data = try! Data(contentsOf:source)
                 if config == "late" && i > 0 {
                     Task.detached {
                         try? await Task.sleep(for: .seconds(7))
@@ -48,7 +42,10 @@ struct SpaceProbe: App {
             story = detail.makeAct(assetReference: { $0.flatMap { files[$0] } })
         }
         act = story
-        initial = story.node(env["PROBE_START"] ?? story.start)!
+        let done = config == "replay"
+        let checkpoint = done ? story.nodes.first { $0.stage == .ending }?.id : env["PROBE_START"]
+        let visit = StorySpaceVisit(start: story.start, checkpoint: checkpoint, completed: done)
+        initial = story.node(visit.nodeID)!
     }
 
     static func audio(_ mode: String) async -> Bool {
