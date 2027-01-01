@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="358" height="156" viewBox="0 0 358 156" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="amber" x1="0" y1="0.35" x2="1" y2="0.65">
+      <stop stop-color="#D99D60"/>
+      <stop offset=".16" stop-color="#FAD8A0"/>
+      <stop offset=".47" stop-color="#ECB971"/>
+      <stop offset=".69" stop-color="#C1844D"/>
+      <stop offset="1" stop-color="#603B32"/>
+    </linearGradient>
+    <radialGradient id="satin" cx=".28" cy=".19" r=".69">
+      <stop stop-color="#FFF3D2"/>
+      <stop offset=".49" stop-color="#FFE6AF" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#FFDE99" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#FFF3AE" stop-opacity=".16"/>
+      <stop offset=".52" stop-color="#8B4E2D" stop-opacity="0"/>
+      <stop offset="1" stop-color="#3A1A22" stop-opacity=".42"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#FFF0C6" stop-opacity=".94"/>
+      <stop offset=".3" stop-color="#FFBC55" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#E89A4E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="filament" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#FFDE9B" stop-opacity="0"/>
+      <stop offset=".63" stop-color="#FFF7C8"/>
+      <stop offset="1" stop-color="#FFC473" stop-opacity=".12"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#amber)" d="M0 0H358V156H0Z"/>
+  <path fill="url(#satin)" d="M0 0H358V156H0Z"/>
+  <path fill="url(#shade)" d="M0 0H358V156H0Z"/>
+  <path fill="#FFE8B0" fill-opacity=".11" d="M0 0H269C252 74 188 136 38 156H0Z"/>
+  <path fill="#421C29" fill-opacity=".15" d="M136 156C226 141 266 43 358 42V156Z"/>
+  <ellipse cx="272" cy="67" rx="42" ry="12" fill="url(#halo)" transform="rotate(-31 272 67)"/>
+  <g stroke="url(#filament)" fill="none">
+    <path stroke-width=".9" d="M113 157C212 144 261 32 361 32"/>
+    <path stroke-width=".42" d="M134 157C236 131 250 41 361 42"/>
+    <path stroke-width=".36" d="M81 157C240 139 237 47 371 22"/>
+    <path stroke-width=".76" d="M64 157C177 137 254 79 269 -2"/>
+    <path stroke-width=".35" d="M86 157C210 122 266 63 276 -4"/>
+  </g>
+  <circle cx="333" cy="21" r="18" fill="url(#halo)"/>
+  <circle cx="272" cy="67" r="8" fill="url(#halo)"/>
+  <g fill="#FFF4CB">
+    <path d="M333 10Q333.8 20.2 344 21Q333.8 21.8 333 32Q332.2 21.8 322 21Q332.2 20.2 333 10Z"/>
+    <path d="M272 61Q272.5 66.5 278 67Q272.5 67.5 272 73Q271.5 67.5 266 67Q271.5 66.5 272 61Z"/>
+    <circle cx="308" cy="24" r=".7"/><circle cx="326" cy="30" r=".45"/><circle cx="293" cy="54" r=".7"/>
+    <circle cx="255" cy="74" r=".6"/><circle cx="293" cy="32" r=".55"/><circle cx="230" cy="90" r=".65"/>
+  </g>
+</svg>
