@@ -27,6 +27,7 @@ for name in ['vivienne_217','sua_217','odette_last_minute']:
     data=json.loads((root/(name+'.json')).read_text())
     add(name.split('_')[0],data)
     if name=='vivienne_217':
+        add('vivienne',data,'edge')
         add('vivienne',data,'resume','close')
         add('vivienne',data,'silent','meaning')
 base='https://www.velora.black/v1/space-episodes'

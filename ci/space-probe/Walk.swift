@@ -54,12 +54,17 @@ final class SpaceWalk: XCTestCase {
                 } else {
                     photo(mark)
                     print("SPACE_TAP " + mark + " " + step.ids[i])
-                    q.tap()
+                    if route.mode == "edge" {
+                        q.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5)).tap()
+                    } else {
+                        q.tap()
+                    }
                 }
             }
         }
         let end = app.staticTexts.matching(NSPredicate(format: "label == %@ OR identifier == %@", "End of episode", route.prefix+".episodeEnded")).firstMatch
         let done = end.waitForExistence(timeout:20)
+        if done { Thread.sleep(forTimeInterval: 1.2) }
         photo(name+"-end")
         if !done { XCTFail(name+" missing end") }
         return done

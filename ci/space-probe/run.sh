@@ -30,6 +30,15 @@ gem install --user-install --no-document xcodeproj --version 1.27.0
 mkdir -p ci/space-probe/data
 python3 ci/space-probe/cases.py ci/space-probe/data
 cp ci/space-probe/Probe.swift ChatXApp/iOSApp/ChatXApp.swift
+# A/B experiment in this disposable simulator checkout only.
+python3 - <<'SHAPE'
+from pathlib import Path
+p=Path("ChatXApp/iOSApp/Features/Companion/SharedStoryView.swift")
+s=p.read_text()
+border='            .overlay { PurpleLiquidGlassFrame(cornerRadius: 27) }'
+assert s.count(border)==1
+p.write_text(s.replace(border, '            .contentShape(Capsule())\n'+border))
+SHAPE
 ruby ci/space-probe/target.rb
 echo "Building simulator tests before starting iOS"
 settings=(-project Velora.xcodeproj -scheme SpaceWalk -configuration Debug
