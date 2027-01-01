@@ -70,6 +70,7 @@ struct SharedStoryView: View {
     @State private var displayedPhoto: String?
     @State private var picked: Option?
     @State private var previousReply: String?
+    @State private var previousEnglishReply: String?
     @State private var selectedStay: Bool?
     private var stayed: Bool { selectedStay ?? stayedInitially }
     @State private var speaking = false
@@ -116,21 +117,21 @@ struct SharedStoryView: View {
         var seen = Set<String>()
         var lines: [String] = []
         for scene in act.nodes {
-            lines += scene.lines.map { $0.text(chinese: zh) }
-            lines += scene.options.compactMap { $0.reply?.text(chinese: zh) }
+            lines += scene.lines.map { $0.text(chinese: false) }
+            lines += scene.options.compactMap { $0.reply?.text(chinese: false) }
             // present() speaks the whole node as one joined clip, so
             // prefetch that exact text too — including the variant with
             // a repeated previous reply removed, which is what actually
             // plays on those routes.
-            lines.append(scene.spokenText(chinese: zh))
+            lines.append(scene.spokenText(chinese: false))
             for reply in act.nodes.flatMap(\.options)
                 .filter({ $0.next == scene.id })
-                .compactMap({ $0.reply?.text(chinese: zh) }) {
-                lines.append(scene.spokenText(chinese: zh, previousReply: reply))
+                .compactMap({ $0.reply?.text(chinese: false) }) {
+                lines.append(scene.spokenText(chinese: false, previousReply: reply))
             }
         }
         if usesBundledStayEnding,
-           let stay = StorySpaceAct.stayEnding(role: role, chinese: zh) {
+           let stay = StorySpaceAct.stayEnding(role: role, chinese: false) {
             lines += stay
             lines.append(stay.joined(separator: "\n"))
         }
@@ -142,10 +143,10 @@ struct SharedStoryView: View {
 
     private var place: String {
         if usesBundledStayEnding, stayed, node.stage == .ending, role == .vivienne {
-            return zh ? "楼上 · 她把灯留给你" : "Upstairs · she left the lamp on"
+            return String(localized: "Upstairs · she left the lamp on")
         }
         if usesBundledStayEnding, stayed, node.stage == .ending, role == .odette {
-            return zh ? "锁了门的健身房 · 这一分钟归你" : "Locked gym · this minute is yours"
+            return String(localized: "Locked gym · this minute is yours")
         }
         return node.scene.text(chinese: zh)
     }
@@ -162,9 +163,9 @@ struct SharedStoryView: View {
                     .allowsHitTesting(canReply)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let ending = node.endingNotice {
+            if node.endingNotice != nil {
                 // Reserve the line during playback so the portrait stays still.
-                Text(ending.text(chinese: zh))
+                Text("End of episode")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white.opacity(0.85))
                     .opacity(finishedEndingID == node.id ? 1 : 0)
@@ -253,7 +254,7 @@ struct SharedStoryView: View {
                 } label: {
                     Image(systemName: "list.bullet.rectangle").glassCircleButton()
                 }
-                .accessibilityLabel(zh ? "故事目录，持续更新" : "Stories, ongoing series")
+                .accessibilityLabel(String(localized: "Stories, ongoing series"))
                 .accessibilityIdentifier(role.screenID + ".directory")
                 .disabled(stepping || pending != nil)
             }
@@ -261,7 +262,7 @@ struct SharedStoryView: View {
                 Button { tapSound(); media.stop(); callPresented = true } label: {
                     Image(systemName: "phone.fill").glassCircleButton()
                 }
-                .accessibilityLabel(zh ? "通话" : "Voice call")
+                .accessibilityLabel(String(localized: "Voice call"))
                 .disabled(stepping || pending != nil)
             }
         }
@@ -295,7 +296,7 @@ struct SharedStoryView: View {
                     Text(role.spaceSpeakerName)
                         .font(.title3.weight(.semibold))
                     Spacer()
-                    Text(speaking ? (zh ? "她在说" : "Speaking") : (zh ? "在场" : "Here"))
+                    Text(speaking ? (String(localized: "Speaking")) : (String(localized: "Here")))
                         .font(.caption)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .modifier(VeloraControlGlass(cornerRadius: 14))
@@ -350,7 +351,7 @@ struct SharedStoryView: View {
     private var choices: some View {
         let items = node.playerOptions
         return VStack(spacing: 4) {
-            Text(zh ? "← 左右滑换答案 →" : "← Swipe to change answer →")
+            Text(String(localized: "← Swipe to change answer →"))
                 .font(.caption2).foregroundStyle(.white.opacity(0.65))
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -432,9 +433,9 @@ struct SharedStoryView: View {
     }
 
     private func toneTag(_ index: Int) -> String {
-        let zhTags = ["坐下", "调皮", "靠近", "认真"]
-        let enTags = ["Stay", "Tease", "Closer", "Honest"]
-        return (zh ? zhTags : enTags)[min(index, 3)]
+        let tags = [String(localized: "Stay"), String(localized: "Tease"),
+                    String(localized: "Closer"), String(localized: "Honest")]
+        return tags[min(index, 3)]
     }
 
     private var composer: some View {
@@ -442,7 +443,7 @@ struct SharedStoryView: View {
         let enabled = canReply && !trimmed.isEmpty
         return VStack(alignment: .trailing, spacing: 5) {
             HStack(spacing: 8) {
-                TextField(zh ? "说点什么…" : "Say something…",
+                TextField(String(localized: "Say something…"),
                           text: $draft, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
                     .accessibilityIdentifier(role.screenID + ".composer")
@@ -483,7 +484,7 @@ struct SharedStoryView: View {
         catch {
             stepping = false
             if liveReply != nil { draft = text }
-            notice = zh ? "没有保存成功，请重试。" : "Couldn’t save that. Please try again."
+            notice = String(localized: "Couldn’t save that. Please try again.")
             return
         }
         if node.isSignal { selectedStay = option.action == .stay }
@@ -506,11 +507,13 @@ struct SharedStoryView: View {
         }
         defer { warm.cancel(); stepping = false }
         if !reply.isEmpty {
-            await voice(reply, sceneID: node.id, live: liveReply != nil, optionID: option.id)
+            let audioText = liveReply ?? option.reply?.en ?? ""
+            await voice(audioText, sceneID: node.id, live: liveReply != nil, optionID: option.id)
         }
         do { try await Task.sleep(for: StoryFrameGate.replyPause) } catch { return }
         guard !Task.isCancelled else { return }
         previousReply = reply
+        previousEnglishReply = liveReply ?? option.reply?.en
         withAnimation(animation) {
             frame = StoryFrameGate()
             bubbles = []
@@ -547,7 +550,7 @@ struct SharedStoryView: View {
                 try advanceScene(scene, zh, displayedPhoto)
             }
             catch {
-                notice = zh ? "进度暂时保存失败，请重试。" : "Couldn’t save this moment. Please try again."
+                notice = String(localized: "Couldn’t save this moment. Please try again.")
             }
         }
         withAnimation(animation) {
@@ -558,7 +561,10 @@ struct SharedStoryView: View {
         // The whole question is one prepared clip: the stay ending
         // already spoke its lines joined, and ordinary nodes now do
         // the same, on the deduped lines actually shown above.
-        let spoken = lines.joined(separator: "\n")
+        // Fixed recordings are keyed by English text, independent of captions.
+        let englishEnding = special == nil ? nil : StorySpaceAct.stayEnding(role: role, chinese: false)
+        let spoken = englishEnding?.joined(separator: "\n")
+            ?? scene.spokenText(chinese: false, previousReply: remoteEpisode ? nil : previousEnglishReply)
         if !spoken.isEmpty {
             await voice(spoken, sceneID: scene.id, live: false)
         }
@@ -573,7 +579,7 @@ struct SharedStoryView: View {
         if node.stage == .ending {
             let ending = [act.title.text(chinese: zh), place, quote].joined(separator: "\n")
             guard sendToChat?(text, ending) == true else {
-                notice = zh ? "暂时无法进入聊天，请重试。" : "Couldn’t open chat. Please try again."
+                notice = String(localized: "Couldn’t open chat. Please try again.")
                 return
             }
             if let link = seriesLink, frame.visible {
@@ -599,7 +605,7 @@ struct SharedStoryView: View {
         guard let raw, let answer = SpaceAnswer.resolve(raw, text: sent.text, options: options),
               let target = act.node(answer.option.next) else {
             draft = sent.text
-            notice = zh ? "暂时没收到回复，可以重试或继续选台词。" : "No reply yet. Retry or pick a line to continue."
+            notice = String(localized: "No reply yet. Retry or pick a line to continue.")
             return
         }
         await playAnswer(answer.option, target: target, text: sent.text, liveReply: answer.spoken)
@@ -661,7 +667,7 @@ struct SharedStoryView: View {
         }
         speaking = false
         if !Task.isCancelled, !played, notice == nil, !(remoteEpisode && !live) {
-            notice = zh ? "这句暂时没有声音，文字还在。" : "No voice for that line. The text is still here."
+            notice = String(localized: "No voice for that line. The text is still here.")
         }
     }
 

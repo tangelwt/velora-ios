@@ -474,7 +474,7 @@ struct RemoteSpaceEpisodeSection: View {
                         .font(.footnote)
                         .lineLimit(chapter == nil ? 2 : 4)
                     if summary.locked(hasPro: hasPro) {
-                        SpaceReleaseLabel(summary: summary, zh: zh)
+                        SpaceReleaseLabel(summary: summary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -488,8 +488,8 @@ struct RemoteSpaceEpisodeSection: View {
                     Image(systemName: progress.isCompleted
                           ? "checkmark.circle.fill" : "play.circle")
                         .accessibilityLabel(progress.isCompleted
-                            ? (zh ? "已完成" : "Completed")
-                            : (zh ? "进行中" : "In progress"))
+                            ? (String(localized: "Completed"))
+                            : (String(localized: "In progress")))
                     Button {
                         RemoteSpaceEpisodeProgressStore.reset(
                             account: account, role: role, summary: summary)
@@ -497,7 +497,7 @@ struct RemoteSpaceEpisodeSection: View {
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
                     }
-                    .accessibilityLabel(zh ? "重新开始" : "Restart episode")
+                    .accessibilityLabel(String(localized: "Restart episode"))
                 }
                 .buttonStyle(.plain)
             }
@@ -506,27 +506,26 @@ struct RemoteSpaceEpisodeSection: View {
 }
 
 extension SpaceEpisodeSummary {
-    func releaseText(zh: Bool, now: Date) -> String {
+    func releaseText(now: Date) -> String {
         guard let release = spaceAccess?.releaseDate else {
-            return zh ? "Pro 专属特别篇" : "Pro exclusive"
+            return String(localized: "Pro exclusive")
         }
         let days = max(0, Int(ceil(release.timeIntervalSince(now) / 86_400)))
-        if days == 0 { return zh ? "已免费开放" : "Available now" }
-        if zh { return "\(days)天后免费开放" }
-        return days == 1 ? "Available in 1 day" : "Available in \(days) days"
+        if days == 0 { return String(localized: "Available now") }
+        return days == 1 ? String(localized: "Available in 1 day")
+            : String(localized: "Available in \(days) days")
     }
 }
 
 private struct SpaceReleaseLabel: View {
     let summary: SpaceEpisodeSummary
-    let zh: Bool
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { tick in
             VStack(alignment: .leading, spacing: 3) {
-                Text(summary.releaseText(zh: zh, now: tick.date)).font(.footnote.bold())
+                Text(summary.releaseText(now: tick.date)).font(.footnote.bold())
                 if summary.locked(hasPro: false, at: tick.date) {
-                    Label(zh ? "订阅 Pro 立即体验" : "Unlock now with Pro", systemImage: "lock.fill")
+                    Label(String(localized: "Unlock now with Pro"), systemImage: "lock.fill")
                         .font(.caption)
                 }
             }
@@ -640,21 +639,20 @@ struct SpaceDirectorySheet: View {
                         }
                     }
                     if directory.failed {
-                        Text(zh ? "暂时无法更新目录，下拉重试。" : "Couldn’t update stories. Pull to retry.")
+                        Text(String(localized: "Couldn’t update stories. Pull to retry."))
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text(zh ? "持续更新" : "Ongoing series")
+                    Text(String(localized: "Ongoing series"))
                 } footer: {
-                    Text(zh ? "下次从伙伴页点她的大图，就能接着看。新故事也会出现在这里。"
-                            : "Tap her banner in Companions to pick up where you left off. New stories appear here too.")
+                    Text(String(localized: "Tap her banner in Companions to pick up where you left off. New stories appear here too."))
                 }
             }
-            .navigationTitle(zh ? "故事目录" : "Stories")
+            .navigationTitle(String(localized: "Stories"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(zh ? "关闭" : "Close") { directory.showing = false }
+                    Button(String(localized: "Close")) { directory.showing = false }
                 }
             }
             .refreshable { await directory.load(role: role, account: link.account) }
@@ -667,8 +665,8 @@ struct SpaceDirectorySheet: View {
     private func row(_ title: String, summary: SpaceEpisodeSummary?, done: Bool, reading: Bool = false) -> some View {
         let current = inPlayer && link.current == summary?.episodeId
         let started = summary == nil ? SharedStoryPilot.shared.openingStarted(role, account: link.account) : reading
-        let label = current ? (zh ? "当前" : "Here") : done ? (zh ? "已看完" : "Finished")
-            : started ? (zh ? "继续" : "Resume") : (zh ? "未读" : "Unread")
+        let label = current ? (String(localized: "Current")) : done ? (String(localized: "Finished"))
+            : started ? (String(localized: "Resume")) : (String(localized: "Unread"))
         return Button {
             if current { directory.showing = false }
             else { directory.choose(summary) }
@@ -679,7 +677,7 @@ struct SpaceDirectorySheet: View {
                         Text(title).multilineTextAlignment(.leading)
                         Text(summary.invitation.text(chinese: zh))
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                        SpaceReleaseLabel(summary: summary, zh: zh)
+                        SpaceReleaseLabel(summary: summary)
                     }
                     Spacer()
                 } else {
@@ -822,7 +820,6 @@ enum BundledSpaceAssetPrefetch {
     }
 
     static func run() async {
-        let chinese = Locale.current.language.languageCode?.identifier == "zh"
         for role in FlagshipRole.allCases {
             guard let act = try? StorySpaceAct.load(for: role) else { continue }
             // Pictures first: they are what the eye waits on. Every
@@ -844,36 +841,23 @@ enum BundledSpaceAssetPrefetch {
                 guard let url = StorySpaceAct.secureURL(reference) else { continue }
                 _ = await PublicAvatarImageCache.shared.portrait(for: url)
             }
-            // Then every fixed line, in the language she will speak
-            // plus English (the prepared clips are English; a Chinese
-            // line that has no clip just retries next launch).
+            // The English recording is shared by all subtitle languages.
             var seen = Set<String>()
             var lines: [String] = []
             for node in act.nodes {
                 for copy in node.lines + node.options.compactMap(\.reply) {
-                    lines.append(copy.text(chinese: chinese))
                     lines.append(copy.en)
                 }
-                // present() speaks the whole node as one joined clip:
-                // prefetch that exact text (both languages on a Chinese
-                // locale, matching the single lines above), including
-                // the variant with a repeated previous reply removed,
-                // which is what actually plays on those routes.
-                for language in [chinese, false] {
-                    lines.append(node.spokenText(chinese: language))
-                    for reply in act.nodes.flatMap(\.options)
-                        .filter({ $0.next == node.id })
-                        .compactMap({ $0.reply?.text(chinese: language) }) {
-                        lines.append(node.spokenText(chinese: language,
-                                                      previousReply: reply))
-                    }
+                lines.append(node.spokenText(chinese: false))
+                for reply in act.nodes.flatMap(\.options)
+                    .filter({ $0.next == node.id })
+                    .compactMap({ $0.reply?.en }) {
+                    lines.append(node.spokenText(chinese: false, previousReply: reply))
                 }
             }
-            for language in [chinese, false] {
-                if let stay = StorySpaceAct.stayEnding(role: role, chinese: language) {
-                    lines += stay
-                    lines.append(stay.joined(separator: "\n"))
-                }
+            if let stay = StorySpaceAct.stayEnding(role: role, chinese: false) {
+                lines += stay
+                lines.append(stay.joined(separator: "\n"))
             }
             for line in lines where seen.insert(line).inserted {
                 guard !Task.isCancelled else { return }

@@ -572,7 +572,6 @@ struct GlobalCompanionPrototypeRootView: View {
     /// "聊过的人" row data: recent chats first, with the return-path
     /// person pinned first carrying her note for today when she left one.
     private func homeChattedItems(_ derived: RootDerived, index: ConversationIndex) -> [HomeChattedItem] {
-        let zh = Locale.current.language.languageCode?.identifier == "zh"
         var items: [HomeChattedItem] = derived.chatCompanions
             .filter { index.previews[$0.id] != nil }
             .sorted { (index.previews[$0.id]?.id ?? 0) > (index.previews[$1.id]?.id ?? 0) }
@@ -580,7 +579,7 @@ struct GlobalCompanionPrototypeRootView: View {
                 let preview = index.previews[companion.id]
                 let subtitle: String
                 if let preview, preview.unread {
-                    subtitle = zh ? "她留了话 · \(preview.time)" : "She left a note · \(preview.time)"
+                    subtitle = String(localized: "She left a note · \(preview.time)")
                 } else if let preview, !preview.previewText.isEmpty {
                     subtitle = preview.time.isEmpty ? preview.previewText : "\(preview.previewText) · \(preview.time)"
                 } else {
@@ -596,7 +595,7 @@ struct GlobalCompanionPrototypeRootView: View {
             let isFallback = note.isEmpty || lower.contains("has not left a new note")
                 || lower.contains("short reply is enough") || lower.contains("say one thing to")
             let subtitle = isFallback
-                ? (zh ? "今天 · 她在" : "Today · she's here")
+                ? (String(localized: "Today · she's here"))
                 : note
             items.removeAll { $0.companion.id == companion.id }
             items.insert(HomeChattedItem(companion: companion, subtitle: subtitle, unread: !isFallback), at: 0)
@@ -3641,10 +3640,6 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
 
     static var visible: [VeloraTab] { [.discover, .chatlist, .create, .me] }
 
-    private static var zh: Bool {
-        Locale.current.language.languageCode?.identifier == "zh"
-    }
-
     init?(screen: VeloraScreen) {
         switch screen {
         case .discover: self = .discover
@@ -3666,11 +3661,11 @@ private enum VeloraTab: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .chatlist: return Self.zh ? "聊天" : "Chat"
-        case .create: return Self.zh ? "创建" : "Create"
-        case .discover: return Self.zh ? "伙伴" : "Companions"
-        case .companions: return Self.zh ? "伙伴" : "Companions"
-        case .me: return Self.zh ? "我" : "Me"
+        case .chatlist: return String(localized: "Chat")
+        case .create: return String(localized: "Create")
+        case .discover: return String(localized: "Companions")
+        case .companions: return String(localized: "Companions")
+        case .me: return String(localized: "Me")
         }
     }
 
@@ -4508,18 +4503,16 @@ private struct ChattedPeopleRow: View {
     let onSelect: (CompanionProfile) -> Void
     let onAll: () -> Void
 
-    private var zh: Bool { Locale.current.language.languageCode?.identifier == "zh" }
-
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(zh ? "聊过的人" : "People you've talked with")
+                    Text(String(localized: "People you've talked with"))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                     Spacer()
                     Button(action: onAll) {
-                        Text(zh ? "全部 ›" : "All ›")
+                        Text(String(localized: "All ›"))
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.white.opacity(0.6))
                     }
@@ -6343,21 +6336,19 @@ private struct RemoteStorySpaceHost: View {
                 // list, so an unpublished row disappears there too.
                 VStack(spacing: 16) {
                     Text(accessDenied
-                         ? (zh ? "无法验证此篇的 Pro 权益，请检查登录状态后重试。"
-                               : "Couldn’t verify Pro access. Check your sign-in and try again.")
+                         ? (String(localized: "Couldn’t verify Pro access. Check your sign-in and try again."))
                          : unpublished
-                         ? (zh ? "这一篇已经下架。" : "This episode is no longer available.")
-                         : (zh ? "暂时没能打开这一篇，网络可能不太好。"
-                               : "Couldn’t open this episode. The network may be weak."))
+                         ? (String(localized: "This episode is no longer available."))
+                         : (String(localized: "Couldn’t open this episode. The network may be weak.")))
                         .multilineTextAlignment(.center)
                     if !unpublished {
-                        Button(zh ? "重试" : "Retry") {
+                        Button(String(localized: "Retry")) {
                             failed = false
                             attempt += 1
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                    Button(zh ? "关闭" : "Close") { close() }
+                    Button(String(localized: "Close")) { close() }
                         .buttonStyle(.bordered)
                 }
                 .foregroundStyle(.white)
@@ -6780,19 +6771,19 @@ private struct FlagshipSeriesPage: View {
     private var title: String {
         if !finished { return role.script.title }
         if let next { return next.summary.title.text(chinese: zh) }
-        if directory.failed { return zh ? "点开目录重试" : "Open stories to retry" }
-        if directory.shelf == nil { return zh ? "故事目录" : "Stories" }
-        return zh ? "已追平，故事还会继续" : "All caught up. More to come."
+        if directory.failed { return String(localized: "Open stories to retry") }
+        if directory.shelf == nil { return String(localized: "Stories") }
+        return String(localized: "All caught up. More to come.")
     }
 
     private var action: String {
         if !finished, !SharedStoryPilot.shared.openingStarted(role, account: account) {
-            return zh ? "进入" : "Enter"
+            return String(localized: "Enter")
         }
-        if locked { return zh ? "订阅 Pro 立即体验" : "Unlock now with Pro" }
-        if finished && next == nil { return zh ? "目录" : "Stories" }
-        if next?.status == .unread { return zh ? "新篇" : "New" }
-        return zh ? "继续" : "Resume"
+        if locked { return String(localized: "Unlock now with Pro") }
+        if finished && next == nil { return String(localized: "Stories") }
+        if next?.status == .unread { return String(localized: "New") }
+        return String(localized: "Resume")
     }
 
     private func enter() {
@@ -6827,7 +6818,7 @@ private struct FlagshipSeriesPage: View {
                 VStack {
                     HStack {
                         Button { directory.showing = true } label: {
-                            Label(zh ? "故事目录 · 持续更新" : "Stories · Ongoing",
+                            Label(String(localized: "Stories · Ongoing"),
                                   systemImage: "list.bullet.rectangle")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -6890,7 +6881,7 @@ private struct FlagshipSeriesPage: View {
             if let next {
                 Text(next.summary.invitation.text(chinese: zh))
                     .font(.footnote).lineLimit(2)
-                Text(next.summary.releaseText(zh: zh, now: clock)).font(.subheadline.bold())
+                Text(next.summary.releaseText(now: clock)).font(.subheadline.bold())
             }
             heroButton
         }
@@ -10747,7 +10738,7 @@ private struct ChatListScreen: View {
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: {
-            Text("Your chat with \(pendingDelete?.callName ?? "this companion") will be erased, and their memories of you will be cleared on every device.")
+            Text("Your chat with \(pendingDelete?.callName ?? String(localized: "this companion")) will be erased, and their memories of you will be cleared on every device.")
         }
     }
 
@@ -11500,7 +11491,7 @@ private struct ChatConvoScreen: View {
             .task(id: replayRequest) {
                 if let replayRequest { await replayEpisode(replayRequest) }
             }
-            .alert(storyLocale.language.languageCode?.identifier == "zh" ? "暂时无法打开这一篇" : "Story unavailable",
+            .alert("Story unavailable",
                    isPresented: $replayUnavailable) {
                 Button("OK", role: .cancel) {}
             }
@@ -11538,7 +11529,7 @@ private struct ChatConvoScreen: View {
         let remoteID = Self.remoteID(for: event)
         let summary = replayEpisodes.first { $0.episodeId == remoteID && $0.flagshipRole == role }
         let title = message.spaceTitle?.text(chinese: zh) ?? summary?.title.text(chinese: zh)
-            ?? (remoteID == nil ? role.script.title : (zh ? "空间故事" : "Space story"))
+            ?? (remoteID == nil ? role.script.title : (String(localized: "Space story")))
         Button {
             guard AccountLocalCache.isStillCurrent(account) else { return }
             isMessageFieldFocused = false
@@ -11554,7 +11545,7 @@ private struct ChatConvoScreen: View {
                     .id([account, event])
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.subheadline.bold()).lineLimit(2)
-                    Text(zh ? "已完成 · 点击回看" : "Completed · Replay")
+                    Text(String(localized: "Completed · Replay"))
                         .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
                 Spacer(minLength: 0)
@@ -14706,7 +14697,7 @@ private struct VeloraMemoryList: View {
 
     private var countHeader: some View {
         HStack {
-            Text("\(visible.count) \(visible.count == 1 ? "MEMORY" : "MEMORIES")")
+            Text(visible.count == 1 ? String(localized: "1 MEMORY") : String(localized: "\(visible.count) MEMORIES"))
                 .font(.system(size: 10.5, weight: .bold))
                 .tracking(1.1)
                 .foregroundStyle(VeloraPalette.muted)
