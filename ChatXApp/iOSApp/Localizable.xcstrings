@@ -1,6 +1,70 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Unlimited text works as a guest. Sign in with Apple for Pro stories, Energy, voice replies and images." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlimited text works as a guest. Sign in with Apple for Pro stories, Energy, voice replies and images."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游客可畅享无限文字聊天。使用 Apple 登录后即可体验 Pro 空间篇目、能量、语音回复和图片。"
+          }
+        }
+      }
+    },
+    "Sign in with Apple to verify your Pro subscription and open this story." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Apple to verify your Pro subscription and open this story."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请使用 Apple 登录，验证 Pro 订阅后即可观看这一篇。"
+          }
+        }
+      }
+    },
+    "Unlock Pro-exclusive Space specials" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock Pro-exclusive Space specials"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解锁 Pro 专属空间特别篇"
+          }
+        }
+      }
+    },
+    "Get new Space stories 7 days early" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get new Space stories 7 days early"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提前 7 天体验空间新篇"
+          }
+        }
+      }
+    },
     "2:17 A.M." : {
       "localizations" : {
         "en" : {

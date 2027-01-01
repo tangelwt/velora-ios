@@ -74,6 +74,7 @@ struct SharedStoryView: View {
     @State private var notice: String?
     @State private var shot: String?
     @State private var frame = StoryFrameGate()
+    @State private var displayedPhoto: String?
     @State private var picked: Option?
     @State private var previousReply: String?
     @State private var selectedStay: Bool?
@@ -226,6 +227,9 @@ struct SharedStoryView: View {
         }
         .task(id: presentation) {
             guard let ticket = presentation, ticket == frame.ticket else { return }
+            if let link = seriesLink {
+                SpacePhotoAlbum(account: link.account, role: role).remember(displayedPhoto)
+            }
             await present(node)
         }
         .task(id: picked?.id) {
@@ -304,7 +308,13 @@ struct SharedStoryView: View {
     private var card: some View {
         ZStack(alignment: .bottom) {
             StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset,
-                              art: artwork, ticket: frame.ticket) { ticket in
+                              art: artwork, ticket: frame.ticket) { ticket, photo in
+                guard ticket == frame.ticket else { return }
+                // A live reply may change the image without changing the question.
+                if frame.visible, presentation == ticket, let link = seriesLink {
+                    SpacePhotoAlbum(account: link.account, role: role).remember(photo)
+                }
+                displayedPhoto = photo
                 frame.didDisplay(ticket)
             }
             LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
@@ -590,6 +600,9 @@ struct SharedStoryView: View {
             guard sendToChat?(text, ending) == true else {
                 notice = zh ? "暂时无法进入聊天，请重试。" : "Couldn’t open chat. Please try again."
                 return
+            }
+            if let link = seriesLink, frame.visible {
+                SpacePhotoAlbum(account: link.account, role: role).remember(displayedPhoto, preferToday: true)
             }
             focused = false
             draft = ""

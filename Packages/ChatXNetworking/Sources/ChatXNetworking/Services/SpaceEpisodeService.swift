@@ -182,8 +182,25 @@ public actor SpaceEpisodeService {
               let episode = SpaceEpisode.decodePlayable(data),
               episode.episodeId == summary.episodeId, episode.version == summary.version,
               episode.flagshipRole == summary.flagshipRole,
+              episode.spaceAccess == summary.spaceAccess,
               summary.contentHash == nil || episode.contentHash == summary.contentHash else { return nil }
         return episode
+    }
+
+    /// Only the public entry image, never the protected package or dialogue.
+    public func previewData(for summary: SpaceEpisodeSummary) async throws -> Data {
+        guard let asset = summary.previewAsset, asset.kind == "image",
+              SpaceEpisode.declaresSHA256(asset),
+              let url = SpaceEpisode.assetEndpointURL(baseURL: baseURL,
+                  episodeId: summary.episodeId, assetId: asset.id, version: summary.version) else {
+            throw SpaceEpisodeServiceError.invalidResponse
+        }
+        let (data, response) = try await transport(URLRequest(url: url))
+        let http = try validatedHTTP(response)
+        guard http.statusCode == 200, verify(data: data, asset: asset) else {
+            throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: asset.id)
+        }
+        return data
     }
 
     /// Full package from the `{code: 0, data: {package}}` envelope.
@@ -296,8 +313,8 @@ public actor SpaceEpisodeService {
     /// Download (or reuse) one asset, verifying its declared SHA-256
     /// (mandatory — an asset without one is refused before any fetch)
     /// and size when declared. Only trusted gateway URLs are
-    /// fetched and no credential is attached — these are public
-    /// published files. A candidate that fails verification is
+    /// fetched. Only gated files on the canonical endpoint carry
+    /// session credentials. A candidate that fails verification is
     /// discarded and the next trusted candidate tried; if none
     /// verifies, this throws and the asset is simply absent. The
     /// original URL is never handed back for unverified streaming.
@@ -310,7 +327,8 @@ public actor SpaceEpisodeService {
         let destination = assetFileURL(episode: episode, asset: asset)
         removeAssetFiles(at: destination)
         var candidates: [URL] = []
-        if let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: baseURL) {
+        let restricted = episode.spaceAccess?.requiresPro(at: now()) == true
+        if !restricted, let resolved = SpaceEpisode.resolvedAssetURL(asset.url, baseURL: baseURL) {
             candidates.append(resolved)
         }
         if let endpoint = SpaceEpisode.assetEndpointURL(
@@ -325,7 +343,9 @@ public actor SpaceEpisodeService {
             do {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 60
-                // Deliberately no Authorization: public asset.
+                if restricted, let header = authorizationHeader() {
+                    request.setValue(header, forHTTPHeaderField: "Authorization")
+                }
                 let (data, response) = try await transport(request)
                 let http = try validatedHTTP(response)
                 guard (200...299).contains(http.statusCode) else {
@@ -465,6 +485,10 @@ public actor SpaceEpisodeService {
                 throw SpaceEpisodeServiceError.server(status: http.statusCode)
             }
             try? FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+            // A gated detail must never be replayed from a shared cache.
+            if http.value(forHTTPHeaderField: "Cache-Control")?.contains("no-store") == true {
+                return data
+            }
             try? data.write(to: bodyURL, options: .atomic)
             if let etag = http.value(forHTTPHeaderField: "ETag") {
                 try? etag.write(to: etagURL, atomically: true, encoding: .utf8)

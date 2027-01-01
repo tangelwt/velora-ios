@@ -47,11 +47,21 @@ public struct SpaceSeries: Sendable {
 
     /// Resume the most recent unfinished visit, then follow the narrative,
     /// then surface newly published standalones. Never loop back to the ending.
-    public func next(excluding current: String? = nil) -> Episode? {
+    public func next(excluding current: String? = nil, hasPro: Bool = true, now: Date = .now) -> Episode? {
         guard openingFinished else { return nil }
         var newest: (Episode, Date)?
+        var upcoming: Episode?
         var unread: Episode?
         for item in episodes where item.summary.episodeId != current {
+            if item.status != .finished, item.summary.locked(hasPro: hasPro, at: now) {
+                // Never let a new release hide a readable chapter. Prefer
+                // the next free release to a permanent special.
+                if upcoming == nil || (item.summary.spaceAccess?.releaseDate ?? .distantFuture)
+                    < (upcoming?.summary.spaceAccess?.releaseDate ?? .distantFuture) {
+                    upcoming = item
+                }
+                continue
+            }
             switch item.status {
             case .finished: continue
             case .reading(let date):
@@ -60,6 +70,6 @@ public struct SpaceSeries: Sendable {
                 if unread == nil { unread = item }
             }
         }
-        return newest?.0 ?? unread
+        return newest?.0 ?? unread ?? upcoming
     }
 }

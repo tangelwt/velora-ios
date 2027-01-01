@@ -278,10 +278,19 @@ struct GlobalCompanionPrototypeRootView: View {
             get: { runtime.signInPromptPresented },
             set: { runtime.signInPromptPresented = $0 }
         )) {
-            Button("Sign in with Apple") { goTo(.me) }
+            Button("Sign in with Apple") {
+                if runtime.signingInForSpace, let route = runtime.presentedSpace {
+                    runtime.closeSpace(id: route.id)
+                }
+                goTo(.me)
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Energy, voice and photos belong to your Velora account. Sign in with Apple to use them — your chats and characters on this device come with you.")
+            if runtime.signingInForSpace {
+                Text("Sign in with Apple to verify your Pro subscription and open this story.")
+            } else {
+                Text("Energy, voice and photos belong to your Velora account. Sign in with Apple to use them — your chats and characters on this device come with you.")
+            }
         }
     }
 
@@ -1283,6 +1292,22 @@ private final class VeloraRuntimeState {
     private let appEntitlements = AppEntitlements.shared
     private(set) var presentedSpace: StorySpaceDestination?
     var spaceChat: SpaceChatHandoff?
+    var showsSpaceOffer = false
+    var signingInForSpace = false
+
+    private func canEnterEpisode(_ summary: SpaceEpisodeSummary) -> Bool {
+        guard summary.locked(hasPro: false) else { return true }
+        if tier != .pro {
+            showsSpaceOffer = true
+            return false
+        }
+        if AccountLocalCache.isGuestLocal {
+            signingInForSpace = true
+            signInPromptPresented = true
+            return false
+        }
+        return true
+    }
 
     func openSpace(_ companion: CompanionProfile, account: String, entry: SharedStoryPilot.Entry) {
         let pilot = SharedStoryPilot.shared
@@ -1299,7 +1324,9 @@ private final class VeloraRuntimeState {
                          summary: SpaceEpisodeSummary) {
         guard presentedSpace == nil,
               SharedStoryPilot.shared.canPlay(companion, account: account),
-              summary.flagshipRole == companion.flagship else { return }
+              summary.flagshipRole == companion.flagship,
+              AccountLocalCache.isStillCurrent(account),
+              canEnterEpisode(summary) else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         presentedSpace = StorySpaceDestination(account: account, companion: companion,
                                                remoteSummary: summary)
@@ -1308,13 +1335,13 @@ private final class VeloraRuntimeState {
     // Switch in place. A delayed callback from the old episode cannot replace
     // another user's story, reopen a closed player or dismiss the new route.
     func seriesLink(for route: StorySpaceDestination) -> SpaceSeriesLink {
-        SpaceSeriesLink(account: route.account, current: route.remoteSummary?.episodeId) { [weak self] next in
+        SpaceSeriesLink(account: route.account, current: route.remoteSummary?.episodeId, hasPro: tier == .pro) { [weak self] next in
             guard let self, presentedSpace?.id == route.id,
                   let role = route.companion.flagship,
                   AccountLocalCache.isStillCurrent(route.account) else { return }
             let pilot = SharedStoryPilot.shared
             if let next {
-                guard next.isListable, next.flagshipRole == role else { return }
+                guard next.isListable, next.flagshipRole == role, canEnterEpisode(next) else { return }
                 if let chapter = SpaceRelationship.Chapter(role: role, episodeID: next.episodeId),
                    !pilot.visible(chapter, account: route.account, chat: false) { return }
             } else {
@@ -1379,6 +1406,7 @@ private final class VeloraRuntimeState {
     var signInPromptPresented = false
 
     func presentSignInPrompt() {
+        signingInForSpace = false
         statusMessage = String(localized: "Sign in with Apple to use Energy, voice and photos.")
         signInPromptPresented = true
     }
@@ -6104,7 +6132,16 @@ private struct StorySpacePresenter: ViewModifier {
                 .zIndex(1)
             }
         }
+        .sheet(isPresented: Binding(get: { runtime.showsSpaceOffer },
+                                    set: { runtime.showsSpaceOffer = $0 })) {
+            PaywallScreen(runtime: runtime, onClose: { runtime.showsSpaceOffer = false },
+                          onTopUp: { runtime.showsSpaceOffer = false })
+                .onChange(of: runtime.tier) { _, tier in
+                    if tier == .pro { runtime.showsSpaceOffer = false }
+                }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .didSignOutAccount)) { _ in
+            runtime.showsSpaceOffer = false
             runtime.reconcileSpaceOwner()
         }
         .onReceive(NotificationCenter.default.publisher(for: .didEnterGuestLocal)) { _ in
@@ -6277,6 +6314,7 @@ private struct RemoteStorySpaceHost: View {
     @State private var showVoiceCall = false
     @State private var failed = false
     @State private var unpublished = false
+    @State private var accessDenied = false
     @State private var attempt = 0
     @State private var voiceCache = SpaceVoiceCache()
     /// Set when the host leaves the hierarchy, including while the
@@ -6296,7 +6334,10 @@ private struct RemoteStorySpaceHost: View {
                 // spinner with no way out. Closing reloads the
                 // list, so an unpublished row disappears there too.
                 VStack(spacing: 16) {
-                    Text(unpublished
+                    Text(accessDenied
+                         ? (zh ? "无法验证此篇的 Pro 权益，请检查登录状态后重试。"
+                               : "Couldn’t verify Pro access. Check your sign-in and try again.")
+                         : unpublished
                          ? (zh ? "这一篇已经下架。" : "This episode is no longer available.")
                          : (zh ? "暂时没能打开这一篇，网络可能不太好。"
                                : "Couldn’t open this episode. The network may be weak."))
@@ -6352,6 +6393,7 @@ private struct RemoteStorySpaceHost: View {
             return
         }
         let service = SpaceEpisodeService.shared
+        accessDenied = false
         let cached = await service.cachedEpisode(matching: summary)
         guard !Task.isCancelled, !hostGone, AccountLocalCache.isStillCurrent(account) else { return }
         let episode: SpaceEpisode
@@ -6363,6 +6405,10 @@ private struct RemoteStorySpaceHost: View {
             }
         } catch SpaceEpisodeServiceError.unpublished(_) {
             unpublished = true
+            failed = true
+            return
+        } catch SpaceEpisodeServiceError.server(status: 403) {
+            accessDenied = true
             failed = true
             return
         } catch {
@@ -6704,11 +6750,18 @@ private struct FlagshipSeriesPage: View {
     @State private var directory = SpaceDirectory()
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var finished: Bool { SharedStoryPilot.shared.hasFinished(role, account: account) }
-    private var next: SpaceSeries.Episode? { finished ? directory.shelf?.next() : nil }
+    @State private var clock = Date.now
+    private var next: SpaceSeries.Episode? {
+        finished ? directory.shelf?.next(hasPro: runtime.tier == .pro, now: clock) : nil
+    }
+    private var locked: Bool { next?.summary.locked(hasPro: runtime.tier == .pro, at: clock) == true }
+    private var previewOnly: Bool {
+        locked || (AccountLocalCache.isGuestLocal && next?.summary.locked(hasPro: false, at: clock) == true)
+    }
     private var refresh: Bool { active && phase == .active && runtime.presentedSpace == nil }
 
     private var link: SpaceSeriesLink {
-        SpaceSeriesLink(account: account, current: nil) { summary in
+        SpaceSeriesLink(account: account, current: nil, hasPro: runtime.tier == .pro) { summary in
             guard AccountLocalCache.isStillCurrent(account) else { return }
             if let summary {
                 runtime.openRemoteSpace(companion, account: account, summary: summary)
@@ -6730,6 +6783,7 @@ private struct FlagshipSeriesPage: View {
         if !finished, !SharedStoryPilot.shared.openingStarted(role, account: account) {
             return zh ? "进入" : "Enter"
         }
+        if locked { return zh ? "订阅 Pro 立即体验" : "Unlock now with Pro" }
         if finished && next == nil { return zh ? "目录" : "Stories" }
         if next?.status == .unread { return zh ? "新篇" : "New" }
         return zh ? "继续" : "Resume"
@@ -6751,8 +6805,8 @@ private struct FlagshipSeriesPage: View {
                         .overlay {
                             if let next, refresh {
                                 SeriesBannerImage(summary: next.summary, directory: directory,
-                                                  account: account, role: role)
-                                    .id([next.id, next.summary.contentHash ?? ""])
+                                                  account: account, role: role, previewOnly: previewOnly)
+                                    .id([next.id, next.summary.contentHash ?? "", String(previewOnly)])
                             }
                         }
                         .overlay {
@@ -6782,37 +6836,7 @@ private struct FlagshipSeriesPage: View {
                         HeroLikeButton(profile: companion, isSaved: isSaved, onToggleSaved: onToggleSaved)
                     }
                     Spacer()
-                    HStack(alignment: .bottom, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(companion.callName)
-                                .font(VeloraRedesign.display(39, .semibold))
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(title)
-                                .font(VeloraRedesign.sans(17, .semibold))
-                                .lineLimit(2).minimumScaleFactor(0.84)
-                        }
-                        .foregroundStyle(.white)
-                        .allowsHitTesting(false)
-                        Spacer(minLength: 0)
-                        Button { enter() } label: {
-                            HStack(spacing: 7) {
-                                Text(action).lineLimit(1)
-                                Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
-                            }
-                            .font(VeloraRedesign.sans(15, .bold))
-                            .foregroundStyle(VeloraRedesign.ctaText)
-                            .padding(.horizontal, 4)
-                            .frame(minHeight: 30)
-                            .legacyButtonDecoration { label in
-                                label.padding(.horizontal, 14).frame(height: 44)
-                                    .background(VeloraRedesign.ctaGradient, in: Capsule())
-                            }
-                        }
-                        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
-                        .fixedSize()
-                        .accessibilityLabel(Text(action + ", " + title))
-                        .accessibilityIdentifier(role.screenID + ".home.story")
-                    }
+                    if locked { lockedDetails } else { heroDetails }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -6821,11 +6845,20 @@ private struct FlagshipSeriesPage: View {
         }
         .task(id: refresh) {
             guard refresh else { return }
+            clock = .now
             directory.refreshProgress(role: role, account: account)
             await directory.load(role: role, account: account)
         }
+        .task(id: refresh && previewOnly ? next?.summary.spaceAccess?.releaseDate : nil) {
+            guard refresh && previewOnly, let release = next?.summary.spaceAccess?.releaseDate else { return }
+            while !Task.isCancelled {
+                clock = .now
+                let remaining = release.timeIntervalSince(clock)
+                guard remaining > 0 else { return }
+                do { try await Task.sleep(for: .seconds(min(60, remaining))) } catch { return }
+            }
+        }
         .onChange(of: runtime.presentedSpace?.id) { _, id in
-            // Do not offer the previous episode while its replacement is loading.
             if id != nil { directory.invalidate() }
         }
         .onChange(of: directory.showing) { _, shown in browsing = shown }
@@ -6836,6 +6869,62 @@ private struct FlagshipSeriesPage: View {
             SpaceDirectorySheet(directory: directory, role: role, link: link, inPlayer: false)
         }
     }
+
+    private var heroDetails: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            heroTitle
+            Spacer(minLength: 0)
+            heroButton
+        }
+    }
+
+    private var lockedDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heroTitle
+            if let next {
+                Text(next.summary.invitation.text(chinese: zh))
+                    .font(.footnote).lineLimit(2)
+                Text(next.summary.releaseText(zh: zh, now: clock)).font(.subheadline.bold())
+            }
+            heroButton
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var heroTitle: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(companion.callName)
+                .font(VeloraRedesign.display(39, .semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(title)
+                .font(VeloraRedesign.sans(17, .semibold))
+                .lineLimit(2).minimumScaleFactor(0.84)
+        }
+        .foregroundStyle(.white)
+        .allowsHitTesting(false)
+    }
+
+    private var heroButton: some View {
+        Button { enter() } label: {
+            HStack(spacing: 7) {
+                Text(action).lineLimit(1)
+                Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
+            }
+            .font(VeloraRedesign.sans(15, .bold))
+            .foregroundStyle(VeloraRedesign.ctaText)
+            .padding(.horizontal, 4)
+            .frame(minHeight: 30)
+            .legacyButtonDecoration { label in
+                label.padding(.horizontal, 14).frame(height: 44)
+                    .background(VeloraRedesign.ctaGradient, in: Capsule())
+            }
+        }
+        .nativeProminentGlassButton(tint: VeloraRedesign.rose, legacy: VeloraPressButtonStyle())
+        .fixedSize()
+        .accessibilityLabel(Text(action + ", " + title))
+        .accessibilityIdentifier(role.screenID + ".home.story")
+    }
 }
 
 private struct SeriesBannerImage: View {
@@ -6843,6 +6932,7 @@ private struct SeriesBannerImage: View {
     let directory: SpaceDirectory
     let account: String
     let role: FlagshipRole
+    let previewOnly: Bool
     @State private var cover: UIImage?
 
     var body: some View {
@@ -6856,6 +6946,12 @@ private struct SeriesBannerImage: View {
         .task {
             do {
                 let service = SpaceEpisodeService.shared
+                if previewOnly {
+                    let data = try await service.previewData(for: summary)
+                    guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                    cover = UIImage(data: data)
+                    return
+                }
                 let episode: SpaceEpisode
                 if let cached = await service.cachedEpisode(matching: summary) {
                     episode = cached
@@ -7708,7 +7804,7 @@ private struct CharacterDetailScreen: View {
                 RemoteSpaceEpisodeSection(
                     companion: companion,
                     account: AccountLocalCache.localNamespaceID,
-                    bottomPadding: 16,
+                    bottomPadding: 16, hasPro: runtime.tier == .pro,
                     spacePresented: runtime.presentedSpace != nil
                 ) { summary, account in
                     runtime.openRemoteSpace(companion, account: account, summary: summary)
@@ -11128,6 +11224,12 @@ private struct ChatConvoScreen: View {
                 }
                 .frame(width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
                 .clipped()
+                if allowsChat, let role = companion.flagship {
+                    let account = AccountLocalCache.localNamespaceID
+                    SpaceChatBackdrop(album: SpacePhotoAlbum(account: account, role: role),
+                                      spaceOpen: runtime.presentedSpace != nil)
+                        .id([account, role.rawValue])
+                }
                 Color.black.opacity(0.28)
             }
             .ignoresSafeArea()
@@ -11370,7 +11472,7 @@ private struct ChatConvoScreen: View {
         if allowsChat, let role = companion.flagship,
            storyPilot.hasFinished(role, account: account) || runtime.hasCompletedTextChat(for: companion) {
             RemoteSpaceEpisodeSection(
-                companion: companion, account: account, inChat: true,
+                companion: companion, account: account, inChat: true, hasPro: runtime.tier == .pro,
                 spacePresented: runtime.presentedSpace != nil
             ) { summary, owner in
                 isMessageFieldFocused = false
@@ -13118,6 +13220,8 @@ private struct PaywallScreen: View {
 
     private let proBenefits: [String] = [
         "Unlock her bolder, more intimate side. She takes the lead with Pro.",
+        "Get new Space stories 7 days early",
+        "Unlock Pro-exclusive Space specials",
         "Unlimited messages",
         "240 voice replies a month",
         "60 images a month",
@@ -13143,7 +13247,7 @@ private struct PaywallScreen: View {
                         .padding(.top, 12)
                     }
                     if AccountLocalCache.isGuestLocal {
-                        Text("Unlimited text works as a guest. Sign in with Apple to use Energy, voice replies and images.")
+                        Text("Unlimited text works as a guest. Sign in with Apple for Pro stories, Energy, voice replies and images.")
                             .font(VeloraRedesign.sans(14, .medium))
                             .foregroundStyle(VeloraRedesign.text)
                             .fixedSize(horizontal: false, vertical: true)

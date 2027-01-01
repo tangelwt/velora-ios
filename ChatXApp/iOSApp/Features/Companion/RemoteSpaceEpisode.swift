@@ -391,6 +391,7 @@ struct RemoteSpaceEpisodeSection: View {
     let account: String
     var bottomPadding: CGFloat = 0
     var inChat = false
+    var hasPro = false
     @State private var pilot = SharedStoryPilot.shared
     /// Whether the root presenter is currently showing a space;
     /// when it closes, the list reloads (progress, unpublishing).
@@ -473,6 +474,9 @@ struct RemoteSpaceEpisodeSection: View {
                     Text(invitation ?? summary.invitation.text(chinese: zh))
                         .font(.footnote)
                         .lineLimit(chapter == nil ? 2 : 4)
+                    if summary.locked(hasPro: hasPro) {
+                        SpaceReleaseLabel(summary: summary, zh: zh)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -509,12 +513,42 @@ struct RemoteSpaceEpisodeSection: View {
     }
 }
 
+extension SpaceEpisodeSummary {
+    func releaseText(zh: Bool, now: Date) -> String {
+        guard let release = spaceAccess?.releaseDate else {
+            return zh ? "Pro 专属特别篇" : "Pro exclusive"
+        }
+        let days = max(0, Int(ceil(release.timeIntervalSince(now) / 86_400)))
+        if days == 0 { return zh ? "已免费开放" : "Available now" }
+        if zh { return "\(days)天后免费开放" }
+        return days == 1 ? "Available in 1 day" : "Available in \(days) days"
+    }
+}
+
+private struct SpaceReleaseLabel: View {
+    let summary: SpaceEpisodeSummary
+    let zh: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { tick in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(summary.releaseText(zh: zh, now: tick.date)).font(.footnote.bold())
+                if summary.locked(hasPro: false, at: tick.date) {
+                    Label(zh ? "订阅 Pro 立即体验" : "Unlock now with Pro", systemImage: "lock.fill")
+                        .font(.caption)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Continuing stories
 
 /// Picks are resolved on sheet dismissal, before handing control to the root presenter.
 struct SpaceSeriesLink {
     let account: String
     let current: String?
+    var hasPro = false
     let select: @MainActor (SpaceEpisodeSummary?) -> Void
 }
 
@@ -648,10 +682,20 @@ struct SpaceDirectorySheet: View {
             else { directory.choose(summary) }
         } label: {
             HStack {
-                Image(systemName: done ? "checkmark.circle" : "play.circle")
-                Text(title).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                Spacer()
-                Text(label).font(.caption).foregroundStyle(.secondary)
+                if let summary, summary.locked(hasPro: link.hasPro) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title).multilineTextAlignment(.leading)
+                        Text(summary.invitation.text(chinese: zh))
+                            .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        SpaceReleaseLabel(summary: summary, zh: zh)
+                    }
+                    Spacer()
+                } else {
+                    Image(systemName: done ? "checkmark.circle" : "play.circle")
+                    Text(title).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    Spacer()
+                    Text(label).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())

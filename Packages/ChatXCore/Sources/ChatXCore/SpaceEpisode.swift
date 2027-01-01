@@ -629,6 +629,7 @@ public struct SpaceEpisode: Codable, Sendable {
     public let version: Int
     public let status: String?
     public let publishedAt: String?
+    public let spaceAccess: SpaceEpisodeAccess?
     public let contentHash: String?
     public let title: LocalizedText
     public let invitation: LocalizedText
@@ -646,7 +647,7 @@ public struct SpaceEpisode: Codable, Sendable {
     public let startNodeId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case schema, episodeId, id, role, name, templateId, version, status, publishedAt, contentHash
+        case schema, episodeId, id, role, name, templateId, version, status, publishedAt, contentHash, spaceAccess
         case title, invitation, hook, signature, callback, choiceSubject
         case layout, mix, nodes, assets, voice, entryNodeId, startNodeId, start
     }
@@ -674,6 +675,7 @@ public struct SpaceEpisode: Codable, Sendable {
         } else {
             publishedAt = nil
         }
+        spaceAccess = try box.decodeIfPresent(SpaceEpisodeAccess.self, forKey: .spaceAccess)
         contentHash = try? box.decodeIfPresent(String.self, forKey: .contentHash) ?? nil
         title = try box.decodeIfPresent(LocalizedText.self, forKey: .title) ?? LocalizedText(en: "")
         invitation = try box.decodeIfPresent(LocalizedText.self, forKey: .invitation) ?? title
@@ -701,6 +703,7 @@ public struct SpaceEpisode: Codable, Sendable {
         try box.encode(version, forKey: .version)
         try box.encodeIfPresent(status, forKey: .status)
         try box.encodeIfPresent(publishedAt, forKey: .publishedAt)
+        try box.encodeIfPresent(spaceAccess, forKey: .spaceAccess)
         try box.encodeIfPresent(contentHash, forKey: .contentHash)
         try box.encode(title, forKey: .title)
         try box.encode(invitation, forKey: .invitation)
@@ -1019,6 +1022,8 @@ public struct SpaceEpisodeSummary: Codable, Sendable, Identifiable {
     public let version: Int
     public let status: String?
     public let publishedAt: String?
+    public let previewAsset: SpaceEpisode.Asset?
+    public let spaceAccess: SpaceEpisodeAccess?
     public let contentHash: String?
     public let title: SpaceEpisode.LocalizedText
     public let invitation: SpaceEpisode.LocalizedText
@@ -1050,7 +1055,7 @@ public struct SpaceEpisodeSummary: Codable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case schema, episodeId, id, role, name, templateId, version, status
-        case publishedAt, contentHash, title, invitation, hook, signature
+        case publishedAt, contentHash, title, invitation, hook, signature, spaceAccess, previewAsset
         case callback, choiceSubject, entryNodeId, layout, mix
         case nodeCount, assetCount, voice
     }
@@ -1072,6 +1077,8 @@ public struct SpaceEpisodeSummary: Codable, Sendable, Identifiable {
         }
         status = try? box.decodeIfPresent(String.self, forKey: .status) ?? nil
         publishedAt = try? box.decodeIfPresent(String.self, forKey: .publishedAt) ?? nil
+        previewAsset = try? box.decodeIfPresent(SpaceEpisode.Asset.self, forKey: .previewAsset)
+        spaceAccess = try box.decodeIfPresent(SpaceEpisodeAccess.self, forKey: .spaceAccess)
         contentHash = try? box.decodeIfPresent(String.self, forKey: .contentHash) ?? nil
         title = try box.decodeIfPresent(SpaceEpisode.LocalizedText.self, forKey: .title)
             ?? SpaceEpisode.LocalizedText(en: "")
@@ -1099,6 +1106,8 @@ public struct SpaceEpisodeSummary: Codable, Sendable, Identifiable {
         try box.encode(version, forKey: .version)
         try box.encodeIfPresent(status, forKey: .status)
         try box.encodeIfPresent(publishedAt, forKey: .publishedAt)
+        try box.encodeIfPresent(previewAsset, forKey: .previewAsset)
+        try box.encodeIfPresent(spaceAccess, forKey: .spaceAccess)
         try box.encodeIfPresent(contentHash, forKey: .contentHash)
         try box.encode(title, forKey: .title)
         try box.encode(invitation, forKey: .invitation)
@@ -1620,5 +1629,41 @@ extension SpaceEpisode {
         }
         let clips = ids.compactMap { asset($0) }.filter { $0.kind == "voice" }
         return clips.count == ids.count ? clips : []
+    }
+}
+
+/// Absent for the free back catalogue. The gateway owns the release instant,
+/// which stays fixed across revisions, regardless of the latest publishedAt.
+public struct SpaceEpisodeAccess: Codable, Sendable, Equatable {
+    public let proOnly: Bool?
+    public let freeAt: String?
+
+    public let releaseDate: Date?
+
+    private enum CodingKeys: String, CodingKey { case proOnly, freeAt }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        proOnly = try box.decodeIfPresent(Bool.self, forKey: .proOnly)
+        freeAt = try box.decodeIfPresent(String.self, forKey: .freeAt)
+        guard proOnly != true, let freeAt else {
+            releaseDate = nil
+            return
+        }
+        // Parse once per catalogue entry, never while scrolling the shelf.
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        releaseDate = parser.date(from: freeAt) ?? ISO8601DateFormatter().date(from: freeAt)
+    }
+
+    public func requiresPro(at now: Date = .now) -> Bool {
+        guard let releaseDate else { return true }
+        return now < releaseDate
+    }
+}
+
+extension SpaceEpisodeSummary {
+    public func locked(hasPro: Bool, at now: Date = .now) -> Bool {
+        !hasPro && spaceAccess?.requiresPro(at: now) == true
     }
 }

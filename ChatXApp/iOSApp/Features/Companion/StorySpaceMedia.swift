@@ -222,7 +222,7 @@ struct StoryCardPortrait: View {
     let fallbackAsset: String?
     let art: StoryArtwork
     let ticket: UUID
-    var onDisplay: (UUID) -> Void = { _ in }
+    var onDisplay: (UUID, String?) -> Void = { _, _ in }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.locale) private var locale
     @State private var image: UIImage?
@@ -288,7 +288,7 @@ struct StoryCardPortrait: View {
             let picture = await Self.load(url)
             guard !Task.isCancelled, fallback != key else { return }
             if let picture, picture.size.width > 0, picture.size.height > 0 {
-                show(picture, key)
+                show(picture, key, photo: key.reference)
             } else {
                 showPlaceholder(key)
             }
@@ -301,14 +301,14 @@ struct StoryCardPortrait: View {
         show(named ?? avatar, key)
     }
 
-    private func show(_ picture: UIImage?, _ key: Request) {
+    private func show(_ picture: UIImage?, _ key: Request, photo: String? = nil) {
         guard !Task.isCancelled else { return }
         let animation: Animation? = reduced ? nil : .easeInOut(duration: StoryFrameGate.fadeSeconds)
         withAnimation(animation, completionCriteria: .removed) {
             image = picture
             displayed = key
         } completion: {
-            if displayed == key { onDisplay(key.ticket) }
+            if displayed == key { onDisplay(key.ticket, photo) }
         }
     }
 
@@ -317,6 +317,150 @@ struct StoryCardPortrait: View {
         if let cached = cache.cachedPortrait(url) { return cached }
         if let portrait = await cache.portrait(for: url) { return portrait }
         return await cache.image(for: url)
+    }
+}
+
+/// References only. Playback owns the actual files. A preview, prefetch or
+/// skipped picture must never reveal an unseen scene in a conversation.
+@MainActor
+struct SpacePhotoAlbum {
+    let account: String
+    let role: FlagshipRole
+
+    private struct Rotation: Codable {
+        var seen: [String] = []
+        var remaining: [String] = []
+        var current: String?
+        var day: String?
+    }
+
+    private var key: String { "velora.account.\(account).spacePhotos.\(role.rawValue)" }
+    private var rotation: Rotation {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let value = try? JSONDecoder().decode(Rotation.self, from: data) else { return Rotation() }
+        return value
+    }
+
+    private func save(_ value: Rotation) {
+        guard AccountLocalCache.isStillCurrent(account),
+              let data = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    // Use calendar days across daylight-saving changes, not a 24-hour timer.
+    private var today: String {
+        let calendar = Calendar.current
+        let now = Date.now
+        let date = calendar.component(.hour, from: now) < 4
+            ? calendar.date(byAdding: .day, value: -1, to: now) ?? now : now
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)"
+    }
+
+    private var cacheRoot: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("velora-space-episodes/assets", isDirectory: true)
+    }
+
+    // An iOS container's absolute path can change after an app update.
+    private func identifier(_ reference: String) -> String? {
+        guard let url = StoryArtwork.url(reference) else { return nil }
+        if reference.hasPrefix("bundle:") || url.scheme == "https" { return reference }
+        let prefix = cacheRoot.standardizedFileURL.path + "/"
+        guard url.isFileURL, url.standardizedFileURL.path.hasPrefix(prefix) else { return nil }
+        return "cache:" + String(url.standardizedFileURL.path.dropFirst(prefix.count))
+    }
+
+    private func source(_ id: String) -> URL? {
+        if id.hasPrefix("cache:") {
+            let url = cacheRoot.appendingPathComponent(String(id.dropFirst(6))).standardizedFileURL
+            guard url.path.hasPrefix(cacheRoot.standardizedFileURL.path + "/") else { return nil }
+            return url
+        }
+        guard id.hasPrefix("bundle:") || id.hasPrefix("https://") else { return nil }
+        return StoryArtwork.url(id)
+    }
+
+    func remember(_ reference: String?, preferToday: Bool = false) {
+        guard let reference, let id = identifier(reference),
+              AccountLocalCache.isStillCurrent(account) else { return }
+        var state = rotation
+        if !state.seen.contains(id) {
+            state.seen.append(id)
+            state.remaining.append(id)
+        } else if !preferToday { return }
+        if preferToday {
+            state.current = id
+            state.day = today
+            state.remaining.removeAll { $0 == id }
+        }
+        save(state)
+    }
+
+    func picture() async -> UIImage? {
+        guard AccountLocalCache.isStillCurrent(account) else { return nil }
+        var state = rotation
+        let day = today
+        var candidates = state.remaining.shuffled()
+        let remaining = Set(state.remaining)
+        let rest = state.seen.filter { !remaining.contains($0) }.shuffled()
+        candidates.append(contentsOf: rest)
+        if let previous = state.current {
+            candidates.removeAll { $0 == previous }
+            if state.day == day { candidates.insert(previous, at: 0) }
+            else { candidates.append(previous) }
+        }
+        for id in candidates {
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return nil }
+            guard let url = source(id) else { continue }
+            if url.isFileURL, !FileManager.default.fileExists(atPath: url.path) {
+                state.seen.removeAll { $0 == id }
+                state.remaining.removeAll { $0 == id }
+                continue
+            }
+            guard let image = await PublicAvatarImageCache.shared.portrait(for: url) else { continue }
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return nil }
+            if state.day != day || state.current != id {
+                if !state.remaining.contains(id) { state.remaining = state.seen }
+                state.remaining.removeAll { $0 == id }
+                state.day = day
+                state.current = id
+                save(state)
+            }
+            return image
+        }
+        return nil
+    }
+}
+
+struct SpaceChatBackdrop: View {
+    let album: SpacePhotoAlbum
+    let spaceOpen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var picture: UIImage?
+
+    var body: some View {
+        GeometryReader { bounds in
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill()
+                    .frame(width: bounds.size.width, height: bounds.size.height)
+                    .clipped()
+                    .overlay {
+                        LinearGradient(colors: [.black.opacity(0.32), .black.opacity(0.08), .black.opacity(0.42)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .id(ObjectIdentifier(picture))
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+        .task(id: spaceOpen) {
+            guard !spaceOpen else { return }
+            let image = await album.picture()
+            guard !Task.isCancelled, AccountLocalCache.isStillCurrent(album.account) else { return }
+            withAnimation(reduced ? nil : .easeInOut(duration: 0.45)) { picture = image }
+        }
     }
 }
 
