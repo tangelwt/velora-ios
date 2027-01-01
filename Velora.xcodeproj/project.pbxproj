@@ -93,6 +93,7 @@
 		A01E700FB9540D17926C49B8 /* ChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63A4CA00BDBEEA01AFF15F74 /* ChatMessage.swift */; };
 		A2971CC7AB49943CC580122E /* GlassCircleButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C3DD27E95F162A159E97513 /* GlassCircleButton.swift */; };
 		A29D75D3F7922FDBB4BF93D7 /* ThemePref.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A89DD4C3B59259A770F6B74 /* ThemePref.swift */; };
+		57E51F175AFA4897A8D57A40 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F4FB8275C46244439F464DA1 /* InfoPlist.xcstrings */; };
 		A320B4B1EDB317482FFCA1C8 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FC04D96088542A68AA3D29BE /* Localizable.xcstrings */; };
 		A8F6F33896F130D36278F653 /* voice_selene.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 6EC7AC8F21AD1FB130EA06C8 /* voice_selene.mp3 */; };
 		AB689DC0B24554FC7E91688C /* voice_elena.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 8B43172368E8192052F99D37 /* voice_elena.mp3 */; };
@@ -256,6 +257,7 @@
 		F79161BB128C2024B5108444 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F7C0A5D04325D88FC9D6C458 /* voice_adrian.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = voice_adrian.mp3; sourceTree = "<group>"; };
 		FBB2A69516B2E013580427D8 /* ChatXAudio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChatXAudio; path = Packages/ChatXAudio; sourceTree = SOURCE_ROOT; };
+		F4FB8275C46244439F464DA1 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		FC04D96088542A68AA3D29BE /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		FC0C2B06801C5AB85777981C /* CormorantGaramond-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = CormorantGaramond-Medium.ttf; sourceTree = "<group>"; };
 		FD3ED8D0E07D06498A699685 /* CormorantGaramond-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = CormorantGaramond-SemiBold.ttf; sourceTree = "<group>"; };
@@ -370,6 +372,7 @@
 				85DEB1E88ABA0266475AFDF8 /* CompanionContent.xcstrings */,
 				CAB26C8E0AE90F54C854564E /* GoogleService-Info.plist */,
 				F79161BB128C2024B5108444 /* Info.plist */,
+				F4FB8275C46244439F464DA1 /* InfoPlist.xcstrings */,
 				FC04D96088542A68AA3D29BE /* Localizable.xcstrings */,
 				39EBF0EA4312C85A8EEF563B /* PrivacyInfo.xcprivacy */,
 				6C74A77ABE72995AE235A51F /* PushNotificationManager.swift */,
@@ -711,6 +714,7 @@
 				447D9174A105E5053230E79E /* CormorantGaramond-Regular.ttf in Resources */,
 				7747E415CE075E43B8D204DC /* CormorantGaramond-SemiBold.ttf in Resources */,
 				1787F6E018769DF0F4D421CC /* GoogleService-Info.plist in Resources */,
+				57E51F175AFA4897A8D57A40 /* InfoPlist.xcstrings in Resources */,
 				A320B4B1EDB317482FFCA1C8 /* Localizable.xcstrings in Resources */,
 				14C2CB75E6DF1942D27933D8 /* Manrope-Bold.ttf in Resources */,
 				79B7C6EEDC3969735C9C1CF2 /* Manrope-ExtraBold.ttf in Resources */,

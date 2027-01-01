@@ -109,12 +109,11 @@ struct MemoryListView: View {
     }
 
     private var groupedMemories: [(title: String, items: [StoredMemoryItem])] {
-        let zh = Locale.current.language.languageCode?.identifier == "zh"
         let order: [(MemoryLayer.Kind, String)] = [
-            (.fact, zh ? "固定事实" : "Facts"),
-            (.preference, zh ? "偏好" : "Preferences"),
-            (.sharedEvent, zh ? "共同事件" : "Shared events"),
-            (.story, zh ? "剧情" : "Story")
+            (.fact, String(localized: "Facts")),
+            (.preference, String(localized: "Preferences")),
+            (.sharedEvent, String(localized: "Shared events")),
+            (.story, String(localized: "Story"))
         ]
         return order.compactMap { kind, title in
             let items = stored.filter { (MemoryLayer.parse($0.text)?.kind ?? .fact) == kind }

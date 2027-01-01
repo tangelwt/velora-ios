@@ -224,7 +224,6 @@ struct StoryCardPortrait: View {
     let ticket: UUID
     var onDisplay: (UUID, String?) -> Void = { _, _ in }
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.locale) private var locale
     @State private var image: UIImage?
     @State private var displayed: Request?
     @State private var fallback: Request?
@@ -256,8 +255,7 @@ struct StoryCardPortrait: View {
                             fallback = key
                             showPlaceholder(key)
                         } label: {
-                            Text(verbatim: locale.language.languageCode?.identifier == "zh"
-                                 ? "图片加载较慢，点此跳过图片" : "Picture still loading · Skip image")
+                            Text("Picture still loading · Skip image")
                                 .font(.footnote).padding(12).background(.black.opacity(0.7), in: Capsule())
                         }
                         .buttonStyle(.plain)

@@ -36,9 +36,7 @@ extension FlagshipRole {
         if echo == .callback { return script.callback }
         switch self {
         case .sua:
-            return Locale.current.language.languageCode?.identifier == "zh"
-                ? "我敲了三下发夹。「\(meaning)」你听见了吗？"
-                : "Three taps on my hairpin. “\(meaning)” Did you hear me?"
+            return String(localized: "Three taps on my hairpin. “\(meaning)” Did you hear me?")
         case .odette: return String(localized: "Two taps back. “\(meaning).” I’m letting you hold the watch.")
         case .vivienne: return String(localized: "Three taps, right back at you. “\(meaning).” I remember. Same seat?")
         }

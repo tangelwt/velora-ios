@@ -7856,7 +7856,7 @@ private struct CharacterDetailScreen: View {
                 Button {
                     showTakedownAlert = true
                 } label: {
-                    Text(isTakingDown ? "…" : "Take Down")
+                    Text(isTakingDown ? "…" : String(localized: "Take Down"))
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
@@ -10257,7 +10257,7 @@ private struct VoicePresetRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isPlaying ? "Stop voice sample" : "Play voice sample")
+            .accessibilityLabel(isPlaying ? String(localized: "Stop voice sample") : String(localized: "Play voice sample"))
             Button(action: onSelect) {
                 HStack(spacing: 13) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -13599,7 +13599,7 @@ private struct PaywallScreen: View {
                     }
                 }
             }) {
-                Label(runtime.isPurchasing ? "Processing..." : "Start Pro", systemImage: "crown.fill")
+                Label(runtime.isPurchasing ? String(localized: "Processing...") : String(localized: "Start Pro"), systemImage: "crown.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .frame(height: 56)
             }
@@ -13893,9 +13893,9 @@ private struct OutfitsScreen: View {
     let onBack: () -> Void
 
     private var outfits: [OutfitCard] {
-        [OutfitCard(product: nil, subtitle: "Default look", owned: true)]
+        [OutfitCard(product: nil, subtitle: String(localized: "Default look"), owned: true)]
             + IAPLocalizedCatalog.permanentUnlocks.map {
-                OutfitCard(product: $0, subtitle: $0.id.contains("story") ? "Story content pack" : "Premium role skin", owned: false)
+                OutfitCard(product: $0, subtitle: $0.id.contains("story") ? String(localized: "Story content pack") : String(localized: "Premium role skin"), owned: false)
             }
     }
 
@@ -13979,7 +13979,7 @@ private struct OutfitCard: Identifiable {
     let owned: Bool
 
     var id: String { product?.id ?? "default-midnight-satin" }
-    var title: String { product?.title ?? "Midnight Satin" }
+    var title: String { product?.title ?? String(localized: "Midnight Satin") }
     var locked: Bool { !owned }
 }
 
@@ -14047,7 +14047,7 @@ private struct CreditPackCard: View {
             Text(displayPrice)
                 .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(VeloraPalette.cyan)
-            Text(isPurchasing ? "Processing..." : (isProductAvailable ? "Buy" : "Loading App Store…"))
+            Text(isPurchasing ? String(localized: "Processing...") : (isProductAvailable ? String(localized: "Buy") : String(localized: "Loading App Store…")))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(VeloraPalette.background)
                 .frame(maxWidth: .infinity)
@@ -14135,7 +14135,7 @@ private struct EditCompanionSheet: View {
                         .foregroundStyle(VeloraPalette.muted)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving…" : "Save") {
+                    Button(isSaving ? String(localized: "Saving…") : String(localized: "Save")) {
                         if requiresPublicReview {
                             publicationPrompt = PublicationPrompt(companionID: companion.id)
                         } else {
@@ -14236,7 +14236,7 @@ private struct EditCompanionSheet: View {
                                     Image(systemName: "sparkles")
                                         .font(.system(size: 13, weight: .semibold))
                                 }
-                                Text(isRegeneratingAvatar ? "Generating…" : "Regenerate")
+                                Text(isRegeneratingAvatar ? String(localized: "Generating…") : String(localized: "Regenerate"))
                                     .font(.system(size: 14, weight: .semibold))
                             }
                             .foregroundStyle(.white)
