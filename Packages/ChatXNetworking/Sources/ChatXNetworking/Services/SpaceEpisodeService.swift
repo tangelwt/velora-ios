@@ -48,10 +48,9 @@ private final class TrustedRedirectGuard: NSObject, URLSessionTaskDelegate, @unc
 ///
 /// Unpublishing is honoured immediately: a 404/410 on the list, the
 /// detail or an asset deletes the cached detail, list index and
-/// downloaded assets and throws `.unpublished`. Only a genuine
-/// network failure may serve the disk cache, and only while it is
-/// younger than `offlineCacheLifetime`; downloaded assets carry the
-/// same offline deadline and are deleted once past it.
+/// downloaded assets and throws `.unpublished`. Cache-first entry and
+/// offline fallback share one freshness deadline. Validation requests
+/// still surface HTTP errors and never turn them into cached successes.
 public actor SpaceEpisodeService {
     public static let shared = SpaceEpisodeService()
 
@@ -98,11 +97,18 @@ public actor SpaceEpisodeService {
 
     // MARK: - Episodes
 
-    /// List summaries from the `{code: 0, data: {items, nextCursor}}`
-    /// envelope. Summaries have no nodes/assets and cannot be played;
-    /// fetch the full package with `episode(id:version:)` on selection.
-    public func episodes(role: FlagshipRole, since: String? = nil,
-                         limit: Int = 10, cursor: String? = nil) async throws -> SpaceEpisodeList {
+    /// Read only previously stamped gateway responses. A cache miss never
+    /// starts a request or extends the original offline deadline.
+    private func localBody(_ url: URL, prefix: String) -> Data? {
+        let file = cacheRoot.appendingPathComponent(prefix + cacheKey(for: url))
+        guard let stamp = try? String(contentsOf: file.appendingPathExtension("fetched"), encoding: .utf8),
+              let seconds = TimeInterval(stamp) else { return nil }
+        let age = now().timeIntervalSince1970 - seconds
+        guard (0...Self.offlineCacheLifetime).contains(age) else { return nil }
+        return try? Data(contentsOf: file.appendingPathExtension("json"))
+    }
+
+    private func listURL(role: FlagshipRole, since: String?, limit: Int, cursor: String?) throws -> URL {
         var components = URLComponents(url: endpoint("v1/space-episodes"),
                                        resolvingAgainstBaseURL: false)
         var query = [URLQueryItem(name: "role", value: role.rawValue),
@@ -111,6 +117,29 @@ public actor SpaceEpisodeService {
         if let cursor, !cursor.isEmpty { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         components?.queryItems = query
         guard let url = components?.url else { throw SpaceEpisodeServiceError.invalidResponse }
+        return url
+    }
+
+    private func localPage(role: FlagshipRole, limit: Int, cursor: String?) throws -> SpaceEpisodeList {
+        let url = try listURL(role: role, since: nil, limit: limit, cursor: cursor)
+        guard let data = localBody(url, prefix: "list-") else {
+            throw SpaceEpisodeServiceError.invalidResponse
+        }
+        return try JSONDecoder().decode(SpaceEpisodeList.self, from: data)
+    }
+
+    public func cachedEpisodes(role: FlagshipRole, pageSize: Int = 10) async -> [SpaceEpisodeSummary]? {
+        try? await SpaceEpisodeList.collectAll { cursor in
+            try await self.localPage(role: role, limit: pageSize, cursor: cursor)
+        }
+    }
+
+    /// List summaries from the `{code: 0, data: {items, nextCursor}}`
+    /// envelope. Summaries have no nodes/assets and cannot be played;
+    /// fetch the full package with `episode(id:version:)` on selection.
+    public func episodes(role: FlagshipRole, since: String? = nil,
+                         limit: Int = 10, cursor: String? = nil) async throws -> SpaceEpisodeList {
+        let url = try listURL(role: role, since: since, limit: limit, cursor: cursor)
         do {
             let data = try await cachedGET(url, cacheName: "list-\(cacheKey(for: url))")
             return try JSONDecoder().decode(SpaceEpisodeList.self, from: data)
@@ -132,11 +161,7 @@ public actor SpaceEpisodeService {
         }
     }
 
-    /// Full package from the `{code: 0, data: {package}}` envelope.
-    /// Throws on network failure, a non-zero code, or an unplayable
-    /// package, so the host can leave instead of spinning. A 404/410
-    /// purges the detail, the list index and the episode's assets.
-    public func episode(id: String, version: Int? = nil) async throws -> SpaceEpisode {
+    private func detailURL(id: String, version: Int?) throws -> URL {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
         guard let escaped = id.addingPercentEncoding(withAllowedCharacters: allowed) else {
             throw SpaceEpisodeServiceError.invalidResponse
@@ -147,6 +172,26 @@ public actor SpaceEpisodeService {
             components?.queryItems = [URLQueryItem(name: "version", value: String(version))]
         }
         guard let url = components?.url else { throw SpaceEpisodeServiceError.invalidResponse }
+        return url
+    }
+
+    public func cachedEpisode(matching summary: SpaceEpisodeSummary) -> SpaceEpisode? {
+        guard summary.isListable,
+              let url = try? detailURL(id: summary.episodeId, version: summary.version),
+              let data = localBody(url, prefix: "episode-"),
+              let episode = SpaceEpisode.decodePlayable(data),
+              episode.episodeId == summary.episodeId, episode.version == summary.version,
+              episode.flagshipRole == summary.flagshipRole,
+              summary.contentHash == nil || episode.contentHash == summary.contentHash else { return nil }
+        return episode
+    }
+
+    /// Full package from the `{code: 0, data: {package}}` envelope.
+    /// Throws on network failure, a non-zero code, or an unplayable
+    /// package, so the host can leave instead of spinning. A 404/410
+    /// purges the detail, the list index and the episode's assets.
+    public func episode(id: String, version: Int? = nil) async throws -> SpaceEpisode {
+        let url = try detailURL(id: id, version: version)
         let data: Data
         do {
             data = try await cachedGET(url, cacheName: "episode-\(cacheKey(for: url))")
@@ -180,6 +225,23 @@ public actor SpaceEpisodeService {
             .appendingPathComponent(sanitized(episode.episodeId), isDirectory: true)
             .appendingPathComponent("v\(episode.version)", isDirectory: true)
             .appendingPathComponent(name)
+    }
+
+    /// Resolve the scene in one actor hop, without interleaving a network
+    /// refresh or requiring the main actor to schedule each file separately.
+    public func playbackPaths(episode: SpaceEpisode, assets: [SpaceEpisode.Asset],
+                              firstPicture: String?) -> [String: String] {
+        var paths: [String: String] = [:]
+        for asset in assets {
+            if Task.isCancelled { break }
+            if asset.id == firstPicture {
+                _ = cachedAssetURL(episode: episode, asset: asset)
+            } else {
+                pruneExpiredAsset(episode: episode, asset: asset)
+            }
+            paths[asset.id] = assetFileURL(episode: episode, asset: asset).path
+        }
+        return paths
     }
 
     /// Local file for an asset that is already downloaded, verified

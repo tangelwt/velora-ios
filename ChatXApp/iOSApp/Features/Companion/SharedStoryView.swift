@@ -43,10 +43,6 @@ struct SharedStoryView: View {
     var usesBundledStayEnding = true
     /// Per-option tone tags from the package, keyed by "nodeId/optionId".
     var optionTags: [String: String] = [:]
-    /// Music reference for remote episodes; `respectActMusic` stops the
-    /// per-role bundled bed from overriding the package mix.
-    var bgmOverride: String? = nil
-    var respectActMusic = false
     var voiceTimeoutSeconds: Double = 25
     /// Published remote episode: its own scene pictures always win
     /// over the bundled acts' legacy shots, free-input replies never
@@ -60,6 +56,7 @@ struct SharedStoryView: View {
     @State private var directory = SpaceDirectory()
     @Binding var callPresented: Bool
 
+    var sendToChat: ((String, String) -> Bool)? = nil
     let close: () -> Void
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var phase
@@ -171,10 +168,11 @@ struct SharedStoryView: View {
         VStack(spacing: 10) {
             header
             card
-            if showsOptions && !node.playerOptions.isEmpty {
+            if showsOptions && !node.playerOptions.isEmpty && !stepping {
                 choices
-                    .opacity(ready && !stepping ? 1 : 0)
-                    .accessibilityHidden(!ready || stepping)
+                    .transition(.opacity)
+                    .opacity(ready ? 1 : 0)
+                    .accessibilityHidden(!ready)
                     .allowsHitTesting(canReply)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -197,27 +195,12 @@ struct SharedStoryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .animation(reduced ? nil : .easeInOut(duration: StoryFrameGate.fadeSeconds), value: stepping)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ZStack {
-                // Backdrop is blurred anyway: thumbnail decode only, so entry
-                // does not decode the full portrait twice (memory/jank).
-                StoryCardPortrait(reference: portraitReference, fallbackAsset: node.fallbackAsset, art: artwork, ticket: frame.ticket, detail: false)
-                    .blur(radius: 46)
-                Color(red: 0.07, green: 0.04, blue: 0.12).opacity(0.62)
-            }
-            .ignoresSafeArea()
-        }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button(zh ? "完成" : "Done") { focused = false }
-            }
-        }
         .accessibilityIdentifier(role.screenID + ".story")
         .sheet(isPresented: $directory.showing, onDismiss: {
             if let link = seriesLink { directory.dismissed(link) }
@@ -225,6 +208,9 @@ struct SharedStoryView: View {
             if let link = seriesLink {
                 SpaceDirectorySheet(directory: directory, role: role, link: link, inPlayer: true)
             }
+        }
+        .task(id: seriesLink?.account) {
+            if let link = seriesLink { await directory.prime(role: role, account: link.account) }
         }
         .task(id: presentation) {
             guard let ticket = presentation, ticket == frame.ticket else { return }
@@ -256,19 +242,8 @@ struct SharedStoryView: View {
     }
 
     private func startMedia() {
-        let bgmOverride = switch role {
-        case .sua: "bundle:space-kpop.m4a"
-        case .vivienne: "bundle:space-jazz.m4a"
-        case .odette: "bundle:space-gym.m4a"
-        }
-        if respectActMusic {
-            media.start(act.mix, bgmOverride: self.bgmOverride,
-                        allowBundledFallback: false, respectMixVolume: true,
-                        sfxEnabled: sfxEnabled, sfxReferences: sfxReferences)
-        } else {
-            media.start(act.mix, bgmOverride: bgmOverride,
-                        sfxEnabled: sfxEnabled, sfxReferences: sfxReferences)
-        }
+        media.start(role.spaceAct?.mix, soundtrack: role.spaceSoundtrack,
+                    sfxEnabled: sfxEnabled, sfxReferences: sfxReferences)
         if ready { media.enter(node, playVoice: false) }
     }
 
@@ -285,7 +260,11 @@ struct SharedStoryView: View {
             }
             Spacer(minLength: 0)
             if seriesLink != nil {
-                Button { focused = false; directory.showing = true } label: {
+                Button {
+                    focused = false
+                    if let link = seriesLink { directory.refreshProgress(role: role, account: link.account) }
+                    directory.showing = true
+                } label: {
                     Image(systemName: "list.bullet.rectangle").glassCircleButton()
                 }
                 .accessibilityLabel(zh ? "故事目录，持续更新" : "Stories, ongoing series")
@@ -373,6 +352,7 @@ struct SharedStoryView: View {
 
     private var canReply: Bool {
         ready && presentation != nil && pending == nil && !stepping && !speaking && picked == nil
+            && (node.stage != .ending || finishedEndingID == node.id)
     }
 
     private var choices: some View {
@@ -524,7 +504,7 @@ struct SharedStoryView: View {
             let shot = remoteEpisode ? nil : StoryShot.fallback(role: role, nodeID: target.id, stayed: stayed)
             let reference = shot.flatMap { StoryShot.reference(role: role, shot: $0) } ?? target.background
             if let url = artwork.imageURL(reference) {
-                _ = await StoryCardPortrait.load(url, detail: true)
+                _ = await StoryCardPortrait.load(url)
             }
         }
         defer { warm.cancel(); stepping = false }
@@ -589,6 +569,16 @@ struct SharedStoryView: View {
     private func send(_ text: String) {
         guard showsComposer, canReply, !text.isEmpty else { return }
         tapSound()
+        if node.stage == .ending {
+            let ending = [act.title.text(chinese: zh), place, quote].joined(separator: "\n")
+            guard sendToChat?(text, ending) == true else {
+                notice = zh ? "暂时无法进入聊天，请重试。" : "Couldn’t open chat. Please try again."
+                return
+            }
+            focused = false
+            draft = ""
+            return
+        }
         draft = ""
         notice = nil
         focused = false

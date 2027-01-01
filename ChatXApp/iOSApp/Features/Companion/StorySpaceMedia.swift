@@ -49,17 +49,14 @@ final class StorySpaceMedia: ObservableObject {
     private var knockPlayer: AVAudioPlayer?
     private var enterPlayer: AVAudioPlayer?
     private var voiceDuck = false
-    private var respectMixVolume = false
     private var startGeneration = 0
     private var nodeGeneration = 0
     private var setupTask: Task<Void, Never>?
 
-    func start(_ mix: StorySpaceAct.Mix?, bgmOverride: String? = nil,
-               allowBundledFallback: Bool = true, respectMixVolume: Bool = false,
+    func start(_ mix: StorySpaceAct.Mix?, soundtrack: String,
                sfxEnabled: Bool = true, sfxReferences: [String: String] = [:]) {
         stop()
         self.mix = mix
-        self.respectMixVolume = respectMixVolume
         startGeneration += 1
         let generation = startGeneration
         // Audio-session activation and player preparation can block; doing
@@ -88,18 +85,8 @@ final class StorySpaceMedia: ObservableObject {
                 if sfxEnabled { self.replay(enter) }
             }
         }
-        let fallback = allowBundledFallback
-            ? Bundle.main.url(forResource: "space-bar", withExtension: "m4a") : nil
-        guard let url = StoryArtwork.url(bgmOverride ?? mix?.bgm) ?? fallback else { return }
+        guard let url = StoryArtwork.url(soundtrack) else { return }
         musicLoad = Task { [weak self] in
-            // Remote music may land after the player appears. Never block the card.
-            if url.isFileURL && !allowBundledFallback {
-                let deadline = ContinuousClock.now + .seconds(60)
-                while !FileManager.default.fileExists(atPath: url.path) {
-                    guard ContinuousClock.now < deadline else { return }
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                }
-            }
             guard let item = await Self.loopItem(url), !Task.isCancelled, let self,
                   self.startGeneration == generation else { return }
             // Never swap the looper under a playing player: a stale load
@@ -200,12 +187,6 @@ final class StorySpaceMedia: ObservableObject {
     /// Config volume 0.16 was inaudible on device; floor the bed at 0.38,
     /// ducked to ~0.08 under her voice.
     private func bgmVolume(speaking: Bool) -> Float {
-        // A published package mix is honoured as authored: its volume is
-        // the bed level and its duck ratio applies under her voice.
-        if respectMixVolume {
-            return (mix ?? StorySpaceAct.Mix(bgm: nil, volume: nil, duckRatio: nil))
-                .gain(speaking: speaking)
-        }
         let base = max(mix?.gain(speaking: false) ?? 0.16, 0.38)
         return speaking ? base * 0.22 : base
     }
@@ -236,13 +217,11 @@ final class StorySpaceMedia: ObservableObject {
 }
 
 /// The main card acknowledges a scene only after its image has faded in.
-/// A blurred backdrop never releases the dialogue gate.
 struct StoryCardPortrait: View {
     let reference: String?
     let fallbackAsset: String?
     let art: StoryArtwork
     let ticket: UUID
-    var detail = true
     var onDisplay: (UUID) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.locale) private var locale
@@ -271,7 +250,7 @@ struct StoryCardPortrait: View {
                         .id(displayed?.reference)
                         .transition(.opacity)
                 }
-                if detail && displayed != key {
+                if displayed != key {
                     if slow == key {
                         Button {
                             fallback = key
@@ -287,7 +266,7 @@ struct StoryCardPortrait: View {
             }
         }
         .task(id: key) {
-            guard detail, displayed != key else { return }
+            guard displayed != key else { return }
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
             if displayed != key { slow = key }
         }
@@ -302,12 +281,11 @@ struct StoryCardPortrait: View {
                 while !FileManager.default.fileExists(atPath: url.path) {
                     guard !Task.isCancelled, fallback != key else { return }
                     let delayed = ContinuousClock.now >= deadline
-                    if delayed && !detail { showPlaceholder(key); return }
                     do { try await Task.sleep(for: .milliseconds(delayed ? 500 : 80)) }
                     catch { return }
                 }
             }
-            let picture = await Self.load(url, detail: detail)
+            let picture = await Self.load(url)
             guard !Task.isCancelled, fallback != key else { return }
             if let picture, picture.size.width > 0, picture.size.height > 0 {
                 show(picture, key)
@@ -330,13 +308,12 @@ struct StoryCardPortrait: View {
             image = picture
             displayed = key
         } completion: {
-            if detail, displayed == key { onDisplay(key.ticket) }
+            if displayed == key { onDisplay(key.ticket) }
         }
     }
 
-    static func load(_ url: URL, detail: Bool) async -> UIImage? {
+    static func load(_ url: URL) async -> UIImage? {
         let cache = PublicAvatarImageCache.shared
-        if !detail { return await cache.image(for: url) }
         if let cached = cache.cachedPortrait(url) { return cached }
         if let portrait = await cache.portrait(for: url) { return portrait }
         return await cache.image(for: url)
