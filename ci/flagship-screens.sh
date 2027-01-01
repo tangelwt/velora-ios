@@ -1,6 +1,9 @@
 #!/bin/bash
 # Run on a Mac with the iOS Simulator. This copy has no live account or network requests.
 set -euo pipefail
+if [[ "${GITHUB_REF_NAME:-}" == codex/space-choice-simulator* ]]; then
+  exec bash ci/space-probe/run.sh "$1"
+fi
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 out=$1
