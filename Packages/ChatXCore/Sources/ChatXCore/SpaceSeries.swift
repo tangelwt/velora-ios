@@ -15,6 +15,27 @@ public struct SpaceSeries: Sendable {
         public var id: String { summary.id }
     }
 
+    /// A missing catalogue is not a recommendation to show the opening.
+    /// Visibility controls loading, never which cover represents the story.
+    public enum HomeBanner: Sendable {
+        case portrait
+        case resolving
+        case episode(Episode)
+
+        public init(openingFinished: Bool, shelf: SpaceSeries?, failed: Bool, hasPro: Bool, now: Date) {
+            guard openingFinished else { self = .portrait; return }
+            guard let shelf, shelf.openingFinished else {
+                self = failed ? .portrait : .resolving
+                return
+            }
+            if let next = shelf.next(hasPro: hasPro, now: now) {
+                self = .episode(next)
+            } else {
+                self = .portrait
+            }
+        }
+    }
+
     public let openingFinished: Bool
     public let episodes: [Episode]
 

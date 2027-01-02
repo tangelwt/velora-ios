@@ -6749,8 +6749,13 @@ private struct FlagshipSeriesPage: View {
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
     private var finished: Bool { SharedStoryPilot.shared.hasFinished(role, account: account) }
     @State private var clock = Date.now
+    private var banner: SpaceSeries.HomeBanner {
+        .init(openingFinished: finished, shelf: directory.shelf, failed: directory.failed,
+              hasPro: runtime.tier == .pro, now: clock)
+    }
     private var next: SpaceSeries.Episode? {
-        finished ? directory.shelf?.next(hasPro: runtime.tier == .pro, now: clock) : nil
+        guard case let .episode(episode) = banner else { return nil }
+        return episode
     }
     private var locked: Bool { next?.summary.locked(hasPro: runtime.tier == .pro, at: clock) == true }
     private var previewOnly: Bool {
@@ -6793,20 +6798,29 @@ private struct FlagshipSeriesPage: View {
         else { directory.showing = true }
     }
 
+    // Never put the opening portrait underneath a pending continuation.
+    // The same episode stays mounted across inactive/active transitions.
+    @ViewBuilder
+    private var bannerArt: some View {
+        switch banner {
+        case .portrait:
+            CompanionImage(companion: companion, storyBanner: true, publicAvatarResolution: .portrait)
+        case .resolving:
+            VeloraRedesign.ambientBackground
+        case .episode(let episode):
+            SeriesBannerImage(summary: episode.summary, directory: directory, companion: companion,
+                              account: account, role: role, previewOnly: previewOnly, active: refresh)
+                .id([episode.id, episode.summary.contentHash ?? "", String(previewOnly)])
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
                 Button { enter() } label: {
-                    CompanionImage(companion: companion, storyBanner: next == nil, publicAvatarResolution: .portrait)
+                    bannerArt
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
-                        .overlay {
-                            if let next, refresh {
-                                SeriesBannerImage(summary: next.summary, directory: directory,
-                                                  account: account, role: role, previewOnly: previewOnly)
-                                    .id([next.id, next.summary.contentHash ?? "", String(previewOnly)])
-                            }
-                        }
                         .overlay {
                             LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.84)],
                                            startPoint: .center, endPoint: .bottom)
@@ -6842,8 +6856,16 @@ private struct FlagshipSeriesPage: View {
             }
         }
         .task(id: refresh) {
-            guard refresh else { return }
+            guard refresh else {
+                // On a cold launch, read local progress without waiting for the
+                // scene to become active. Never clear a displayed recommendation.
+                if finished, directory.shelf == nil, runtime.presentedSpace == nil {
+                    await directory.prime(role: role, account: account)
+                }
+                return
+            }
             clock = .now
+            // Re-evaluate progress on player dismissal before the network refresh.
             directory.refreshProgress(role: role, account: account)
             await directory.load(role: role, account: account)
         }
@@ -6855,9 +6877,6 @@ private struct FlagshipSeriesPage: View {
                 guard remaining > 0 else { return }
                 do { try await Task.sleep(for: .seconds(min(60, remaining))) } catch { return }
             }
-        }
-        .onChange(of: runtime.presentedSpace?.id) { _, id in
-            if id != nil { directory.invalidate() }
         }
         .onChange(of: directory.showing) { _, shown in browsing = shown }
         .sheet(isPresented: $directory.showing, onDismiss: {
@@ -6985,9 +7004,9 @@ private actor StoryBannerFaces {
     }
 }
 
-private struct StoryBannerPhoto: View {
+private struct FramedStoryBanner: View {
     let image: UIImage
-    @State private var face: CGRect?
+    let face: CGRect?
 
     var body: some View {
         GeometryReader { geo in
@@ -6997,34 +7016,53 @@ private struct StoryBannerPhoto: View {
                 .position(x: rect.midX, y: rect.midY)
         }
         .clipped()
-        .task(id: ObjectIdentifier(image)) {
-            face = nil
-            let bounds = await StoryBannerFaces.shared.bounds(in: image)
-            guard !Task.isCancelled else { return }
-            face = bounds
-        }
+    }
+}
+
+private struct StoryBannerPhoto: View {
+    let image: UIImage
+    @State private var face: CGRect?
+
+    var body: some View {
+        FramedStoryBanner(image: image, face: face)
+            .task(id: ObjectIdentifier(image)) {
+                face = nil
+                let bounds = await StoryBannerFaces.shared.bounds(in: image)
+                guard !Task.isCancelled else { return }
+                face = bounds
+            }
     }
 }
 
 private struct SeriesBannerImage: View {
     let summary: SpaceEpisodeSummary
     let directory: SpaceDirectory
+    let companion: CompanionProfile
     let account: String
     let role: FlagshipRole
     let previewOnly: Bool
-    @State private var cover: UIImage?
+    let active: Bool
+    @State private var cover: (image: UIImage, face: CGRect?)?
+    @State private var failed = false
 
     var body: some View {
-        GeometryReader { _ in
-            if let cover { StoryBannerPhoto(image: cover) }
+        ZStack {
+            if let cover {
+                FramedStoryBanner(image: cover.image, face: cover.face)
+            } else if failed {
+                CompanionImage(companion: companion, storyBanner: true, publicAvatarResolution: .portrait)
+            } else {
+                VeloraRedesign.ambientBackground
+            }
         }
-        .task {
+        .task(id: active) {
+            guard active, AccountLocalCache.isStillCurrent(account) else { return }
             do {
                 let service = SpaceEpisodeService.shared
                 if previewOnly {
+                    guard cover == nil else { return }
                     let data = try await service.previewData(for: summary)
-                    guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-                    cover = UIImage(data: data)
+                    await display(UIImage(data: data))
                     return
                 }
                 let episode: SpaceEpisode
@@ -7033,12 +7071,14 @@ private struct SeriesBannerImage: View {
                 } else {
                     episode = try await service.episode(id: summary.episodeId, version: summary.version)
                 }
-                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account),
-                      episode.episodeId == summary.episodeId, episode.version == summary.version,
-                      episode.flagshipRole == role else { return }
-                let image = try await PreparedRemoteEpisode.banner(episode)
                 guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
-                cover = image
+                guard episode.episodeId == summary.episodeId, episode.version == summary.version,
+                      episode.flagshipRole == role else { failed = true; return }
+                if cover == nil {
+                    let image = try await PreparedRemoteEpisode.banner(episode)
+                    await display(image)
+                }
+                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
                 let state = RemoteSpaceEpisodeProgressStore.load(account: account, role: role, episode: episode)
                 let resume = episode.layout.resume && state?.isCompleted == false
                 try await PreparedRemoteEpisode.warmEntry(episode, checkpoint: resume ? state?.nodeId : nil)
@@ -7048,9 +7088,21 @@ private struct SeriesBannerImage: View {
                 directory.invalidate(forgetCatalogue: true)
                 await directory.load(role: role, account: account)
             } catch {
-                // Leave the official portrait in place. The title and action still work.
+                guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+                failed = cover == nil
             }
         }
+    }
+
+    // Publish the image and crop together so the first visible frame already
+    // has its final face position. Cancellation must never clear a valid frame.
+    private func display(_ image: UIImage?) async {
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+        guard let image else { failed = true; return }
+        let bounds = await StoryBannerFaces.shared.bounds(in: image)
+        guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
+        cover = (image, bounds)
+        failed = false
     }
 }
 

@@ -60,6 +60,35 @@ final class SpaceSeriesTests: XCTestCase {
         }
     }
 
+    func testHomeBannerDoesNotReintroduceTheOpeningDuringLaunchOrRefresh() throws {
+        let items = try [item("vivienne-blackout", 3), item("vivienne-scent", 2), item("vivienne-train")]
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func shelf(opened: Bool = true, completed: Set<String> = ["vivienne-blackout"]) -> SpaceSeries {
+            SpaceSeries(role: .vivienne, openingFinished: opened, line: .init(), published: items) {
+                completed.contains($0.episodeId) ? .finished : .unread
+            }
+        }
+        func art(_ series: SpaceSeries?, finished: Bool = true, failed: Bool = false) -> String {
+            switch SpaceSeries.HomeBanner(openingFinished: finished, shelf: series,
+                                          failed: failed, hasPro: false, now: now) {
+            case .portrait: return "portrait"
+            case .resolving: return "pending"
+            case .episode(let episode): return episode.summary.episodeId
+            }
+        }
+
+        XCTAssertEqual(art(nil, finished: false), "portrait")
+        XCTAssertEqual(art(nil), "pending")
+        XCTAssertEqual(art(shelf(opened: false)), "pending")
+        let cached = shelf()
+        XCTAssertEqual(art(cached), "vivienne-scent")
+        XCTAssertEqual(art(cached, failed: true), "vivienne-scent")
+        XCTAssertEqual(art(shelf()), "vivienne-scent")
+        XCTAssertEqual(art(shelf(completed: ["vivienne-blackout", "vivienne-scent"])), "vivienne-train")
+        XCTAssertEqual(art(shelf(completed: Set(items.map(\.episodeId)))), "portrait")
+        XCTAssertEqual(art(nil, failed: true), "portrait")
+    }
+
     func testCarouselFollowsEachRoleThroughSixPublishedStoriesWithoutLooping() throws {
         let paths: [(FlagshipRole, [String])] = [
             (.vivienne, ["key", "monday", "vinyl", "blackout", "scent", "train"]),
