@@ -1,4 +1,5 @@
 import AVFoundation
+import Network
 import CryptoKit
 import SwiftData
 import Observation
@@ -606,6 +607,11 @@ final class SpaceDirectory {
         shelf = SharedStoryPilot.shared.series(role: role, account: account, published: items)
     }
 
+    func prefetchNext(role: FlagshipRole, account: String) async {
+        guard let lastCatalogue, lastCatalogue.account == account, lastCatalogue.role == role else { return }
+        await SpaceBackgroundDownloads.shared.enqueue(role: role, account: account, items: lastCatalogue.items)
+    }
+
     func choose(_ summary: SpaceEpisodeSummary?) {
         selection = summary
         choseOpening = summary == nil
@@ -714,11 +720,8 @@ extension PreparedRemoteEpisode {
             let file = try await service.downloadAsset(episode: episode, asset: picture)
             _ = await PublicAvatarImageCache.shared.portrait(for: file)
         }
-        guard episode.effectiveAutoVoice else { return }
-        for clip in episode.playbackAssets(nodeID: node.id, optionID: nil) where downloadable(clip) {
-            try Task.checkCancellation()
-            _ = try await service.downloadAsset(episode: episode, asset: clip)
-        }
+        // The system Wi-Fi queue warms remote voice clips. Foreground
+        // playback can still fetch any requested clip immediately.
     }
 }
 
@@ -811,12 +814,28 @@ enum BundledSpaceVoiceCache {
 /// simply retried on the next launch (cache hits are free).
 @MainActor
 enum BundledSpaceAssetPrefetch {
-    private static var started = false
+    private static var monitor: NWPathMonitor?
+    private static var work: Task<Void, Never>?
 
     static func start() {
-        guard !started else { return }
-        started = true
-        Task(priority: .utility) { await run() }
+        guard monitor == nil else { return }
+        let pathMonitor = NWPathMonitor()
+        monitor = pathMonitor
+        pathMonitor.pathUpdateHandler = { path in
+            let unmetered = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+                && !path.usesInterfaceType(.cellular)
+            Task { @MainActor in
+                guard unmetered, SpaceBackgroundDownloads.allowed,
+                      !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+                    work?.cancel()
+                    work = nil
+                    return
+                }
+                guard work == nil else { return }
+                work = Task(priority: .utility) { await run() }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "black.velora.space.opening"))
     }
 
     static func run() async {

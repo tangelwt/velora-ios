@@ -90,6 +90,13 @@ struct ChatXAppMain: App {
                         billing: container.billingService
                     )
                     await AppEntitlements.shared.reconcile()
+                    // TabView can leave a distant page unmounted. Plan its next
+                    // episode too, without reloading the already visible pages.
+                    if scenePhase == .active {
+                        Task(priority: .utility) {
+                            _ = await SpaceBackgroundDownloads.shared.refresh(onlyMissing: true)
+                        }
+                    }
                     // Real account only; signed out there is nothing
                     // server-side to restore or sync.
                     await AppleAuthManager.shared.restoreByDeviceId()
@@ -99,6 +106,7 @@ struct ChatXAppMain: App {
                     ProactiveInbox.shared.authenticationChanged()
                 }
                 .onChange(of: scenePhase) { phase in
+                    if phase == .background { SpaceBackgroundDownloads.shared.schedule() }
                     guard phase == .active, AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed else { return }
                     Task { await refreshGatewaySession() }
                 }

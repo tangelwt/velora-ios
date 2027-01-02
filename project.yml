@@ -116,6 +116,8 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [fetch, remote-notification]
+        BGTaskSchedulerPermittedIdentifiers: [black.velora.app.space.refresh]
         # Bundled display/sans fonts (SIL OFL 1.1, files in
         # ChatXApp/iOSApp/Resources/Fonts). Declared here as well as in
         # Info.plist / project.pbxproj: `xcodegen generate` rebuilds both

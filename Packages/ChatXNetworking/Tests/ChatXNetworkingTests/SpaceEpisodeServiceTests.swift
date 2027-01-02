@@ -442,4 +442,102 @@ final class SpaceEpisodeServiceTests: XCTestCase {
         cached = await service.cachedAssetURL(episode: episode, asset: asset)
         XCTAssertEqual(cached, again)
     }
+
+    private func plansFixture(locked: Bool = false, extraMedia: Bool = false) async throws
+        -> (SpaceEpisodeService, Stub, Clock, SpaceEpisodeSummary, URL) {
+        let stub = Stub()
+        let clock = Clock()
+        let (service, root) = try makeService(stub: stub, clock: clock)
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let access = locked ? """
+        ,"spaceAccess":{"proOnly":true},"previewAsset":{"id":"bg","kind":"image","bytes":\(payload.count),"sha256":"\(sha)"}
+        """ : ""
+        let summary = summaryJSON(1).replacingOccurrences(of: "ep-1", with: "sua-rain-01")
+        let list = Data("""
+        {"code":0,"data":{"items":[\(summary.dropLast())\(access)}],"nextCursor":null}}
+        """.utf8)
+        stub.handler = { [self] request in
+            if request.url?.path == "/v1/space-episodes" { return response(request, body: list) }
+            if extraMedia {
+                let assets = """
+                {"id":"voice","kind":"voice","bytes":\(payload.count),"sha256":"\(sha)"},
+                {"id":"other","kind":"image","bytes":\(payload.count),"sha256":"\(sha)"},
+                {"id":"theme","kind":"music","bytes":\(payload.count),"sha256":"\(sha)"},
+                """
+                let detail = String(decoding: episodeJSON(), as: UTF8.self)
+                    .replacingOccurrences(of: #""assets":["#, with: #""assets":["# + assets)
+                return response(request, body: Data(detail.utf8))
+            }
+            return response(request, body: episodeJSON())
+        }
+        let catalogue = try await service.allEpisodes(role: .sua)
+        return (service, stub, clock, try XCTUnwrap(catalogue.first), root)
+    }
+
+    func testOnlyEntryPicturesUseCellularAndBundledMusicIsNotFetched() async throws {
+        let (service, _, _, summary, _) = try await plansFixture(extraMedia: true)
+        let plans = try await service.backgroundAssets(for: summary, checkpoint: nil)
+        XCTAssertEqual(plans.filter(\.entryPicture).map(\.assetID), ["bg"])
+        XCTAssertEqual(plans.filter { !$0.entryPicture }.map(\.assetID), ["voice", "other"])
+    }
+
+    func testBackgroundTransferReusesPlaybackFileAndExpires() async throws {
+        let (service, stub, clock, summary, root) = try await plansFixture()
+        let plans = try await service.backgroundAssets(for: summary, checkpoint: nil)
+        let item = try XCTUnwrap(plans.first)
+        XCTAssertTrue(item.entryPicture)
+        XCTAssertFalse(item.preview)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(item), as: UTF8.self).contains("test-session"))
+        let file = root.appendingPathComponent("download")
+        try payload.write(to: file)
+        let http = try XCTUnwrap(HTTPURLResponse(url: item.url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        try await service.acceptBackgroundAsset(item, file: file, response: http)
+        stub.reset()
+        let remaining = try await service.backgroundAssets(for: summary, checkpoint: nil)
+        XCTAssertTrue(remaining.isEmpty)
+        let detail = await service.cachedEpisode(matching: summary)
+        let episode = try XCTUnwrap(detail)
+        let playback = try await service.downloadAsset(episode: episode, asset: XCTUnwrap(episode.asset("bg")))
+        XCTAssertEqual(try Data(contentsOf: playback), payload)
+        XCTAssertTrue(stub.requests.isEmpty)
+        clock.now = clock.now.addingTimeInterval(SpaceEpisodeService.offlineCacheLifetime + 1)
+        await service.removeExpiredMedia()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: playback.path))
+    }
+
+    func testBackgroundPreviewNeedsNoGatedDetail() async throws {
+        let (service, stub, _, summary, root) = try await plansFixture(locked: true)
+        stub.reset()
+        let plans = try await service.backgroundAssets(for: summary, checkpoint: nil)
+        XCTAssertEqual(plans.count, 1)
+        let item = try XCTUnwrap(plans.first)
+        XCTAssertTrue(item.preview)
+        let file = root.appendingPathComponent("download")
+        try payload.write(to: file)
+        let http = try XCTUnwrap(HTTPURLResponse(url: item.url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        try await service.acceptBackgroundAsset(item, file: file, response: http)
+        let cached = try await service.previewData(for: summary)
+        XCTAssertEqual(cached, payload)
+        XCTAssertTrue(stub.requests.isEmpty)
+    }
+
+    func testBackgroundRejectsCorruptionAndLateUnpublishedDownloads() async throws {
+        let (service, _, _, summary, root) = try await plansFixture()
+        let plans = try await service.backgroundAssets(for: summary, checkpoint: nil)
+        let item = try XCTUnwrap(plans.first)
+        let file = root.appendingPathComponent("download")
+        try Data(repeating: 0, count: payload.count).write(to: file)
+        let http = try XCTUnwrap(HTTPURLResponse(url: item.url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        do {
+            try await service.acceptBackgroundAsset(item, file: file, response: http)
+            XCTFail("Unverified media must not enter the player cache")
+        } catch SpaceEpisodeServiceError.assetVerificationFailed { }
+        try payload.write(to: file)
+        let gone = try XCTUnwrap(HTTPURLResponse(url: item.url, statusCode: 410, httpVersion: nil, headerFields: nil))
+        try await service.acceptBackgroundAsset(item, file: file, response: gone)
+        try await service.acceptBackgroundAsset(item, file: file, response: http)
+        let list = await service.cachedEpisodes(role: .sua)
+        XCTAssertNil(list)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("assets/sua-rain-01/v1/bg.jpg").path))
+    }
 }

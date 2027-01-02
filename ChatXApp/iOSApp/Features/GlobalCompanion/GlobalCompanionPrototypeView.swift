@@ -6868,6 +6868,7 @@ private struct FlagshipSeriesPage: View {
             // Re-evaluate progress on player dismissal before the network refresh.
             directory.refreshProgress(role: role, account: account)
             await directory.load(role: role, account: account)
+            await directory.prefetchNext(role: role, account: account)
         }
         .task(id: refresh && previewOnly ? next?.summary.spaceAccess?.releaseDate : nil) {
             guard refresh && previewOnly, let release = next?.summary.spaceAccess?.releaseDate else { return }

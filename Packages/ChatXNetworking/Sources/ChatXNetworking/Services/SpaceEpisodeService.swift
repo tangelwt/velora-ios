@@ -66,6 +66,14 @@ public actor SpaceEpisodeService {
     private let authorizationHeader: @Sendable () -> String?
     private let cacheRoot: URL
     private let now: @Sendable () -> Date
+    // A home cover or player request can already be on the wire when the
+    // catalogue refresh finishes. Do not enqueue a second copy behind it.
+    private var foregroundReads: [URL: Int] = [:]
+
+    private func finishRead(_ url: URL) {
+        if let count = foregroundReads[url], count > 1 { foregroundReads[url] = count - 1 }
+        else { foregroundReads[url] = nil }
+    }
 
     public init(baseURL: URL = GatewayBaseURL.current,
                 session: URLSession? = nil,
@@ -195,10 +203,20 @@ public actor SpaceEpisodeService {
                   episodeId: summary.episodeId, assetId: asset.id, version: summary.version) else {
             throw SpaceEpisodeServiceError.invalidResponse
         }
+        let file = previewFile(url)
+        if assetIsFresh(at: file), let data = try? Data(contentsOf: file), verify(data: data, asset: asset) {
+            return data
+        }
+        foregroundReads[url, default: 0] += 1
+        defer { finishRead(url) }
         let (data, response) = try await transport(URLRequest(url: url))
         let http = try validatedHTTP(response)
         guard http.statusCode == 200, verify(data: data, asset: asset) else {
             throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: asset.id)
+        }
+        if http.value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") != true {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? data.write(to: file, options: .atomic)) != nil { writeStamp(assetStampURL(for: file)) }
         }
         return data
     }
@@ -337,6 +355,8 @@ public actor SpaceEpisodeService {
            !candidates.contains(endpoint) {
             candidates.append(endpoint)
         }
+        for url in candidates { foregroundReads[url, default: 0] += 1 }
+        defer { for url in candidates { finishRead(url) } }
         var lastError: Error = SpaceEpisodeServiceError.invalidResponse
         var unpublishedStatus: Int?
         for url in candidates {
@@ -382,6 +402,140 @@ public actor SpaceEpisodeService {
         throw lastError
     }
 
+    // Background tasks persist across launches. Keep only public identifiers in
+    // taskDescription, never an account ID, bearer, local path or story text.
+    public struct BackgroundAsset: Codable, Sendable {
+        public let url: URL
+        public let role: String
+        public let episodeID: String
+        public let version: Int
+        public let assetID: String
+        public let digest: String
+        public let bytes: Int64
+        public let preview: Bool
+        public let entryPicture: Bool
+    }
+
+    private func previewFile(_ url: URL) -> URL {
+        cacheRoot.appendingPathComponent("previews").appendingPathComponent(cacheKey(for: url))
+    }
+
+    private func backgroundAsset(_ asset: SpaceEpisode.Asset, summary: SpaceEpisodeSummary,
+                                 role: FlagshipRole, preview: Bool, entry: Bool) -> BackgroundAsset? {
+        guard let bytes = asset.bytes, (1...32 * 1024 * 1024).contains(bytes),
+              SpaceEpisode.declaresSHA256(asset), let digest = asset.sha256,
+              let url = SpaceEpisode.assetEndpointURL(baseURL: baseURL, episodeId: summary.episodeId,
+                                                       assetId: asset.id, version: summary.version),
+              SpaceEpisode.isTrustedAssetURL(url, baseURL: baseURL) else { return nil }
+        return BackgroundAsset(url: url, role: role.rawValue, episodeID: summary.episodeId, version: summary.version,
+                               assetID: asset.id, digest: digest, bytes: bytes, preview: preview, entryPicture: entry)
+    }
+
+    /// Only assets the player actually consumes. Each role's soundtrack is
+    /// bundled. Restricted responses are private/no-store even for Pro.
+    public func backgroundAssets(for summary: SpaceEpisodeSummary, checkpoint: String?) async throws -> [BackgroundAsset] {
+        guard summary.isListable, let role = summary.flagshipRole else { return [] }
+        if summary.spaceAccess?.requiresPro(at: now()) == true {
+            guard let asset = summary.previewAsset, asset.kind == "image",
+                  let item = backgroundAsset(asset, summary: summary, role: role, preview: true, entry: true) else { return [] }
+            guard foregroundReads[item.url] == nil else { return [] }
+            let file = previewFile(item.url)
+            return assetIsFresh(at: file) && verify(fileAt: file, asset: asset) ? [] : [item]
+        }
+        let package: SpaceEpisode
+        if let cached = cachedEpisode(matching: summary) {
+            package = cached
+        } else {
+            package = try await episode(id: summary.episodeId, version: summary.version)
+        }
+        guard package.episodeId == summary.episodeId, package.version == summary.version,
+              package.flagshipRole == role, package.spaceAccess == summary.spaceAccess,
+              package.spaceAccess?.requiresPro(at: now()) != true,
+              summary.contentHash == nil || package.contentHash == summary.contentHash else { return [] }
+        let cover = package.startNode?.backgroundAssetId
+        let resume = checkpoint.flatMap { package.node($0)?.backgroundAssetId }
+        let order = package.backgroundPrefetchAssetIDs(entryIDs: package.entryAssetIDs(nodeId: checkpoint))
+        var result = [BackgroundAsset]()
+        var remaining: Int64 = 96 * 1024 * 1024
+        var seen = Set<String>()
+        for id in [cover, resume].compactMap({ $0 }) + order where seen.insert(id).inserted {
+            try Task.checkCancellation()
+            guard id != package.mix?.musicAssetId, let asset = package.asset(id), asset.kind != "music",
+                  let item = backgroundAsset(asset, summary: summary, role: role, preview: false,
+                                             entry: asset.kind == "image" && (id == cover || id == resume)),
+                  item.bytes <= remaining, result.count < 96 else { continue }
+            remaining -= item.bytes
+            guard foregroundReads[item.url] == nil,
+                  cachedAssetURL(episode: package, asset: asset) == nil else { continue }
+            // Reuse the same verified public picture after the free release.
+            let preview = previewFile(item.url)
+            if item.entryPicture, assetIsFresh(at: preview), verify(fileAt: preview, asset: asset) {
+                let file = assetFileURL(episode: package, asset: asset)
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? FileManager.default.copyItem(at: preview, to: file)
+                try? FileManager.default.copyItem(at: assetStampURL(for: preview), to: assetStampURL(for: file))
+                if cachedAssetURL(episode: package, asset: asset) != nil { continue }
+            }
+            result.append(item)
+        }
+        return result
+    }
+
+    /// Recheck the current catalogue and verified package after a delayed
+    /// delivery. A purge, version change, or access change invalidates the task.
+    public func acceptBackgroundAsset(_ item: BackgroundAsset, file: URL, response: HTTPURLResponse) async throws {
+        guard response.url == item.url, SpaceEpisode.isTrustedAssetURL(item.url, baseURL: baseURL),
+              let role = FlagshipRole(rawValue: item.role),
+              let list = await cachedEpisodes(role: role),
+              let summary = list.first(where: { $0.episodeId == item.episodeID && $0.version == item.version }),
+              summary.isListable, summary.flagshipRole == role else { return }
+        if response.statusCode == 404 || response.statusCode == 410 {
+            purgeEpisode(id: item.episodeID, version: item.version)
+            purgeListCaches()
+            return
+        }
+        guard response.statusCode == 200,
+              response.value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") != true else { return }
+        let asset: SpaceEpisode.Asset
+        let destination: URL
+        if item.preview {
+            guard let preview = summary.previewAsset, preview.kind == "image" else { return }
+            asset = preview
+            destination = previewFile(item.url)
+        } else {
+            guard summary.spaceAccess?.requiresPro(at: now()) != true,
+                  let package = cachedEpisode(matching: summary),
+                  let media = package.asset(item.assetID) else { return }
+            asset = media
+            destination = assetFileURL(episode: package, asset: media)
+        }
+        guard let expected = backgroundAsset(asset, summary: summary, role: role,
+                                             preview: item.preview, entry: item.entryPicture),
+              item.url == expected.url, item.digest == expected.digest, item.bytes == expected.bytes,
+              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(size) == expected.bytes,
+              verify(fileAt: file, asset: asset) else {
+            throw SpaceEpisodeServiceError.assetVerificationFailed(assetId: item.assetID)
+        }
+        if assetIsFresh(at: destination), verify(fileAt: destination, asset: asset) { return }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contentsOf: file, options: .mappedIfSafe).write(to: destination, options: .atomic)
+        writeStamp(assetStampURL(for: destination))
+    }
+
+    public func removeExpiredMedia() {
+        let manager = FileManager.default
+        for folder in ["assets", "previews"] {
+            let root = cacheRoot.appendingPathComponent(folder)
+            guard let files = manager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+                                                 options: [.skipsHiddenFiles]) else { continue }
+            for case let file as URL in files where file.pathExtension != "fetched" {
+                if Task.isCancelled { return }
+                guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                if !assetIsFresh(at: file) { removeAssetFiles(at: file) }
+            }
+        }
+    }
+
     // MARK: - Cache purging
 
     /// Delete one episode version's detail cache and downloaded
@@ -401,6 +555,7 @@ public actor SpaceEpisodeService {
         // The catalogue is small; dropping detail caches wholesale is
         // safer than keeping an unpublished package playable.
         removeCacheFiles(prefix: "episode-")
+        try? FileManager.default.removeItem(at: cacheRoot.appendingPathComponent("previews"))
     }
 
     public func purgeListCaches() {
@@ -411,6 +566,7 @@ public actor SpaceEpisodeService {
     /// catalogue answered 404/410).
     public func purgeAllEpisodeCaches() {
         removeCacheFiles(prefix: "episode-")
+        try? FileManager.default.removeItem(at: cacheRoot.appendingPathComponent("previews"))
         try? FileManager.default.removeItem(
             at: cacheRoot.appendingPathComponent("assets", isDirectory: true))
     }

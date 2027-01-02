@@ -53,10 +53,13 @@ final class SharedStoryPilot {
         return current.spaceVersion == StorySpaceAct.currentVersion && current.story.startedAt != nil
     }
 
-    func series(role: FlagshipRole, account: String, published: [SpaceEpisodeSummary]) -> SpaceSeries {
+    func series(role: FlagshipRole, account: String, published: [SpaceEpisodeSummary],
+                anticipatingOpening: Bool = false) -> SpaceSeries {
         let current = state(for: account, role: role)
         let finished = current.spaceVersion == StorySpaceAct.currentVersion && current.story.completedAt != nil
-        return SpaceSeries(role: role, openingFinished: finished, line: current.relationship ?? .init(),
+        // The download planner may look one episode beyond the bundled opening.
+        // This projection never writes progress or unlocks the visible shelf.
+        return SpaceSeries(role: role, openingFinished: finished || anticipatingOpening, line: current.relationship ?? .init(),
                            published: published) { summary in
             guard let progress = RemoteSpaceEpisodeProgressStore.load(
                 account: account, role: role, summary: summary) else { return .unread }

@@ -86,6 +86,7 @@ public final class ProactiveService: Sendable {
         var body: [String: Any] = [
             "user_id": userId,
             "apns_token": apnsToken,
+            "space_prefetch": true,
             "timezone": timezone,
             "tier": tier,
             "apns_env": isProduction ? "production" : "sandbox"
