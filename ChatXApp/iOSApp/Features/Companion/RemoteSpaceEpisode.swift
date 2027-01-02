@@ -193,7 +193,7 @@ final class PreparedRemoteEpisode {
     /// Start with the current scene. Refill each free slot without waiting
     /// for the slowest download in a batch.
     func startBackgroundPrefetch(entryIDs: [String]) {
-        guard prefetchGate.mayStart(taskIsCancelled: Task.isCancelled) else { return }
+        guard SpaceBackgroundDownloads.allowed, prefetchGate.mayStart(taskIsCancelled: Task.isCancelled) else { return }
         prefetchTask?.cancel()
         let rest = episode.backgroundPrefetchAssetIDs(entryIDs: entryIDs)
             .compactMap { episode.asset($0) }
@@ -203,7 +203,7 @@ final class PreparedRemoteEpisode {
             await withTaskGroup(of: Void.self) { group in
                 for (index, asset) in rest.enumerated() {
                     if index >= 4 { await group.next() }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, SpaceBackgroundDownloads.allowed else { return }
                     group.addTask { [weak self] in
                         _ = await self?.fetch(asset)
                     }
@@ -406,7 +406,7 @@ struct RemoteSpaceEpisodeSection: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let role = companion.flagship, !summaries.isEmpty {
+            if SpaceControlCenter.shared.settings.episodesEnabled, let role = companion.flagship, !summaries.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(summaries) { summary in
                         if let chapter = SpaceRelationship.Chapter(role: role, episodeID: summary.episodeId) {
@@ -428,14 +428,14 @@ struct RemoteSpaceEpisodeSection: View {
         // the list instead of showing the stale row. The episode
         // itself is presented by the root StorySpacePresenter, not
         // by this section, so an entry refresh cannot dismiss it.
-        .task(id: "\(account)-\(companion.id)-\(tick)") { await load() }
+        .task(id: "\(account)-\(companion.id)-\(tick)-\(SpaceControlCenter.shared.catalogueKey)") { await load() }
         .onChange(of: spacePresented) { _, presented in
             if !presented { tick += 1 }
         }
     }
 
     private func load() async {
-        guard let role = companion.flagship else { return }
+        guard SpaceControlCenter.shared.settings.episodesEnabled, let role = companion.flagship else { return }
         let captured = account
         // Follow nextCursor past the first page: the eleventh
         // episode is reachable, not cut off at ten.
@@ -570,6 +570,7 @@ final class SpaceDirectory {
     }
 
     func prime(role: FlagshipRole, account: String) async {
+        guard SpaceControlCenter.shared.settings.episodesEnabled else { return }
         let token = request
         guard let cached = await SpaceEpisodeService.shared.cachedEpisodes(role: role),
               !Task.isCancelled, request == token, AccountLocalCache.isStillCurrent(account) else { return }
@@ -577,6 +578,7 @@ final class SpaceDirectory {
     }
 
     func load(role: FlagshipRole, account: String) async {
+        guard SpaceControlCenter.shared.settings.episodesEnabled else { invalidate(); return }
         guard AccountLocalCache.isStillCurrent(account) else { return }
         let token = UUID()
         request = token
@@ -638,13 +640,13 @@ struct SpaceDirectorySheet: View {
             List {
                 Section {
                     row(role.script.title, summary: nil, done: SharedStoryPilot.shared.hasFinished(role, account: link.account))
-                    if let shelf = directory.shelf {
+                    if SpaceControlCenter.shared.settings.episodesEnabled, let shelf = directory.shelf {
                         ForEach(shelf.episodes) { item in
                             row(item.summary.title.text(chinese: zh), summary: item.summary,
                                 done: item.status == .finished, reading: item.status != .unread)
                         }
                     }
-                    if directory.failed {
+                    if SpaceControlCenter.shared.settings.episodesEnabled && directory.failed {
                         Text(String(localized: "Couldn’t update stories. Pull to retry."))
                             .foregroundStyle(.secondary)
                     }
@@ -662,7 +664,9 @@ struct SpaceDirectorySheet: View {
                 }
             }
             .refreshable { await directory.load(role: role, account: link.account) }
-            .task { await directory.load(role: role, account: link.account) }
+            .task(id: SpaceControlCenter.shared.catalogueKey) {
+                await directory.load(role: role, account: link.account)
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -703,7 +707,14 @@ struct SpaceDirectorySheet: View {
 extension PreparedRemoteEpisode {
     /// Prepare only the recommended episode. Use the opening on the banner
     /// and the saved question for playback. No progress changes or playback.
-    static func banner(_ episode: SpaceEpisode) async throws -> UIImage? {
+    static func banner(_ episode: SpaceEpisode, coverNodeID: String? = nil) async throws -> UIImage? {
+        if let coverNodeID, let node = episode.node(coverNodeID), node.stage != "ending",
+           let image = episode.asset(node.backgroundAssetId), image.kind == "image", downloadable(image),
+           let url = try? await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: image),
+           let cover = await PublicAvatarImageCache.shared.portrait(for: url) {
+            return cover
+        }
+        try Task.checkCancellation()
         guard let asset = episode.asset(episode.startNode?.backgroundAssetId),
               downloadable(asset) else { return nil }
         let url = try await SpaceEpisodeService.shared.downloadAsset(episode: episode, asset: asset)
@@ -712,6 +723,7 @@ extension PreparedRemoteEpisode {
     }
 
     static func warmEntry(_ episode: SpaceEpisode, checkpoint: String?) async throws {
+        guard SpaceBackgroundDownloads.allowed else { return }
         guard let node = checkpoint.flatMap({ episode.node($0) }) ?? episode.startNode else { return }
         let service = SpaceEpisodeService.shared
         if node.backgroundAssetId != episode.startNode?.backgroundAssetId,
@@ -817,8 +829,15 @@ enum BundledSpaceAssetPrefetch {
     private static var monitor: NWPathMonitor?
     private static var work: Task<Void, Never>?
 
+    static func stop() {
+        monitor?.cancel()
+        monitor = nil
+        work?.cancel()
+        work = nil
+    }
+
     static func start() {
-        guard monitor == nil else { return }
+        guard monitor == nil, SpaceBackgroundDownloads.allowed else { return }
         let pathMonitor = NWPathMonitor()
         monitor = pathMonitor
         pathMonitor.pathUpdateHandler = { path in

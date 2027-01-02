@@ -1296,6 +1296,7 @@ private final class VeloraRuntimeState {
     var signingInForSpace = false
 
     private func canEnterEpisode(_ summary: SpaceEpisodeSummary) -> Bool {
+        guard SpaceControlCenter.shared.settings.episodesEnabled else { return false }
         guard summary.locked(hasPro: false) else { return true }
         if tier != .pro {
             showsSpaceOffer = true
@@ -5411,6 +5412,23 @@ private struct ZoomableAvatarImage<Content: View>: View {
     }
 }
 
+private struct SpaceEditorialCopy: View {
+    let promotion: Bool
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let settings = SpaceControlCenter.shared.settings
+        if let text = settings.localized(promotion ? settings.promotion : settings.notice, locale: locale) {
+            Text(verbatim: text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(VeloraRedesign.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, promotion ? 0 : 20)
+                .padding(.bottom, promotion ? 0 : 12)
+        }
+    }
+}
+
 private struct DiscoverScreen: View {
     let runtime: VeloraRuntimeState
     let companions: [CompanionProfile]
@@ -5518,7 +5536,7 @@ private struct DiscoverScreen: View {
     @Environment(\.catalogAvatarFiles) private var avatarFiles
 
     private var flagshipCards: [DiscoverCardEntry] {
-        [FlagshipRole.vivienne, .sua, .odette].compactMap { role -> DiscoverCardEntry? in
+        SpaceControlCenter.shared.settings.roles.compactMap { role -> DiscoverCardEntry? in
             guard let profile = companions.first(where: { $0.flagship == role }) else { return nil }
             // Never drop a flagship card while her catalog avatar file is
             // still downloading: Vivienne/Sua survive on bundled seed art,
@@ -5635,6 +5653,7 @@ private struct DiscoverScreen: View {
                     let showcase = showcaseCards
                     let grid = gridCards(showcase: showcase)
                     if isTodayHome, !lineup.isEmpty {
+                        SpaceEditorialCopy(promotion: false)
                         FlagshipStoryCarousel(runtime: runtime, cards: lineup, active: trackVisibility && !isSearchExpanded,
                                               onChat: { onSelect($0, .chatconvo) },
                                               isSaved: isSaved, onToggleSaved: onToggleSaved)
@@ -6747,11 +6766,19 @@ private struct FlagshipSeriesPage: View {
     @Environment(\.scenePhase) private var phase
     @State private var directory = SpaceDirectory()
     private var zh: Bool { locale.language.languageCode?.identifier == "zh" }
-    private var finished: Bool { SharedStoryPilot.shared.hasFinished(role, account: account) }
+    private var settings: SpaceControls.Settings { SpaceControlCenter.shared.settings }
+    private var finished: Bool {
+        settings.episodesEnabled && SharedStoryPilot.shared.hasFinished(role, account: account)
+    }
+    private var coverNode: String? {
+        guard let pick = settings.pick(role), pick.episodeId == next?.summary.episodeId,
+              !pick.coverNodeId.isEmpty, !previewOnly else { return nil }
+        return pick.coverNodeId
+    }
     @State private var clock = Date.now
     private var banner: SpaceSeries.HomeBanner {
         .init(openingFinished: finished, shelf: directory.shelf, failed: directory.failed,
-              hasPro: runtime.tier == .pro, now: clock)
+              hasPro: runtime.tier == .pro, now: clock, preferredID: settings.pick(role)?.episodeId)
     }
     private var next: SpaceSeries.Episode? {
         guard case let .episode(episode) = banner else { return nil }
@@ -6809,8 +6836,8 @@ private struct FlagshipSeriesPage: View {
             VeloraRedesign.ambientBackground
         case .episode(let episode):
             SeriesBannerImage(summary: episode.summary, directory: directory, companion: companion,
-                              account: account, role: role, previewOnly: previewOnly, active: refresh)
-                .id([episode.id, episode.summary.contentHash ?? "", String(previewOnly)])
+                              account: account, role: role, previewOnly: previewOnly, active: refresh, coverNode: coverNode)
+                .id([episode.id, episode.summary.contentHash ?? "", String(previewOnly), coverNode ?? ""])
         }
     }
 
@@ -6855,7 +6882,9 @@ private struct FlagshipSeriesPage: View {
                 .padding(.bottom, 42)
             }
         }
-        .task(id: refresh) {
+        .task(id: [String(refresh), SpaceControlCenter.shared.catalogueKey, String(settings.downloadsEnabled),
+                   settings.pick(role)?.episodeId ?? ""]) {
+            guard settings.episodesEnabled else { directory.invalidate(); return }
             guard refresh else {
                 // On a cold launch, read local progress without waiting for the
                 // scene to become active. Never clear a displayed recommendation.
@@ -7043,6 +7072,7 @@ private struct SeriesBannerImage: View {
     let role: FlagshipRole
     let previewOnly: Bool
     let active: Bool
+    let coverNode: String?
     @State private var cover: (image: UIImage, face: CGRect?)?
     @State private var failed = false
 
@@ -7076,7 +7106,7 @@ private struct SeriesBannerImage: View {
                 guard episode.episodeId == summary.episodeId, episode.version == summary.version,
                       episode.flagshipRole == role else { failed = true; return }
                 if cover == nil {
-                    let image = try await PreparedRemoteEpisode.banner(episode)
+                    let image = try await PreparedRemoteEpisode.banner(episode, coverNodeID: coverNode)
                     await display(image)
                 }
                 guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
@@ -11703,10 +11733,14 @@ private struct ChatConvoScreen: View {
             // mid-list (owner regression report 2026-07-18), so entry must
             // issue NO scrollTo at all.
             .defaultScrollAnchor(.bottom)
-            .task(id: companion.id) {
+            .task(id: [companion.id, SpaceControlCenter.shared.catalogueKey]) {
                 replayEpisodes = []
                 catalogueResolved = false
                 guard allowsChat, let role = companion.flagship else { return }
+                guard SpaceControlCenter.shared.settings.episodesEnabled else {
+                    maybeInsertInvitation()
+                    return
+                }
                 let account = AccountLocalCache.localNamespaceID
                 let service = SpaceEpisodeService.shared
                 let cached = await service.cachedEpisodes(role: role)
@@ -11718,7 +11752,7 @@ private struct ChatConvoScreen: View {
                     guard let id = message.spaceInvitationID, id != "opening" else { return false }
                     return !invitationCompleted(id, account: account, role: role)
                 }
-                if replayEpisodes.isEmpty || pendingRemote {
+                if replayEpisodes.isEmpty || pendingRemote || !SpaceControlCenter.shared.catalogueTag.isEmpty {
                     let fresh = try? await service.allEpisodes(role: role)
                     guard !Task.isCancelled, AccountLocalCache.isStillCurrent(account) else { return }
                     if let fresh {
@@ -11805,6 +11839,7 @@ private struct ChatConvoScreen: View {
         if !storyPilot.hasFinished(role, account: account) {
             return invited.contains("opening") ? nil : ("opening", nil)
         }
+        guard SpaceControlCenter.shared.settings.episodesEnabled else { return nil }
         let series = storyPilot.series(role: role, account: account, published: replayEpisodes)
         let hasPro = runtime.tier == .pro
         let pool = series.episodes.filter {
@@ -11823,6 +11858,7 @@ private struct ChatConvoScreen: View {
     /// no new card is added. Chat entry requires a completed text
     /// turn; a proactive story invitation delivers immediately.
     private func maybeInsertInvitation(proactiveOnly: Bool = false) {
+        guard SpaceControlCenter.shared.settings.invitationsEnabled else { return }
         let account = AccountLocalCache.localNamespaceID
         guard allowsChat, let role = companion.flagship,
               storyPilot.canPlay(companion, account: account) else { return }
@@ -11883,7 +11919,7 @@ private struct ChatConvoScreen: View {
         let title = message.spaceTitle?.text(chinese: zh)
             ?? summary?.title.text(chinese: zh) ?? role.script.title
         let retired = inviteID != "opening" && catalogueResolved && summary == nil && !completed
-        if !retired {
+        if !retired && (inviteID == "opening" || SpaceControlCenter.shared.settings.episodesEnabled) {
             Button {
                 guard AccountLocalCache.isStillCurrent(account) else { return }
                 isMessageFieldFocused = false
@@ -11951,13 +11987,14 @@ private struct ChatConvoScreen: View {
             .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
+        .disabled(remoteID != nil && !SpaceControlCenter.shared.settings.episodesEnabled)
         .accessibilityIdentifier(role.screenID + ".replay." + event)
         .padding(.horizontal, 14)
     }
 
     private func replayEpisode(_ request: RemoteStoryRequest) async {
         defer { if !Task.isCancelled, replayRequest == request { replayRequest = nil } }
-        guard !Task.isCancelled, companion.flagship == request.role,
+        guard SpaceControlCenter.shared.settings.episodesEnabled, !Task.isCancelled, companion.flagship == request.role,
               AccountLocalCache.isStillCurrent(request.account) else { return }
         if remoteSummary(request.id, role: request.role) == nil {
             let list = try? await SpaceEpisodeService.shared.allEpisodes(role: request.role)
@@ -13831,6 +13868,7 @@ private struct PaywallScreen: View {
 
     private var benefitsView: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if showsPurchaseOptions { SpaceEditorialCopy(promotion: true) }
             ForEach(proBenefits, id: \.self) { benefit in
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")

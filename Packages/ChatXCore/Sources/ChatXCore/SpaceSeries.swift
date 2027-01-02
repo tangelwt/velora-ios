@@ -22,13 +22,13 @@ public struct SpaceSeries: Sendable {
         case resolving
         case episode(Episode)
 
-        public init(openingFinished: Bool, shelf: SpaceSeries?, failed: Bool, hasPro: Bool, now: Date) {
+        public init(openingFinished: Bool, shelf: SpaceSeries?, failed: Bool, hasPro: Bool, now: Date, preferredID: String? = nil) {
             guard openingFinished else { self = .portrait; return }
             guard let shelf, shelf.openingFinished else {
                 self = failed ? .portrait : .resolving
                 return
             }
-            if let next = shelf.next(hasPro: hasPro, now: now) {
+            if let next = shelf.next(hasPro: hasPro, now: now, preferredID: preferredID) {
                 self = .episode(next)
             } else {
                 self = .portrait
@@ -68,7 +68,7 @@ public struct SpaceSeries: Sendable {
 
     /// Resume the most recent unfinished visit, then follow the narrative,
     /// then surface newly published standalones. Never loop back to the ending.
-    public func next(excluding current: String? = nil, hasPro: Bool = true, now: Date = .now) -> Episode? {
+    public func next(excluding current: String? = nil, hasPro: Bool = true, now: Date = .now, preferredID: String? = nil) -> Episode? {
         guard openingFinished else { return nil }
         var newest: (Episode, Date)?
         var upcoming: Episode?
@@ -91,6 +91,16 @@ public struct SpaceSeries: Sendable {
                 if unread == nil { unread = item }
             }
         }
-        return newest?.0 ?? unread ?? upcoming
+        // An editor may reorder unread standalones only. A saved visit,
+        // the next narrative chapter and all access checks take precedence.
+        if let newest { return newest.0 }
+        if let preferredID, let unread, let role = unread.summary.flagshipRole,
+           SpaceRelationship.Chapter(role: role, episodeID: unread.summary.episodeId) == nil,
+           let pick = episodes.first(where: {
+               $0.summary.episodeId == preferredID && $0.summary.episodeId != current &&
+               $0.status == .unread && !$0.summary.locked(hasPro: hasPro, at: now) &&
+               SpaceRelationship.Chapter(role: role, episodeID: preferredID) == nil
+           }) { return pick }
+        return unread ?? upcoming
     }
 }

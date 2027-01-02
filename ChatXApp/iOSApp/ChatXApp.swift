@@ -62,6 +62,14 @@ struct ChatXAppMain: App {
                 .environment(\.dependencyContainer, container)
                 .preferredColorScheme(.dark)
                 .injectTheme()
+                .task(id: scenePhase == .active && ageGateConfirmedVersion >= AgeGate.currentVersion &&
+                      aiConsentVersion >= ThirdPartyAIConsent.currentVersion) {
+                    guard scenePhase == .active, AgeGate.isConfirmed, ThirdPartyAIConsent.isConfirmed else { return }
+                    while !Task.isCancelled {
+                        await SpaceControlCenter.shared.refresh()
+                        do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    }
+                }
                 .task(id: ageGateConfirmedVersion * 100 + aiConsentVersion) {
                     // Age gate + third-party AI consent first: no session,
                     // billing, or sync work runs before both. Confirming

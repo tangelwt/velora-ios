@@ -18,7 +18,17 @@ final class SpaceBackgroundDownloads {
     private var generation: [FlagshipRole: UUID] = [:]
     private var lastSweep: Date?
 
-    static var allowed: Bool { AgeGate.isConfirmed && ThirdPartyAIConsent.isConfirmed }
+    static var allowed: Bool {
+        AgeGate.isConfirmed && ThirdPartyAIConsent.isConfirmed && SpaceControlCenter.shared.settings.downloadsEnabled
+    }
+
+    func cancelQueued() async {
+        generation.removeAll()
+        let first = await transfers(in: pictures)
+        let others = await transfers(in: media)
+        guard !Self.allowed else { return }
+        for task in first + others { task.cancel() }
+    }
 
     private func session(_ id: String, cellular: Bool) -> URLSession {
         let config = URLSessionConfiguration.background(withIdentifier: id)
@@ -76,6 +86,7 @@ final class SpaceBackgroundDownloads {
     /// Silent pushes carry no episode or user details. Resolve all three
     /// recommendations locally, including for devices without push delivery.
     func refresh(onlyMissing: Bool = false) async -> Bool {
+        await SpaceControlCenter.shared.refresh()
         guard Self.allowed, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
         let account = AccountLocalCache.localNamespaceID
         return await withTaskGroup(of: Bool.self) { group in
@@ -111,7 +122,7 @@ final class SpaceBackgroundDownloads {
         let shelf = pilot.series(role: role, account: account, published: items, anticipatingOpening: true)
         let pro = account != AccountLocalCache.guestLocalID && AppEntitlements.shared.tier == .pro
         var plans: [SpaceEpisodeService.BackgroundAsset] = []
-        if let next = shelf.next(hasPro: pro) {
+        if let next = shelf.next(hasPro: pro, preferredID: SpaceControlCenter.shared.settings.pick(role)?.episodeId) {
             let saved = RemoteSpaceEpisodeProgressStore.load(account: account, role: role, summary: next.summary)
             let checkpoint = next.summary.layout.resume && saved?.isCompleted == false ? saved?.nodeId : nil
             do {
